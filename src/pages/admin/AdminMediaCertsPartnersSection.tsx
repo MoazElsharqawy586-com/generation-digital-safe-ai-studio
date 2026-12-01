@@ -3,7 +3,7 @@ import { Award, CheckCircle2, Edit3, ExternalLink, Globe, GraduationCap, Image a
 import { useApp } from '../../context/AppContext';
 import { uploadAdminFile } from './adminHelpers';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
-import { apiFetch, extractApiError } from '../../lib/authFetch';
+import { apiFetch } from '../../lib/authFetch';
 import { normalizeExternalUrl } from '../../lib/url';
 import { ACTIVITY_TYPE_LABELS, CertificateView } from '../../components/CertificateView';
 
@@ -14,7 +14,7 @@ interface LinkedEntities {
 }
 
 export const AdminMediaLibraryTab: React.FC = () => {
-  const { refreshBootstrap, liveVersion } = useApp();
+  const { refreshBootstrap } = useApp();
   const [media, setMedia] = useState<{ albums: any[]; items: any[]; entities: LinkedEntities }>({
     albums: [],
     items: [],
@@ -38,49 +38,25 @@ export const AdminMediaLibraryTab: React.FC = () => {
   const [libForm, setLibForm] = useState({ title_ar: '', category: 'pdf_guide', description_ar: '', file_url: '', external_url: '' });
   const [editingLib, setEditingLib] = useState<any | null>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+
+  const load = async () => {
+    const [m, l] = await Promise.all([
+      apiFetch('/api/admin/media').then((r) => r.json()),
+      apiFetch('/api/admin/library').then((r) => r.json())
+    ]);
+    setMedia({
+      albums: m.albums || [],
+      items: m.items || [],
+      entities: m.entities || { news: [], projects: [], events: [] }
+    });
+    setLibrary(Array.isArray(l) ? l : []);
+  };
+  useEffect(() => { load(); }, []);
 
   const flashNotice = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
-
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const [mRes, lRes] = await Promise.all([
-        apiFetch('/api/admin/media'),
-        apiFetch('/api/admin/library')
-      ]);
-      if (!mRes.ok || !lRes.ok) {
-        flashError(await extractApiError(!mRes.ok ? mRes : lRes, 'تعذر تحميل المعرض والمكتبة'));
-        return false;
-      }
-      const [m, l] = await Promise.all([mRes.json(), lRes.json()]);
-      setMedia({
-        albums: m.albums || [],
-        items: m.items || [],
-        entities: m.entities || { news: [], projects: [], events: [] }
-      });
-      setLibrary(Array.isArray(l) ? l : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل المعرض والمكتبة');
-      return false;
-    }
-  };
-  useEffect(() => { load(); }, []);
-  useEffect(() => {
-    if (liveVersion > 0 && !editingAlbum && !editingItem && !editingLib) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const getTargetOptions = (entityType: string) => {
     if (entityType === 'news') return media.entities.news || [];
@@ -98,24 +74,18 @@ export const AdminMediaLibraryTab: React.FC = () => {
   };
 
   const setAsMainCover = async (item: any) => {
-    try {
-      const res = await apiFetch(`/api/admin/gallery/${item.id}/set-cover`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entity_type: item.entity_type,
-          entity_id: item.entity_id
-        })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر تعيين الصورة كصورة رئيسية'));
-        return;
-      }
+    const res = await apiFetch(`/api/admin/gallery/${item.id}/set-cover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entity_type: item.entity_type,
+        entity_id: item.entity_id
+      })
+    });
+    if (res.ok) {
       flashNotice('تم تعيين الصورة كصورة رئيسية وحفظها بنجاح ✓');
-      await load();
-      await refreshBootstrap();
-    } catch {
-      flashError('تعذر الاتصال بالخادم');
+      load();
+      refreshBootstrap();
     }
   };
 
@@ -124,13 +94,11 @@ export const AdminMediaLibraryTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="المعرض والمكتبة الرقمية"
         notice={notice}
-        error={errorMsg}
         saveLabel="حفظ وتحديث المعرض والمكتبة"
         onSave={async () => {
-          const ok = await load();
+          await load();
           await refreshBootstrap();
-          if (ok) flashNotice('تم حفظ كافة التغييرات وتحديث المعرض والمكتبة الرقمية ✓');
-          return ok;
+          flashNotice('تم حفظ كافة التغييرات وتحديث المعرض والمكتبة الرقمية ✓');
         }}
       />
 
@@ -152,19 +120,10 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              try {
-                const res = await apiFetch('/api/admin/albums', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(albumForm) });
-                if (!res.ok) {
-                  flashError(await extractApiError(res, 'تعذر إنشاء الألبوم'));
-                  return;
-                }
-                setAlbumForm({ title_ar: '', category: 'events', description_ar: '' });
-                flashNotice('تم إنشاء وحفظ الألبوم ✓');
-                await load();
-                await refreshBootstrap();
-              } catch {
-                flashError('تعذر الاتصال بالخادم أثناء إنشاء الألبوم');
-              }
+              await apiFetch('/api/admin/albums', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(albumForm) });
+              setAlbumForm({ title_ar: '', category: 'events', description_ar: '' });
+              flashNotice('تم إنشاء وحفظ الألبوم ✓');
+              load();
             }}
             className="lg:col-span-4 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
           >
@@ -184,37 +143,28 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              try {
-                const res = await apiFetch('/api/admin/gallery', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    ...mediaForm,
-                    album_id: mediaForm.album_id ? Number(mediaForm.album_id) : null,
-                    entity_id: mediaForm.entity_id ? Number(mediaForm.entity_id) : null
-                  })
-                });
-                if (!res.ok) {
-                  flashError(await extractApiError(res, 'تعذر حفظ الوسائط'));
-                  return;
-                }
-                setMediaForm({
-                  album_id: '',
-                  media_type: 'image',
-                  title_ar: '',
-                  caption_ar: '',
-                  alt_text: '',
-                  url: '',
-                  event_date: '',
-                  entity_type: 'none',
-                  entity_id: ''
-                });
-                flashNotice('تم حفظ وإضافة الوسائط إلى قاعدة البيانات ✓');
-                await load();
-                await refreshBootstrap();
-              } catch {
-                flashError('تعذر الاتصال بالخادم أثناء حفظ الوسائط');
-              }
+              await apiFetch('/api/admin/gallery', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  ...mediaForm,
+                  album_id: mediaForm.album_id ? Number(mediaForm.album_id) : null,
+                  entity_id: mediaForm.entity_id ? Number(mediaForm.entity_id) : null
+                })
+              });
+              setMediaForm({
+                album_id: '',
+                media_type: 'image',
+                title_ar: '',
+                caption_ar: '',
+                alt_text: '',
+                url: '',
+                event_date: '',
+                entity_type: 'none',
+                entity_id: ''
+              });
+              flashNotice('تم حفظ وإضافة الوسائط إلى قاعدة البيانات ✓');
+              load();
             }}
             className="lg:col-span-8 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
           >
@@ -260,17 +210,7 @@ export const AdminMediaLibraryTab: React.FC = () => {
               <label className="flex items-center justify-center gap-1.5 border border-dashed border-blue-400 rounded-lg bg-white cursor-pointer py-2 px-3 hover:bg-blue-50">
                 <Upload className="w-3.5 h-3.5 text-blue-700" />
                 <span className="font-semibold text-blue-800">{mediaForm.url ? 'تم رفع الملف ✓' : 'رفع من الهاتف / الكمبيوتر'}</span>
-                <input type="file" accept="image/*,video/*" className="hidden" onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    try {
-                      const uploaded = await uploadAdminFile(f, 'media');
-                      setMediaForm((prev) => ({ ...prev, url: uploaded }));
-                    } catch (err: any) {
-                      flashError(err?.message || 'تعذر رفع الملف');
-                    }
-                  }
-                }} />
+                <input type="file" accept="image/*,video/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setMediaForm({ ...mediaForm, url: await uploadAdminFile(f, 'media') }); }} />
               </label>
               <input required placeholder="أو أدخل رابط الصورة / الفيديو مباشرة" value={mediaForm.url} onChange={(e) => setMediaForm({ ...mediaForm, url: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg bg-white" />
             </div>
@@ -303,18 +243,9 @@ export const AdminMediaLibraryTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        try {
-                          const res = await apiFetch(`/api/admin/albums/${alb.id}`, { method: 'DELETE' });
-                          if (!res.ok) {
-                            flashError(await extractApiError(res, 'تعذر حذف الألبوم'));
-                            return;
-                          }
-                          flashNotice('تم حذف الألبوم وحفظ التغييرات ✓');
-                          await load();
-                          await refreshBootstrap();
-                        } catch {
-                          flashError('تعذر الاتصال بالخادم');
-                        }
+                        await apiFetch(`/api/admin/albums/${alb.id}`, { method: 'DELETE' });
+                        flashNotice('تم حذف الألبوم وحفظ التغييرات ✓');
+                        load();
                       }}
                       className="p-1 text-red-600 hover:bg-red-50 rounded"
                       title="حذف الألبوم"
@@ -347,23 +278,14 @@ export const AdminMediaLibraryTab: React.FC = () => {
             <button
               type="button"
               onClick={async () => {
-                try {
-                  const res = await apiFetch(`/api/admin/albums/${editingAlbum.id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(editingAlbum)
-                  });
-                  if (!res.ok) {
-                    flashError(await extractApiError(res, 'تعذر حفظ تعديلات الألبوم'));
-                    return;
-                  }
-                  setEditingAlbum(null);
-                  flashNotice('تم حفظ تعديلات الألبوم بنجاح ✓');
-                  await load();
-                  await refreshBootstrap();
-                } catch {
-                  flashError('تعذر الاتصال بالخادم');
-                }
+                await apiFetch(`/api/admin/albums/${editingAlbum.id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(editingAlbum)
+                });
+                setEditingAlbum(null);
+                flashNotice('تم حفظ تعديلات الألبوم بنجاح ✓');
+                load();
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg font-semibold"
             >
@@ -385,17 +307,7 @@ export const AdminMediaLibraryTab: React.FC = () => {
                 <label className="flex items-center justify-center gap-1.5 border border-dashed border-blue-400 rounded-lg bg-white cursor-pointer py-2 font-semibold text-blue-800">
                   <Upload className="w-3.5 h-3.5" />
                   <span>استبدال الصورة الحالية</span>
-                  <input type="file" accept="image/*,video/*" className="hidden" onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      try {
-                        const uploaded = await uploadAdminFile(f, 'media');
-                        setEditingItem((prev: any) => prev ? { ...prev, url: uploaded } : null);
-                      } catch (err: any) {
-                        flashError(err?.message || 'تعذر رفع الملف');
-                      }
-                    }
-                  }} />
+                  <input type="file" accept="image/*,video/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setEditingItem({ ...editingItem, url: await uploadAdminFile(f, 'media') }); }} />
                 </label>
               </div>
               <div className="md:col-span-9 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -429,31 +341,22 @@ export const AdminMediaLibraryTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/gallery/${editingItem.id}`, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            title_ar: editingItem.title_ar,
-                            caption_ar: editingItem.caption_ar,
-                            alt_text: editingItem.alt_text,
-                            url: editingItem.url,
-                            thumbnail_url: editingItem.url,
-                            entity_type: editingItem.entity_type || 'none',
-                            entity_id: editingItem.entity_id ? Number(editingItem.entity_id) : null
-                          })
-                        });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر حفظ تعديلات الصورة'));
-                          return;
-                        }
-                        setEditingItem(null);
-                        flashNotice('تم حفظ وتحديث بيانات الصورة ✓');
-                        await load();
-                        await refreshBootstrap();
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/gallery/${editingItem.id}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          title_ar: editingItem.title_ar,
+                          caption_ar: editingItem.caption_ar,
+                          alt_text: editingItem.alt_text,
+                          url: editingItem.url,
+                          thumbnail_url: editingItem.url,
+                          entity_type: editingItem.entity_type || 'none',
+                          entity_id: editingItem.entity_id ? Number(editingItem.entity_id) : null
+                        })
+                      });
+                      setEditingItem(null);
+                      flashNotice('تم حفظ وتحديث بيانات الصورة ✓');
+                      load();
                     }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg font-semibold"
                   >
@@ -514,18 +417,9 @@ export const AdminMediaLibraryTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/gallery/${item.id}`, { method: 'DELETE' });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر حذف العنصر'));
-                          return;
-                        }
-                        flashNotice('تم حذف العنصر وحفظ التغييرات ✓');
-                        await load();
-                        await refreshBootstrap();
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/gallery/${item.id}`, { method: 'DELETE' });
+                      flashNotice('تم حذف العنصر وحفظ التغييرات ✓');
+                      load();
                     }}
                     className="text-red-600 p-1 hover:bg-red-50 rounded"
                     title="حذف"
@@ -546,9 +440,8 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <button
             type="button"
             onClick={async () => {
-              const ok = await load();
-              await refreshBootstrap();
-              if (ok) flashNotice('تم حفظ بيانات المكتبة الرقمية بنجاح ✓');
+              await load();
+              flashNotice('تم حفظ بيانات المكتبة الرقمية بنجاح ✓');
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
           >
@@ -559,19 +452,10 @@ export const AdminMediaLibraryTab: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            try {
-              const res = await apiFetch('/api/admin/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(libForm) });
-              if (!res.ok) {
-                flashError(await extractApiError(res, 'تعذر إضافة العنصر للمكتبة'));
-                return;
-              }
-              setLibForm({ title_ar: '', category: 'pdf_guide', description_ar: '', file_url: '', external_url: '' });
-              flashNotice('تم حفظ وإضافة العنصر إلى المكتبة الرقمية ✓');
-              await load();
-              await refreshBootstrap();
-            } catch {
-              flashError('تعذر الاتصال بالخادم');
-            }
+            await apiFetch('/api/admin/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(libForm) });
+            setLibForm({ title_ar: '', category: 'pdf_guide', description_ar: '', file_url: '', external_url: '' });
+            flashNotice('تم حفظ وإضافة العنصر إلى المكتبة الرقمية ✓');
+            load();
           }}
           className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
         >
@@ -589,17 +473,7 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <label className="flex items-center justify-center gap-1.5 border border-dashed border-slate-300 rounded-lg bg-white cursor-pointer py-2">
             <Upload className="w-3.5 h-3.5 text-blue-700" />
             <span>{libForm.file_url ? 'تم رفع PDF ✓' : 'رفع ملف PDF'}</span>
-            <input type="file" accept=".pdf" className="hidden" onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (f) {
-                try {
-                  const uploaded = await uploadAdminFile(f, 'documents');
-                  setLibForm((prev) => ({ ...prev, file_url: uploaded }));
-                } catch (err: any) {
-                  flashError(err?.message || 'تعذر رفع ملف PDF');
-                }
-              }
-            }} />
+            <input type="file" accept=".pdf" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setLibForm({ ...libForm, file_url: await uploadAdminFile(f, 'documents') }); }} />
           </label>
           <textarea rows={2} placeholder="وصف مختصر" value={libForm.description_ar} onChange={(e) => setLibForm({ ...libForm, description_ar: e.target.value })} className="sm:col-span-2 px-3 py-2 border border-slate-300 rounded-lg bg-white" />
           <button type="submit" className="sm:col-span-2 py-2 bg-blue-700 text-white rounded-lg font-semibold inline-flex items-center justify-center gap-1.5">
@@ -625,18 +499,9 @@ export const AdminMediaLibraryTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    try {
-                      const res = await apiFetch(`/api/admin/library/${item.id}`, { method: 'DELETE' });
-                      if (!res.ok) {
-                        flashError(await extractApiError(res, 'تعذر حذف العنصر من المكتبة'));
-                        return;
-                      }
-                      flashNotice('تم حذف العنصر من المكتبة وحفظ التغييرات ✓');
-                      await load();
-                      await refreshBootstrap();
-                    } catch {
-                      flashError('تعذر الاتصال بالخادم');
-                    }
+                    await apiFetch(`/api/admin/library/${item.id}`, { method: 'DELETE' });
+                    flashNotice('تم حذف العنصر من المكتبة وحفظ التغييرات ✓');
+                    load();
                   }}
                   className="text-red-600 p-1 hover:bg-red-50 rounded"
                 >
@@ -658,29 +523,17 @@ export const AdminMediaLibraryTab: React.FC = () => {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  try {
-                    const res = await apiFetch(`/api/admin/library/${editingLib.id}`, {
-                      method: 'PATCH',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(editingLib)
-                    });
-                    if (!res.ok) {
-                      flashError(await extractApiError(res, 'تعذر حفظ تعديلات المكتبة'));
-                      return;
-                    }
-                    setEditingLib(null);
-                    flashNotice('تم حفظ تعديلات المكتبة الرقمية ✓');
-                    await load();
-                    await refreshBootstrap();
-                  } catch {
-                    flashError('تعذر الاتصال بالخادم');
-                  }
+                  await apiFetch(`/api/admin/library/${editingLib.id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(editingLib)
+                  });
+                  setEditingLib(null);
+                  flashNotice('تم حفظ تعديلات المكتبة الرقمية ✓');
+                  load();
                 }}
                 className="space-y-3"
               >
-                {errorMsg && (
-                  <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-                )}
                 <input required placeholder="عنوان الملف / الدليل" value={editingLib.title_ar || ''} onChange={(e) => setEditingLib({ ...editingLib, title_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
                 <select value={editingLib.category || 'pdf_guide'} onChange={(e) => setEditingLib({ ...editingLib, category: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
                   <option value="pdf_guide">ملفات PDF</option>
@@ -695,17 +548,7 @@ export const AdminMediaLibraryTab: React.FC = () => {
                 <label className="flex items-center justify-center gap-1.5 border border-dashed border-slate-300 rounded-lg cursor-pointer py-2">
                   <Upload className="w-3.5 h-3.5 text-blue-700" />
                   <span>{editingLib.file_url ? 'استبدال ملف PDF ✓' : 'رفع ملف PDF'}</span>
-                  <input type="file" accept=".pdf" className="hidden" onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      try {
-                        const uploaded = await uploadAdminFile(f, 'documents');
-                        setEditingLib((prev: any) => prev ? { ...prev, file_url: uploaded } : null);
-                      } catch (err: any) {
-                        flashError(err?.message || 'تعذر رفع ملف PDF');
-                      }
-                    }
-                  }} />
+                  <input type="file" accept=".pdf" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setEditingLib({ ...editingLib, file_url: await uploadAdminFile(f, 'documents') }); }} />
                 </label>
                 <textarea rows={2} placeholder="الوصف" value={editingLib.description_ar || ''} onChange={(e) => setEditingLib({ ...editingLib, description_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
                 <label className="flex items-center gap-2 font-semibold">
@@ -732,7 +575,6 @@ const CERT_STYLE_OPTIONS = [
 ];
 
 export const AdminCertificatesTab: React.FC = () => {
-  const { refreshBootstrap, liveVersion } = useApp();
   const [certs, setCerts] = useState<any[]>([]);
   const [options, setOptions] = useState<{ members: any[]; trainings: any[]; events: any[] }>({
     members: [],
@@ -788,43 +630,25 @@ export const AdminCertificatesTab: React.FC = () => {
   const flashError = (msg: string) => {
     setNotice('');
     setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
+    setTimeout(() => setErrorMsg(''), 5000);
   };
 
-  const load = async (): Promise<boolean> => {
-    try {
-      const [certsRes, optsRes] = await Promise.all([
-        apiFetch(`/api/admin/certificates?search=${encodeURIComponent(search)}`),
-        apiFetch('/api/admin/certificates/options')
-      ]);
-      if (!certsRes.ok) {
-        flashError(await extractApiError(certsRes, 'تعذر تحميل سجل الشهادات'));
-        return false;
-      }
-      const certsData = await certsRes.json();
-      const optsData = optsRes.ok ? await optsRes.json() : { members: [], trainings: [], events: [] };
-      setCerts(Array.isArray(certsData) ? certsData : []);
-      setOptions({
-        members: Array.isArray(optsData?.members) ? optsData.members : [],
-        trainings: Array.isArray(optsData?.trainings) ? optsData.trainings : [],
-        events: Array.isArray(optsData?.events) ? optsData.events : []
-      });
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الشهادات');
-      return false;
-    }
+  const load = async () => {
+    const [certsData, optsData] = await Promise.all([
+      apiFetch(`/api/admin/certificates?search=${encodeURIComponent(search)}`).then((r) => r.json()),
+      apiFetch('/api/admin/certificates/options').then((r) => (r.ok ? r.json() : { members: [], trainings: [], events: [] }))
+    ]);
+    setCerts(Array.isArray(certsData) ? certsData : []);
+    setOptions({
+      members: Array.isArray(optsData?.members) ? optsData.members : [],
+      trainings: Array.isArray(optsData?.trainings) ? optsData.trainings : [],
+      events: Array.isArray(optsData?.events) ? optsData.events : []
+    });
   };
 
   useEffect(() => {
     load();
   }, []);
-
-  useEffect(() => {
-    if (liveVersion > 0 && !editingCert) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const loadProgramRegistrants = async (type: 'training' | 'event', id: string) => {
     if (!id) {
@@ -835,16 +659,10 @@ export const AdminCertificatesTab: React.FC = () => {
     setLoadingRegs(true);
     try {
       const res = await apiFetch(`/api/admin/certificates/program-registrants?source_type=${type}&source_id=${id}`);
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر تحميل المشاركين في البرنامج'));
-        return;
-      }
       const data = await res.json();
       const list = Array.isArray(data) ? data : [];
       setRegistrants(list);
       setSelectedRegIds(list.filter((r) => !r.already_certified && (type === 'event' || r.status !== 'pending')).map((r) => r.id));
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل المشاركين');
     } finally {
       setLoadingRegs(false);
     }
@@ -963,7 +781,7 @@ export const AdminCertificatesTab: React.FC = () => {
           return;
         }
         flashNotice(`تم منح وإصدار ${data.count} شهادة بنجاح ✓${data.skipped ? ` (تم تخطي ${data.skipped} لديه شهادة مسبقة)` : ''}`);
-        await Promise.all([load(), loadProgramRegistrants(programSource.type, programSource.id), refreshBootstrap()]);
+        await Promise.all([load(), loadProgramRegistrants(programSource.type, programSource.id)]);
         return;
       }
 
@@ -982,14 +800,14 @@ export const AdminCertificatesTab: React.FC = () => {
             member_ids: selectedMemberIds
           })
         });
+        const data = await res.json();
         if (!res.ok) {
-          flashError(await extractApiError(res, 'تعذر إصدار الشهادات للأعضاء'));
+          flashError(data.error || 'تعذر إصدار الشهادات للأعضاء');
           return;
         }
-        const data = await res.json();
         setSelectedMemberIds([]);
         flashNotice(`تمت إضافة وإصدار ${data.count} شهادة للأعضاء المحددين وحفظها في بواباتهم ✓`);
-        await Promise.all([load(), refreshBootstrap()]);
+        await load();
         return;
       }
 
@@ -1008,15 +826,14 @@ export const AdminCertificatesTab: React.FC = () => {
           recipient_email: manualRecipient.recipient_email.trim()
         })
       });
+      const data = await res.json();
       if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر إصدار الشهادة'));
+        flashError(data.error || 'تعذر إصدار الشهادة');
         return;
       }
       setManualRecipient({ recipient_name: '', recipient_email: '' });
       flashNotice('تم إصدار الشهادة وحفظها بنجاح ✓');
-      await Promise.all([load(), refreshBootstrap()]);
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء إصدار الشهادة');
+      await load();
     } finally {
       setIssuing(false);
     }
@@ -1045,15 +862,18 @@ export const AdminCertificatesTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الشهادات الإلكترونية واستوديو الذكاء الاصطناعي"
         notice={notice}
-        error={errorMsg}
         saveLabel="تحديث ومزامنة الشهادات"
         onSave={async () => {
-          const ok = await load();
-          await refreshBootstrap();
-          if (ok) flashNotice('تم تحديث سجل الشهادات الإلكترونية بنجاح ✓');
-          return ok;
+          await load();
+          flashNotice('تم تحديث سجل الشهادات الإلكترونية بنجاح ✓');
         }}
       />
+
+      {errorMsg && (
+        <div className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-4 py-3 rounded-xl">
+          {errorMsg}
+        </div>
+      )}
 
       {/* AI Certificate Generator Studio */}
       <div className="bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 text-white rounded-2xl p-6 space-y-4 border border-blue-800/50 shadow-lg">
@@ -1575,22 +1395,13 @@ export const AdminCertificatesTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        try {
-                          const res = await apiFetch(`/api/admin/certificates/${c.id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ status: c.status === 'valid' ? 'revoked' : 'valid' })
-                          });
-                          if (!res.ok) {
-                            flashError(await extractApiError(res, 'تعذر تحديث حالة الشهادة'));
-                            return;
-                          }
-                          flashNotice('تم تحديث وحفظ حالة الشهادة ✓');
-                          await load();
-                          await refreshBootstrap();
-                        } catch {
-                          flashError('تعذر الاتصال بالخادم');
-                        }
+                        await apiFetch(`/api/admin/certificates/${c.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ status: c.status === 'valid' ? 'revoked' : 'valid' })
+                        });
+                        flashNotice('تم تحديث وحفظ حالة الشهادة ✓');
+                        load();
                       }}
                       className="text-amber-700 hover:underline"
                     >
@@ -1599,18 +1410,9 @@ export const AdminCertificatesTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        try {
-                          const res = await apiFetch(`/api/admin/certificates/${c.id}`, { method: 'DELETE' });
-                          if (!res.ok) {
-                            flashError(await extractApiError(res, 'تعذر حذف الشهادة'));
-                            return;
-                          }
-                          flashNotice('تم حذف الشهادة وحفظ التغييرات ✓');
-                          await load();
-                          await refreshBootstrap();
-                        } catch {
-                          flashError('تعذر الاتصال بالخادم');
-                        }
+                        await apiFetch(`/api/admin/certificates/${c.id}`, { method: 'DELETE' });
+                        flashNotice('تم حذف الشهادة وحفظ التغييرات ✓');
+                        load();
                       }}
                       className="text-red-600 hover:underline"
                     >
@@ -1637,29 +1439,17 @@ export const AdminCertificatesTab: React.FC = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                try {
-                  const res = await apiFetch(`/api/admin/certificates/${editingCert.id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(editingCert)
-                  });
-                  if (!res.ok) {
-                    flashError(await extractApiError(res, 'تعذر حفظ تعديلات الشهادة'));
-                    return;
-                  }
-                  setEditingCert(null);
-                  flashNotice('تم حفظ تعديلات الشهادة بنجاح ✓');
-                  await load();
-                  await refreshBootstrap();
-                } catch {
-                  flashError('تعذر الاتصال بالخادم أثناء حفظ الشهادة');
-                }
+                await apiFetch(`/api/admin/certificates/${editingCert.id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(editingCert)
+                });
+                setEditingCert(null);
+                flashNotice('تم حفظ تعديلات الشهادة بنجاح ✓');
+                load();
               }}
               className="space-y-3"
             >
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <input required placeholder="اسم المستفيد" value={editingCert.recipient_name || ''} onChange={(e) => setEditingCert({ ...editingCert, recipient_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <input placeholder="البريد الإلكتروني" value={editingCert.recipient_email || ''} onChange={(e) => setEditingCert({ ...editingCert, recipient_email: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <input placeholder="عنوان الشهادة" value={editingCert.title_ar || ''} onChange={(e) => setEditingCert({ ...editingCert, title_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
@@ -1689,7 +1479,7 @@ export const AdminCertificatesTab: React.FC = () => {
 };
 
 export const AdminPartnersTab: React.FC = () => {
-  const { settings, refreshBootstrap, liveVersion } = useApp();
+  const { settings, refreshBootstrap } = useApp();
   const [partners, setPartners] = useState<any[]>([]);
   const [marquee, setMarquee] = useState({
     marquee_enabled: settings.marquee_enabled !== 'false',
@@ -1709,102 +1499,48 @@ export const AdminPartnersTab: React.FC = () => {
   });
   const [editingPartner, setEditingPartner] = useState<any | null>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
-  useEffect(() => {
-    setMarquee({
-      marquee_enabled: settings.marquee_enabled !== 'false',
-      marquee_speed: Number(settings.marquee_speed || 28),
-      marquee_direction: settings.marquee_direction === 'ltr' ? 'ltr' : 'rtl',
-      marquee_color_mode: settings.marquee_color_mode === 'white' ? 'white' : 'color'
-    });
-  }, [settings.marquee_enabled, settings.marquee_speed, settings.marquee_direction, settings.marquee_color_mode]);
 
   const flashNotice = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3200);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/partners');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل قائمة الشركاء'));
-        return false;
-      }
-      const d = await r.json();
-      setPartners(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الشركاء');
-      return false;
-    }
-  };
+  const load = () => apiFetch('/api/admin/partners').then((r) => r.json()).then((d) => setPartners(Array.isArray(d) ? d : []));
   useEffect(() => { load(); }, []);
-  useEffect(() => {
-    if (liveVersion > 0 && !editingPartner) {
-      void load();
-    }
-  }, [liveVersion]);
 
-  const saveMarquee = async (): Promise<boolean> => {
-    try {
-      const res = await apiFetch('/api/admin/marquee-settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(marquee)
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ إعدادات الشريط المتحرك'));
-        return false;
-      }
-      await refreshBootstrap();
-      flashNotice('تم حفظ إعدادات الشريط المتحرك والشركاء بنجاح ✓');
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ إعدادات الشريط');
-      return false;
-    }
+  const saveMarquee = async () => {
+    await apiFetch('/api/admin/marquee-settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(marquee)
+    });
+    await refreshBootstrap();
+    flashNotice('تم حفظ إعدادات الشريط المتحرك والشركاء بنجاح ✓');
   };
 
   const saveEditPartner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPartner) return;
-    try {
-      const res = await apiFetch(`/api/admin/partners/${editingPartner.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name_ar: editingPartner.name_ar,
-          name_en: editingPartner.name_en,
-          partner_type: editingPartner.partner_type,
-          description_ar: editingPartner.description_ar,
-          description_en: editingPartner.description_en,
-          logo_url: editingPartner.logo_url,
-          website_url: editingPartner.website_url,
-          marquee_order: Number(editingPartner.marquee_order ?? 10),
-          show_in_marquee: Boolean(editingPartner.show_in_marquee),
-          is_visible: Boolean(editingPartner.is_visible)
-        })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ تعديلات الشريك'));
-        return;
-      }
-      setEditingPartner(null);
-      flashNotice('تم حفظ تعديلات بيانات الشريك وموقعه الإلكتروني بنجاح ✓');
-      await load();
-      await refreshBootstrap();
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ تعديلات الشريك');
-    }
+    await apiFetch(`/api/admin/partners/${editingPartner.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name_ar: editingPartner.name_ar,
+        name_en: editingPartner.name_en,
+        partner_type: editingPartner.partner_type,
+        description_ar: editingPartner.description_ar,
+        description_en: editingPartner.description_en,
+        logo_url: editingPartner.logo_url,
+        website_url: editingPartner.website_url,
+        marquee_order: Number(editingPartner.marquee_order ?? 10),
+        show_in_marquee: Boolean(editingPartner.show_in_marquee),
+        is_visible: Boolean(editingPartner.is_visible)
+      })
+    });
+    setEditingPartner(null);
+    flashNotice('تم حفظ تعديلات بيانات الشريك وموقعه الإلكتروني بنجاح ✓');
+    load();
+    refreshBootstrap();
   };
 
   return (
@@ -1812,12 +1548,10 @@ export const AdminPartnersTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الشركاء والشريط المتحرك"
         notice={notice}
-        error={errorMsg}
         saveLabel="حفظ جميع التغييرات"
         onSave={async () => {
-          const mOk = await saveMarquee();
-          const lOk = await load();
-          return mOk && lOk;
+          await saveMarquee();
+          await load();
         }}
       />
 
@@ -1859,19 +1593,11 @@ export const AdminPartnersTab: React.FC = () => {
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          try {
-            const res = await apiFetch('/api/admin/partners', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-            if (!res.ok) {
-              flashError(await extractApiError(res, 'تعذر إضافة الشريك'));
-              return;
-            }
-            setForm({ name_ar: '', name_en: '', partner_type: 'partner', description_ar: '', logo_url: '', website_url: '', show_in_marquee: true, marquee_order: 10 });
-            flashNotice('تم حفظ وإضافة الشريك وموقعه الإلكتروني بنجاح ✓');
-            await load();
-            await refreshBootstrap();
-          } catch {
-            flashError('تعذر الاتصال بالخادم أثناء إضافة الشريك');
-          }
+          await apiFetch('/api/admin/partners', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+          setForm({ name_ar: '', name_en: '', partner_type: 'partner', description_ar: '', logo_url: '', website_url: '', show_in_marquee: true, marquee_order: 10 });
+          flashNotice('تم حفظ وإضافة الشريك وموقعه الإلكتروني بنجاح ✓');
+          load();
+          refreshBootstrap();
         }}
         className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs"
       >
@@ -1902,17 +1628,7 @@ export const AdminPartnersTab: React.FC = () => {
           <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-lg py-2.5 cursor-pointer hover:bg-slate-50">
             <Upload className="w-4 h-4 text-blue-700" />
             <span>{form.logo_url ? 'تم رفع الشعار ✓' : 'رفع شعار الجهة *'}</span>
-            <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (f) {
-                try {
-                  const uploaded = await uploadAdminFile(f, 'logos');
-                  setForm((prev) => ({ ...prev, logo_url: uploaded }));
-                } catch (err: any) {
-                  flashError(err?.message || 'تعذر رفع شعار الشريك');
-                }
-              }
-            }} />
+            <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, logo_url: await uploadAdminFile(f, 'logos') }); }} />
           </label>
           <label className="flex items-center gap-2 font-semibold">
             <input type="checkbox" checked={form.show_in_marquee} onChange={(e) => setForm({ ...form, show_in_marquee: e.target.checked })} />
@@ -1967,22 +1683,14 @@ export const AdminPartnersTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/partners/${p.id}`, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ show_in_marquee: !p.show_in_marquee })
-                        });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر تحديث ظهور الشريك بالشريط'));
-                          return;
-                        }
-                        flashNotice('تم تحديث وحفظ ظهور الشريك في الشريط ✓');
-                        await load();
-                        await refreshBootstrap();
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/partners/${p.id}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ show_in_marquee: !p.show_in_marquee })
+                      });
+                      flashNotice('تم تحديث وحفظ ظهور الشريك في الشريط ✓');
+                      load();
+                      refreshBootstrap();
                     }}
                     className="px-2.5 py-1 border border-slate-300 rounded-md hover:bg-slate-50"
                   >
@@ -1991,22 +1699,14 @@ export const AdminPartnersTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/partners/${p.id}`, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ is_visible: !p.is_visible })
-                        });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر تحديث حالة الشريك'));
-                          return;
-                        }
-                        flashNotice('تم تحديث وحفظ حالة الشريك ✓');
-                        await load();
-                        await refreshBootstrap();
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/partners/${p.id}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ is_visible: !p.is_visible })
+                      });
+                      flashNotice('تم تحديث وحفظ حالة الشريك ✓');
+                      load();
+                      refreshBootstrap();
                     }}
                     className="px-2.5 py-1 border border-slate-300 rounded-md hover:bg-slate-50"
                   >
@@ -2015,18 +1715,10 @@ export const AdminPartnersTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/partners/${p.id}`, { method: 'DELETE' });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر حذف الشريك'));
-                          return;
-                        }
-                        flashNotice('تم حذف الشريك وحفظ التغييرات ✓');
-                        await load();
-                        await refreshBootstrap();
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/partners/${p.id}`, { method: 'DELETE' });
+                      flashNotice('تم حذف الشريك وحفظ التغييرات ✓');
+                      load();
+                      refreshBootstrap();
                     }}
                     className="p-1.5 text-red-600 hover:bg-red-50 rounded-md"
                     title="حذف الشريك"
@@ -2049,9 +1741,6 @@ export const AdminPartnersTab: React.FC = () => {
               <button type="button" onClick={() => setEditingPartner(null)}><X className="w-5 h-5 text-slate-400" /></button>
             </div>
             <form onSubmit={saveEditPartner} className="space-y-3">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">اسم الجهة / الشريك (عربي) *</label>
                 <input required value={editingPartner.name_ar || ''} onChange={(e) => setEditingPartner({ ...editingPartner, name_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
@@ -2097,17 +1786,7 @@ export const AdminPartnersTab: React.FC = () => {
                 <label className="flex-1 flex items-center justify-center gap-1.5 border border-dashed border-blue-400 bg-white rounded-lg py-2 cursor-pointer font-semibold text-blue-800">
                   <Upload className="w-3.5 h-3.5" />
                   <span>تغيير / استبدال شعار الشريك</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      try {
-                        const uploaded = await uploadAdminFile(f, 'logos');
-                        setEditingPartner((prev: any) => prev ? { ...prev, logo_url: uploaded } : null);
-                      } catch (err: any) {
-                        flashError(err?.message || 'تعذر رفع شعار الشريك');
-                      }
-                    }
-                  }} />
+                  <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setEditingPartner({ ...editingPartner, logo_url: await uploadAdminFile(f, 'logos') }); }} />
                 </label>
               </div>
               <div className="flex flex-wrap gap-4 pt-1">

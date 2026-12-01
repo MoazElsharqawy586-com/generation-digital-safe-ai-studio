@@ -15,7 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch, extractApiError } from '../../lib/authFetch';
+import { apiFetch } from '../../lib/authFetch';
 import { uploadAdminFile } from './adminHelpers';
 import { SafeImage } from '../../components/SafeImage';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
@@ -42,7 +42,7 @@ const PLACEMENT_OPTIONS = [
 ];
 
 export const AdminLogosIdentitySection: React.FC = () => {
-  const { settings, refreshBootstrap, liveVersion } = useApp();
+  const { settings, refreshBootstrap } = useApp();
   const [logos, setLogos] = useState<BrandLogo[]>([]);
   const [slots, setSlots] = useState<Record<string, string>>({
     logo_url: '',
@@ -54,7 +54,6 @@ export const AdminLogosIdentitySection: React.FC = () => {
   });
   const [savingSlots, setSavingSlots] = useState(false);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<BrandLogo | null>(null);
   const [form, setForm] = useState({
@@ -69,25 +68,9 @@ export const AdminLogosIdentitySection: React.FC = () => {
     assign_slot: ''
   });
 
-  const flash = (msg: string) => {
-    setErrorMsg('');
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 3500);
-  };
-
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const res = await apiFetch('/api/admin/brand-logos');
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر تحميل سجل الشعارات'));
-        return false;
-      }
+  const load = async () => {
+    const res = await apiFetch('/api/admin/brand-logos');
+    if (res.ok) {
       const data = await res.json();
       setLogos(Array.isArray(data.logos) ? data.logos : []);
       setSlots({
@@ -98,10 +81,6 @@ export const AdminLogosIdentitySection: React.FC = () => {
         umbrella_logo_url: data.settings?.umbrella_logo_url || '',
         ministry_logo_url: data.settings?.ministry_logo_url || ''
       });
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الشعارات');
-      return false;
     }
   };
 
@@ -109,13 +88,12 @@ export const AdminLogosIdentitySection: React.FC = () => {
     load();
   }, []);
 
-  useEffect(() => {
-    if (liveVersion > 0 && !modalOpen) {
-      void load();
-    }
-  }, [liveVersion]);
+  const flash = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 3500);
+  };
 
-  const saveQuickSlots = async (): Promise<boolean> => {
+  const saveQuickSlots = async () => {
     setSavingSlots(true);
     try {
       const res = await apiFetch('/api/admin/brand-logos/quick-settings', {
@@ -123,99 +101,63 @@ export const AdminLogosIdentitySection: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(slots)
       });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ توزيع الشعارات'));
-        return false;
+      if (res.ok) {
+        await refreshBootstrap();
+        flash('تم حفظ توزيع الشعارات والأيقونات وتحديث الموقع الفوري بنجاح ✓');
       }
-      await refreshBootstrap();
-      flash('تم حفظ توزيع الشعارات والأيقونات وتحديث الموقع الفوري بنجاح ✓');
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ الشعارات');
-      return false;
     } finally {
       setSavingSlots(false);
     }
   };
 
   const uploadToSlot = async (slotKey: string, file: File) => {
-    try {
-      const url = await uploadAdminFile(file, 'logos');
-      const res = await apiFetch('/api/admin/brand-logos/quick-settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [slotKey]: url })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ الشعار المرفوع'));
-        return;
-      }
-      setSlots((prev) => ({ ...prev, [slotKey]: url }));
-      await refreshBootstrap();
-      flash('تم رفع الشعار الجديد وحفظه مباشرة في قاعدة البيانات ✓');
-    } catch (err: any) {
-      flashError(err?.message || 'تعذر رفع ملف الشعار');
-    }
+    const url = await uploadAdminFile(file, 'logos');
+    const nextSlots = { ...slots, [slotKey]: url };
+    setSlots(nextSlots);
+    await apiFetch('/api/admin/brand-logos/quick-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [slotKey]: url })
+    });
+    await refreshBootstrap();
+    flash('تم رفع الشعار الجديد وحفظه مباشرة في قاعدة البيانات ✓');
   };
 
   const assignLogoToSlot = async (logoId: number, slot: string, slotLabel: string) => {
-    try {
-      const res = await apiFetch(`/api/admin/brand-logos/${logoId}/assign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slot })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر تعيين الشعار'));
-        return;
-      }
+    const res = await apiFetch(`/api/admin/brand-logos/${logoId}/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot })
+    });
+    if (res.ok) {
       await load();
       await refreshBootstrap();
       flash(`تم تعيين الشعار بنجاح لخانة: ${slotLabel} ✓`);
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تعيين الشعار');
     }
   };
 
   const saveLogoModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.logo_url) {
-      flashError('يرجى رفع صورة الشعار أولاً');
-      return;
-    }
-    try {
-      const url = editing ? `/api/admin/brand-logos/${editing.id}` : '/api/admin/brand-logos';
-      const res = await apiFetch(url, {
-        method: editing ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ الشعار'));
-        return;
-      }
+    if (!form.logo_url) return;
+    const url = editing ? `/api/admin/brand-logos/${editing.id}` : '/api/admin/brand-logos';
+    const res = await apiFetch(url, {
+      method: editing ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form)
+    });
+    if (res.ok) {
       setModalOpen(false);
       await load();
       await refreshBootstrap();
       flash(editing ? 'تم تعديل الشعار وتحديث الموقع ✓' : 'تمت إضافة الشعار الجديد بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ الشعار');
     }
   };
 
   const deleteLogo = async (id: number) => {
-    try {
-      const res = await apiFetch(`/api/admin/brand-logos/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حذف الشعار'));
-        return;
-      }
-      await load();
-      await refreshBootstrap();
-      flash('تم حذف الشعار بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حذف الشعار');
-    }
+    await apiFetch(`/api/admin/brand-logos/${id}`, { method: 'DELETE' });
+    await load();
+    await refreshBootstrap();
+    flash('تم حذف الشعار بنجاح');
   };
 
   const slotCards = [
@@ -235,7 +177,6 @@ export const AdminLogosIdentitySection: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="إدارة الشعارات والهوية البصرية"
         notice={notice}
-        error={errorMsg}
         onSave={saveQuickSlots}
         saving={savingSlots}
         saveLabel="حفظ الشعارات والهوية"
@@ -515,9 +456,6 @@ export const AdminLogosIdentitySection: React.FC = () => {
             </div>
 
             <form onSubmit={saveLogoModal} className="space-y-3">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <input
                 required
                 placeholder="اسم الشعار أو الجهة (مثال: شعار مبادرة جيل رقمي آمن)"
@@ -625,12 +563,8 @@ export const AdminLogosIdentitySection: React.FC = () => {
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
                       if (f) {
-                        try {
-                          const uploaded = await uploadAdminFile(f, 'logos');
-                          setForm((prev) => ({ ...prev, logo_url: uploaded }));
-                        } catch (err: any) {
-                          flashError(err?.message || 'تعذر رفع صورة الشعار');
-                        }
+                        const uploaded = await uploadAdminFile(f, 'logos');
+                        setForm((prev) => ({ ...prev, logo_url: uploaded }));
                       }
                     }}
                   />

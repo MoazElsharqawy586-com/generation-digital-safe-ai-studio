@@ -4,7 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { GoogleGenAI, Type } from '@google/genai';
-import { db, generateSafeCode, generateNextMemberNumber, UPLOADS_DIR } from './db.ts';
+import { db, generateSafeCode, generateNextMemberNumber } from './db.ts';
 import {
   type AuthedRequest,
   PERMISSION_GROUPS,
@@ -16,36 +16,16 @@ import {
   requireSuperAdmin
 } from './auth.ts';
 import { syncPublicSeoFiles } from './seo.ts';
-import { broadcastLiveSync } from './liveSync.ts';
 
 const router = Router();
 router.use(requireAuth);
-
-router.use((req, res, next) => {
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !req.path.startsWith('/upload')) {
-    res.on('finish', () => {
-      if (res.statusCode < 400) {
-        const seg = req.path.split('/').filter(Boolean)[0] || 'all';
-        broadcastLiveSync(seg);
-        if (['news', 'events', 'trainings', 'projects', 'committees', 'leadership', 'partners', 'gallery', 'library', 'settings'].includes(seg)) {
-          try {
-            syncPublicSeoFiles();
-          } catch {
-            // non-fatal SEO file sync error
-          }
-        }
-      }
-    });
-  }
-  next();
-});
 
 const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
     const folder = String((req.query.folder as string) || 'images').replace(/[^a-z0-9_-]/gi, '');
     const allowed = ['images', 'logos', 'avatars', 'documents', 'media'];
     const safeFolder = allowed.includes(folder) ? folder : 'images';
-    cb(null, path.join(UPLOADS_DIR, safeFolder));
+    cb(null, path.resolve(process.cwd(), 'uploads', safeFolder));
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
@@ -723,35 +703,21 @@ router.post('/cards/issue-leadership', requirePermission('cards'), (req: AuthedR
 
 router.patch('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'معرف الكارنيه غير صالح' });
-    return;
-  }
   const existing = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(id) as any;
   if (!existing) {
     res.status(404).json({ error: 'الكارنيه غير موجود' });
     return;
   }
-  const b = req.body || {};
+  const b = req.body;
   const { status, expiry_date, issue_date, card_number, design_id } = b;
-  const nextCardNumber =
-    card_number !== undefined && String(card_number).trim() ? String(card_number).trim() : existing.card_number;
-  if (nextCardNumber !== existing.card_number) {
-    const dup = db.prepare('SELECT id FROM membership_cards WHERE card_number = ? AND id != ?').get(nextCardNumber, id);
-    if (dup) {
-      res.status(400).json({ error: 'رقم الكارنيه مستخدم بالفعل لعضو آخر' });
-      return;
-    }
-  }
-  const nextDesignId = design_id !== undefined && Number.isFinite(Number(design_id)) ? Number(design_id) : existing.design_id;
   db.prepare(
     'UPDATE membership_cards SET card_number = ?, issue_date = ?, status = ?, expiry_date = ?, design_id = ? WHERE id = ?'
   ).run(
-    nextCardNumber,
+    card_number !== undefined && String(card_number).trim() ? String(card_number).trim() : existing.card_number,
     issue_date !== undefined && String(issue_date).trim() ? String(issue_date).trim() : existing.issue_date,
     status ?? existing.status,
     expiry_date !== undefined ? String(expiry_date) : existing.expiry_date,
-    nextDesignId,
+    design_id !== undefined ? Number(design_id) : existing.design_id,
     id
   );
 
@@ -767,17 +733,11 @@ router.patch('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res:
   ) {
     const memberRow = db.prepare('SELECT * FROM members WHERE id = ?').get(existing.member_id) as any;
     if (memberRow) {
-      const nextFullName =
-        b.full_name !== undefined && String(b.full_name).trim() ? String(b.full_name).trim() : memberRow.full_name;
-      const nextPosition =
-        b.position_title !== undefined && String(b.position_title).trim()
-          ? String(b.position_title).trim()
-          : memberRow.position_title;
       db.prepare(
         `UPDATE members SET full_name = ?, position_title = ?, national_id_number = ?, governorate = ?, committee_id = ?, avatar_url = ? WHERE id = ?`
       ).run(
-        nextFullName,
-        nextPosition,
+        b.full_name !== undefined ? String(b.full_name).trim() : memberRow.full_name,
+        b.position_title !== undefined ? String(b.position_title).trim() : memberRow.position_title,
         b.national_id_number !== undefined ? String(b.national_id_number).trim() : memberRow.national_id_number,
         b.governorate !== undefined ? String(b.governorate).trim() : memberRow.governorate,
         b.committee_id !== undefined ? (b.committee_id ? Number(b.committee_id) : null) : memberRow.committee_id,
@@ -787,7 +747,7 @@ router.patch('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res:
     }
   }
 
-  logAudit(req, 'update', 'membership_card', id, { status, expiry_date, card_number: nextCardNumber });
+  logAudit(req, 'update', 'membership_card', id, { status, expiry_date, card_number });
   const updated = db
     .prepare(
       `SELECT mc.*, m.full_name, m.member_number, m.national_id_number, m.governorate, m.avatar_url, m.position_title, m.committee_id, c.name_ar as committee_name
@@ -802,10 +762,6 @@ router.patch('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res:
 
 router.delete('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'معرف الكارنيه غير صالح' });
-    return;
-  }
   db.prepare('DELETE FROM membership_cards WHERE id = ?').run(id);
   logAudit(req, 'delete', 'membership_card', id);
   res.json({ success: true });
@@ -813,10 +769,6 @@ router.delete('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res
 
 router.patch('/card-designs/:id', requirePermission('cards'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'معرف التصميم غير صالح' });
-    return;
-  }
   const existing = db.prepare('SELECT * FROM card_designs WHERE id = ?').get(id) as any;
   if (!existing) {
     res.status(404).json({ error: 'التصميم غير موجود' });
@@ -905,36 +857,27 @@ router.post('/card-logos', requirePermission('cards'), (req: AuthedRequest, res:
 
 router.patch('/card-logos/:id', requirePermission('cards'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'معرف الشعار غير صالح' });
-    return;
-  }
   const existing = db.prepare('SELECT * FROM card_logos WHERE id = ?').get(id) as any;
   if (!existing) {
     res.status(404).json({ error: 'الشعار غير موجود' });
     return;
   }
-  const b = req.body || {};
-  const nextX = b.x_percent !== undefined && Number.isFinite(Number(b.x_percent)) ? Number(b.x_percent) : existing.x_percent;
-  const nextY = b.y_percent !== undefined && Number.isFinite(Number(b.y_percent)) ? Number(b.y_percent) : existing.y_percent;
-  const nextW = b.width_px !== undefined && Number.isFinite(Number(b.width_px)) ? Number(b.width_px) : existing.width_px;
-  const nextH = b.height_px !== undefined && Number.isFinite(Number(b.height_px)) ? Number(b.height_px) : existing.height_px;
-  const nextSort = b.sort_order !== undefined && Number.isFinite(Number(b.sort_order)) ? Number(b.sort_order) : existing.sort_order;
+  const b = req.body;
   db.prepare(
     `UPDATE card_logos SET
       name = ?, logo_url = ?, side = ?, card_type = ?, x_percent = ?, y_percent = ?,
       width_px = ?, height_px = ?, sort_order = ?, is_active = ?
      WHERE id = ?`
   ).run(
-    b.name !== undefined && String(b.name).trim() ? String(b.name).trim() : existing.name,
-    b.logo_url !== undefined && String(b.logo_url).trim() ? String(b.logo_url).trim() : existing.logo_url,
+    b.name ?? existing.name,
+    b.logo_url ?? existing.logo_url,
     b.side ?? existing.side,
     b.card_type ?? existing.card_type,
-    nextX,
-    nextY,
-    nextW,
-    nextH,
-    nextSort,
+    b.x_percent !== undefined ? Number(b.x_percent) : existing.x_percent,
+    b.y_percent !== undefined ? Number(b.y_percent) : existing.y_percent,
+    b.width_px !== undefined ? Number(b.width_px) : existing.width_px,
+    b.height_px !== undefined ? Number(b.height_px) : existing.height_px,
+    b.sort_order !== undefined ? Number(b.sort_order) : existing.sort_order,
     b.is_active !== undefined ? (b.is_active ? 1 : 0) : existing.is_active,
     id
   );
@@ -1900,7 +1843,6 @@ router.post('/brand-logos/:id/assign', requireAnyPermission(['logos', 'settings'
     existing.logo_url
   );
   logAudit(req, 'assign_logo_slot', 'settings', settingKey, { brandLogoId: id, logo_url: existing.logo_url });
-  syncPublicSeoFiles();
   res.json({ success: true, slot, settingKey, logo_url: existing.logo_url });
 });
 
@@ -1916,7 +1858,6 @@ router.put('/brand-logos/quick-settings', requireAnyPermission(['logos', 'settin
   });
   tx();
   logAudit(req, 'update_brand_slots', 'settings', 'brand_logos', req.body || {});
-  syncPublicSeoFiles();
   res.json({ success: true });
 });
 
@@ -2761,305 +2702,6 @@ router.delete('/admins/:userId', requirePermission('admins:delete'), (req: Authe
 // ==================== AUDIT LOGS ====================
 router.get('/audit-logs', requirePermission('audit'), (_req: AuthedRequest, res: Response) => {
   res.json(db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200').all());
-});
-
-// ==================== FULL PLATFORM BACKUP & CROSS-ENVIRONMENT SYNC ====================
-const BACKUP_TABLES_ORDER: { name: string; columns: string[] }[] = [
-  { name: 'settings', columns: ['key', 'value', 'updated_at'] },
-  {
-    name: 'committees',
-    columns: [
-      'id', 'slug', 'name_ar', 'name_en', 'logo_url', 'description_ar', 'description_en',
-      'tasks_ar', 'tasks_en', 'head_name', 'head_title', 'deputy_head_name', 'coordinator_name',
-      'sort_order', 'is_active', 'created_at'
-    ]
-  },
-  {
-    name: 'members',
-    columns: [
-      'id', 'user_id', 'member_number', 'full_name', 'full_name_en', 'avatar_url', 'birth_date',
-      'gender', 'governorate', 'area', 'phone', 'whatsapp', 'email', 'qualification',
-      'university_school', 'major', 'graduation_year', 'national_id_number',
-      'national_id_front_url', 'national_id_back_url', 'committee_id', 'position_title',
-      'status', 'joined_at', 'renewed_at', 'expires_at', 'created_at'
-    ]
-  },
-  {
-    name: 'committee_members',
-    columns: ['id', 'committee_id', 'member_id', 'person_name', 'role_title', 'avatar_url', 'bio', 'joined_at', 'is_head']
-  },
-  {
-    name: 'leadership',
-    columns: [
-      'id', 'name_ar', 'name_en', 'role_ar', 'role_en', 'tier', 'committee_id', 'governorate',
-      'avatar_url', 'bio_ar', 'bio_en', 'joined_at', 'sort_order', 'is_active'
-    ]
-  },
-  {
-    name: 'membership_applications',
-    columns: [
-      'id', 'application_number', 'full_name', 'avatar_url', 'birth_date', 'gender', 'governorate',
-      'area', 'phone', 'whatsapp', 'email', 'qualification', 'university_school', 'major',
-      'graduation_year', 'experiences', 'skills', 'interests', 'preferred_committee_id',
-      'assigned_committee_id', 'reason', 'availability', 'cv_url', 'national_id_number',
-      'national_id_front_url', 'national_id_back_url', 'custom_answers_json', 'status',
-      'admin_notes', 'reviewed_by', 'reviewed_at', 'created_at'
-    ]
-  },
-  {
-    name: 'join_questions',
-    columns: ['id', 'question_ar', 'question_en', 'field_type', 'options_json', 'placeholder_ar', 'is_required', 'sort_order', 'is_active', 'created_at']
-  },
-  {
-    name: 'card_designs',
-    columns: [
-      'id', 'name', 'card_type', 'front_bg', 'back_bg', 'accent_color', 'text_color',
-      'orientation', 'show_expiry', 'footer_note_ar', 'header_title_ar', 'header_title_en',
-      'header_subtitle_ar', 'card_badge_ar', 'side_slogan_ar', 'verify_badge_ar', 'vp_title_ar',
-      'vp_names_ar', 'president_title_ar', 'president_name_ar', 'president_signature_url',
-      'president_signature_text', 'stamp_url', 'show_stamp', 'stamp_position', 'whatsapp_number',
-      'back_title_ar', 'back_slogan_ar', 'extra_rows_json', 'is_default', 'updated_at'
-    ]
-  },
-  {
-    name: 'card_logos',
-    columns: ['id', 'name', 'logo_url', 'side', 'card_type', 'x_percent', 'y_percent', 'width_px', 'height_px', 'sort_order', 'is_active', 'created_at']
-  },
-  {
-    name: 'membership_cards',
-    columns: ['id', 'member_id', 'card_number', 'design_id', 'issue_date', 'expiry_date', 'status', 'qr_token', 'issued_by', 'created_at']
-  },
-  {
-    name: 'partners',
-    columns: ['id', 'name_ar', 'name_en', 'partner_type', 'description_ar', 'description_en', 'logo_url', 'website_url', 'show_in_marquee', 'marquee_order', 'is_visible', 'created_at']
-  },
-  {
-    name: 'partner_logos',
-    columns: ['id', 'partner_id', 'label', 'logo_url', 'variant', 'sort_order', 'is_active']
-  },
-  {
-    name: 'brand_logos',
-    columns: ['id', 'title_ar', 'title_en', 'role_key', 'logo_url', 'alt_text', 'placement', 'sort_order', 'is_active', 'created_at']
-  },
-  {
-    name: 'news',
-    columns: [
-      'id', 'slug', 'title_ar', 'title_en', 'excerpt_ar', 'excerpt_en', 'content_ar', 'content_en',
-      'cover_image', 'cover_alt', 'gallery_json', 'author_name', 'department_ar', 'category',
-      'keywords', 'share_image_url', 'logo_url', 'committee_id', 'status', 'published_at', 'created_at', 'updated_at'
-    ]
-  },
-  {
-    name: 'events',
-    columns: [
-      'id', 'title_ar', 'title_en', 'event_type', 'description_ar', 'description_en', 'cover_image',
-      'cover_alt', 'gallery_json', 'share_image_url', 'logo_url', 'event_date', 'attendance_mode',
-      'location', 'location_url', 'organizer', 'partners_text', 'registration_url', 'status',
-      'committee_id', 'created_at'
-    ]
-  },
-  {
-    name: 'event_registrations',
-    columns: ['id', 'event_id', 'full_name', 'email', 'phone', 'governorate', 'notes', 'created_at']
-  },
-  {
-    name: 'trainings',
-    columns: [
-      'id', 'title_ar', 'title_en', 'track', 'trainer_name', 'description_ar', 'description_en',
-      'cover_image', 'start_date', 'hours', 'delivery_mode', 'location', 'location_url',
-      'seats_total', 'seats_taken', 'external_registration_url', 'registration_status', 'created_at'
-    ]
-  },
-  {
-    name: 'training_registrations',
-    columns: ['id', 'training_id', 'full_name', 'email', 'phone', 'governorate', 'member_number', 'status', 'created_at']
-  },
-  {
-    name: 'projects',
-    columns: [
-      'id', 'title_ar', 'title_en', 'description_ar', 'description_en', 'objectives_ar', 'objectives_en',
-      'target_audience_ar', 'target_audience_en', 'cover_image', 'cover_alt', 'gallery_json',
-      'share_image_url', 'logo_url', 'execution_date', 'attendance_mode', 'location', 'location_url',
-      'external_url', 'partners_text', 'results_ar', 'results_en', 'status', 'created_at'
-    ]
-  },
-  {
-    name: 'albums',
-    columns: ['id', 'title_ar', 'title_en', 'category', 'description_ar', 'cover_image', 'created_at']
-  },
-  {
-    name: 'gallery',
-    columns: ['id', 'album_id', 'media_type', 'title_ar', 'title_en', 'caption_ar', 'alt_text', 'url', 'thumbnail_url', 'event_date', 'entity_type', 'entity_id', 'created_at']
-  },
-  {
-    name: 'digital_library',
-    columns: ['id', 'title_ar', 'title_en', 'category', 'description_ar', 'description_en', 'file_url', 'external_url', 'cover_image', 'downloads_count', 'is_published', 'created_at']
-  },
-  {
-    name: 'certificates',
-    columns: [
-      'id', 'certificate_number', 'member_id', 'recipient_name', 'recipient_email', 'course_title',
-      'activity_type', 'training_id', 'event_id', 'hours_count', 'grade_ar', 'title_ar', 'subtitle_ar',
-      'body_text_ar', 'primary_color', 'accent_color', 'issue_date', 'trainer_name',
-      'template_style', 'status', 'qr_token', 'created_at'
-    ]
-  },
-  {
-    name: 'contact_messages',
-    columns: ['id', 'name', 'email', 'phone', 'subject', 'message', 'status', 'created_at']
-  },
-  {
-    name: 'notifications',
-    columns: ['id', 'target_email', 'target_role', 'title_ar', 'message_ar', 'ref_type', 'ref_id', 'is_read', 'created_at']
-  }
-];
-
-router.get('/backup-export', requireSuperAdmin, (req: AuthedRequest, res: Response) => {
-  const tables: Record<string, Record<string, unknown>[]> = {};
-  for (const spec of BACKUP_TABLES_ORDER) {
-    const colList = spec.columns.join(', ');
-    const rows = db.prepare(`SELECT ${colList} FROM ${spec.name}`).all() as Record<string, unknown>[];
-    if (spec.name === 'members') {
-      // Never leak internal user_id mappings
-      tables[spec.name] = rows.map((r) => ({ ...r, user_id: null }));
-    } else {
-      tables[spec.name] = rows;
-    }
-  }
-  logAudit(req, 'export_backup', 'system', 'full');
-  res.json({
-    format: 'sdg-platform-backup-v1',
-    exported_at: new Date().toISOString(),
-    tables
-  });
-});
-
-router.post('/backup-import', requireSuperAdmin, (req: AuthedRequest, res: Response) => {
-  const payload = req.body;
-  if (!payload || typeof payload !== 'object' || payload.format !== 'sdg-platform-backup-v1' || !payload.tables || typeof payload.tables !== 'object') {
-    res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح أو غير متوافق' });
-    return;
-  }
-
-  const incomingTables = payload.tables as Record<string, unknown>;
-  const importedCounts: Record<string, number> = {};
-
-  try {
-    const importTx = db.transaction(() => {
-      // Clear tables in reverse dependency order (children first).
-      // Authentication tables (users, admins, audit_logs) are intentionally preserved.
-      for (let i = BACKUP_TABLES_ORDER.length - 1; i >= 0; i--) {
-        const spec = BACKUP_TABLES_ORDER[i];
-        db.prepare(`DELETE FROM ${spec.name}`).run();
-      }
-
-      const committeeIds = new Set<number>();
-      const memberIds = new Set<number>();
-      const designIds = new Set<number>();
-      const partnerIds = new Set<number>();
-      const eventIds = new Set<number>();
-      const trainingIds = new Set<number>();
-      const albumIds = new Set<number>();
-
-      for (const spec of BACKUP_TABLES_ORDER) {
-        const rawRows = incomingTables[spec.name];
-        const rows = Array.isArray(rawRows) ? rawRows : [];
-        const placeholders = spec.columns.map(() => '?').join(', ');
-        const stmt = db.prepare(`INSERT INTO ${spec.name} (${spec.columns.join(', ')}) VALUES (${placeholders})`);
-
-        let count = 0;
-        for (const row of rows) {
-          if (!row || typeof row !== 'object') continue;
-          const r = { ...(row as Record<string, unknown>) };
-
-          if (spec.name === 'members') {
-            const email = String(r.email || '').trim().toLowerCase();
-            if (email) {
-              const matchedUser = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(email) as { id: number } | undefined;
-              r.user_id = matchedUser?.id || null;
-            } else {
-              r.user_id = null;
-            }
-            if (r.committee_id !== null && r.committee_id !== undefined && !committeeIds.has(Number(r.committee_id))) {
-              r.committee_id = null;
-            }
-          }
-
-          if (spec.name === 'leadership' || spec.name === 'news' || spec.name === 'events') {
-            if (r.committee_id !== null && r.committee_id !== undefined && !committeeIds.has(Number(r.committee_id))) {
-              r.committee_id = null;
-            }
-          }
-
-          if (spec.name === 'membership_applications') {
-            if (r.preferred_committee_id !== null && r.preferred_committee_id !== undefined && !committeeIds.has(Number(r.preferred_committee_id))) {
-              r.preferred_committee_id = null;
-            }
-            if (r.assigned_committee_id !== null && r.assigned_committee_id !== undefined && !committeeIds.has(Number(r.assigned_committee_id))) {
-              r.assigned_committee_id = null;
-            }
-          }
-
-          if (spec.name === 'committee_members') {
-            if (!committeeIds.has(Number(r.committee_id))) continue;
-            if (r.member_id !== null && r.member_id !== undefined && !memberIds.has(Number(r.member_id))) {
-              r.member_id = null;
-            }
-          }
-
-          if (spec.name === 'membership_cards') {
-            if (!memberIds.has(Number(r.member_id))) continue;
-            if (r.design_id !== null && r.design_id !== undefined && !designIds.has(Number(r.design_id))) {
-              r.design_id = null;
-            }
-          }
-
-          if (spec.name === 'partner_logos' && !partnerIds.has(Number(r.partner_id))) continue;
-          if (spec.name === 'event_registrations' && !eventIds.has(Number(r.event_id))) continue;
-          if (spec.name === 'training_registrations' && !trainingIds.has(Number(r.training_id))) continue;
-          if (spec.name === 'gallery' && r.album_id !== null && r.album_id !== undefined && !albumIds.has(Number(r.album_id))) {
-            r.album_id = null;
-          }
-          if (spec.name === 'certificates' && r.member_id !== null && r.member_id !== undefined && !memberIds.has(Number(r.member_id))) {
-            r.member_id = null;
-          }
-
-          const values = spec.columns.map((col) => {
-            const v = r[col];
-            return v === undefined ? null : v;
-          });
-          const resInsert = stmt.run(...values);
-          const insertedId = Number(r.id ?? resInsert.lastInsertRowid);
-          if (spec.name === 'committees') committeeIds.add(insertedId);
-          if (spec.name === 'members') memberIds.add(insertedId);
-          if (spec.name === 'card_designs') designIds.add(insertedId);
-          if (spec.name === 'partners') partnerIds.add(insertedId);
-          if (spec.name === 'events') eventIds.add(insertedId);
-          if (spec.name === 'trainings') trainingIds.add(insertedId);
-          if (spec.name === 'albums') albumIds.add(insertedId);
-          count++;
-        }
-        importedCounts[spec.name] = count;
-      }
-
-      // Guarantee one-time migration flags remain marked so subsequent restarts never re-seed over restored data
-      const markFlag = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
-      markFlag.run('migration_seed_official_leadership_v1', '1');
-      markFlag.run('migration_ministry_website_v1', '1');
-      markFlag.run('migration_card_stamp_hidden_v1', '1');
-    });
-
-    importTx();
-  } catch (err: any) {
-    console.error('Error importing backup:', err);
-    res.status(400).json({ error: `تعذر استيراد ملف البيانات: ${err?.message || 'صيغة غير صالحة'}` });
-    return;
-  }
-
-  logAudit(req, 'import_backup', 'system', 'full', { importedCounts });
-  syncPublicSeoFiles();
-  broadcastLiveSync('all');
-  res.json({ success: true, importedCounts });
 });
 
 export default router;

@@ -2,17 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, Edit3, HelpCircle, KeyRound, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { exportCsv, uploadAdminFile } from './adminHelpers';
-import { apiFetch, extractApiError } from '../../lib/authFetch';
+import { apiFetch } from '../../lib/authFetch';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 import type { JoinQuestion } from '../../types';
 
 export const AdminApplicationsTab: React.FC = () => {
-  const { committees, refreshBootstrap, liveVersion } = useApp();
+  const { committees, refreshBootstrap } = useApp();
   const [apps, setApps] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [reviewing, setReviewing] = useState<any>(null);
   const [reviewForm, setReviewForm] = useState({
     full_name: '',
@@ -44,50 +43,23 @@ export const AdminApplicationsTab: React.FC = () => {
   const [qForm, setQForm] = useState({ question_ar: '', question_en: '', field_type: 'text', optionsText: '', is_required: false });
 
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
+  const load = () => {
+    const qs = new URLSearchParams();
+    if (statusFilter) qs.set('status', statusFilter);
+    if (search) qs.set('search', search);
+    return apiFetch(`/api/admin/applications?${qs}`)
+      .then((r) => r.json())
+      .then((d) => setApps(Array.isArray(d) ? d : []));
   };
 
-  const load = async (): Promise<boolean> => {
-    try {
-      const qs = new URLSearchParams();
-      if (statusFilter) qs.set('status', statusFilter);
-      if (search) qs.set('search', search);
-      const r = await apiFetch(`/api/admin/applications?${qs}`);
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل طلبات العضوية'));
-        return false;
-      }
-      const d = await r.json();
-      setApps(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الطلبات');
-      return false;
-    }
-  };
-
-  const loadQuestions = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/join-questions');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل أسئلة الانضمام'));
-        return false;
-      }
-      const d = await r.json();
-      setQuestions(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الأسئلة');
-      return false;
-    }
+  const loadQuestions = () => {
+    return apiFetch('/api/admin/join-questions')
+      .then((r) => r.json())
+      .then((d) => setQuestions(Array.isArray(d) ? d : []));
   };
 
   useEffect(() => {
@@ -98,117 +70,70 @@ export const AdminApplicationsTab: React.FC = () => {
     loadQuestions();
   }, []);
 
-  useEffect(() => {
-    if (liveVersion > 0 && !reviewing && !editingQ) {
-      void load();
-      void loadQuestions();
-    }
-  }, [liveVersion]);
-
   const saveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     const options = qForm.optionsText
       .split(/[\n,،]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    try {
-      const url = editingQ ? `/api/admin/join-questions/${editingQ.id}` : '/api/admin/join-questions';
-      const res = await apiFetch(url, {
-        method: editingQ ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question_ar: qForm.question_ar,
-          question_en: qForm.question_en,
-          field_type: qForm.field_type,
-          options,
-          is_required: qForm.is_required ? 1 : 0,
-          is_active: editingQ ? editingQ.is_active : 1,
-          sort_order: editingQ ? editingQ.sort_order : questions.length + 1
-        })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ السؤال'));
-        return;
-      }
-      const wasEditing = Boolean(editingQ);
+    const url = editingQ ? `/api/admin/join-questions/${editingQ.id}` : '/api/admin/join-questions';
+    const res = await apiFetch(url, {
+      method: editingQ ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question_ar: qForm.question_ar,
+        question_en: qForm.question_en,
+        field_type: qForm.field_type,
+        options,
+        is_required: qForm.is_required ? 1 : 0,
+        is_active: editingQ ? editingQ.is_active : 1,
+        sort_order: editingQ ? editingQ.sort_order : questions.length + 1
+      })
+    });
+    if (res.ok) {
       setEditingQ(null);
       setQForm({ question_ar: '', question_en: '', field_type: 'text', optionsText: '', is_required: false });
       await loadQuestions();
       await refreshBootstrap();
-      flash(wasEditing ? 'تم تعديل وحفظ السؤال بنجاح ✓' : 'تمت إضافة وحفظ السؤال الجديد بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ السؤال');
+      flash(editingQ ? 'تم تعديل وحفظ السؤال بنجاح ✓' : 'تمت إضافة وحفظ السؤال الجديد بنجاح ✓');
     }
   };
 
   const toggleQuestion = async (q: JoinQuestion, patch: Partial<JoinQuestion>) => {
-    try {
-      const res = await apiFetch(`/api/admin/join-questions/${q.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch)
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر تحديث حالة السؤال'));
-        return;
-      }
-      await loadQuestions();
-      await refreshBootstrap();
-      flash('تم حفظ حالة السؤال ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم');
-    }
+    await apiFetch(`/api/admin/join-questions/${q.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch)
+    });
+    await loadQuestions();
+    await refreshBootstrap();
+    flash('تم حفظ حالة السؤال ✓');
   };
 
   const deleteQuestion = async (id: number) => {
-    try {
-      const res = await apiFetch(`/api/admin/join-questions/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حذف السؤال'));
-        return;
-      }
-      await loadQuestions();
-      await refreshBootstrap();
-      flash('تم حذف السؤال بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم');
-    }
+    await apiFetch(`/api/admin/join-questions/${id}`, { method: 'DELETE' });
+    await loadQuestions();
+    await refreshBootstrap();
+    flash('تم حذف السؤال بنجاح ✓');
   };
 
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewing) return;
-    try {
-      const res = await apiFetch(`/api/admin/applications/${reviewing.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(reviewForm)
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ مراجعة الطلب'));
-        return;
-      }
-      setReviewing(null);
-      await load();
-      await refreshBootstrap();
-      flash('تم حفظ تعديل البيانات والقرار بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ مراجعة الطلب');
-    }
+    await apiFetch(`/api/admin/applications/${reviewing.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reviewForm)
+    });
+    setReviewing(null);
+    await load();
+    flash('تم حفظ تعديل البيانات والقرار بنجاح ✓');
   };
 
   const removeApp = async (id: number) => {
-    try {
-      const res = await apiFetch(`/api/admin/applications/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حذف الطلب'));
-        return;
-      }
-      await load();
-      flash('تم حذف الطلب بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم');
-    }
+    await apiFetch(`/api/admin/applications/${id}`, { method: 'DELETE' });
+    await load();
+    flash('تم حذف الطلب بنجاح ✓');
   };
 
   const renderCustomAnswers = (jsonStr?: string) => {
@@ -240,12 +165,11 @@ export const AdminApplicationsTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="طلبات العضوية والانضمام"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const [aOk, qOk] = await Promise.all([load(), loadQuestions()]);
+          await load();
+          await loadQuestions();
           await refreshBootstrap();
-          if (aOk && qOk) flash('تم حفظ ومزامنة طلبات العضوية والأسئلة بنجاح ✓');
-          return aOk && qOk;
+          flash('تم حفظ ومزامنة طلبات العضوية والأسئلة بنجاح ✓');
         }}
       />
 
@@ -527,9 +451,6 @@ export const AdminApplicationsTab: React.FC = () => {
               </div>
             )}
             <form onSubmit={submitReview} className="space-y-4 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
                 <p className="font-bold text-slate-900">تعديل بيانات المتقدم</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -650,7 +571,7 @@ export const AdminApplicationsTab: React.FC = () => {
 };
 
 export const AdminMembersTab: React.FC = () => {
-  const { committees, hasPermission, refreshBootstrap, liveVersion } = useApp();
+  const { committees, hasPermission } = useApp();
   const canCreateMember = hasPermission('members:create');
   const canEditMember = hasPermission('members:edit');
   const canDeleteMember = hasPermission('members:delete');
@@ -661,7 +582,6 @@ export const AdminMembersTab: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState({
     member_number: '',
     full_name: '',
@@ -690,46 +610,23 @@ export const AdminMembersTab: React.FC = () => {
   const [pwdError, setPwdError] = useState('');
 
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const qs = new URLSearchParams();
-      if (search) qs.set('search', search);
-      if (statusFilter) qs.set('status', statusFilter);
-      if (committeeFilter) qs.set('committee_id', committeeFilter);
-      const r = await apiFetch(`/api/admin/members?${qs}`);
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل قائمة الأعضاء'));
-        return false;
-      }
-      const d = await r.json();
-      setMembers(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الأعضاء');
-      return false;
-    }
+  const load = () => {
+    const qs = new URLSearchParams();
+    if (search) qs.set('search', search);
+    if (statusFilter) qs.set('status', statusFilter);
+    if (committeeFilter) qs.set('committee_id', committeeFilter);
+    return apiFetch(`/api/admin/members?${qs}`)
+      .then((r) => r.json())
+      .then((d) => setMembers(Array.isArray(d) ? d : []));
   };
 
   useEffect(() => {
     load();
   }, [statusFilter, committeeFilter]);
-
-  useEffect(() => {
-    if (liveVersion > 0 && !modalOpen && !pwdModalMember) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const openAdd = () => {
     setEditing(null);
@@ -783,59 +680,33 @@ export const AdminMembersTab: React.FC = () => {
 
   const saveMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const url = editing ? `/api/admin/members/${editing.id}` : '/api/admin/members';
-      const method = editing ? 'PATCH' : 'POST';
-      const res = await apiFetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, expires_at: form.no_expiry ? '' : form.expires_at })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ بيانات العضو'));
-        return;
-      }
-      setModalOpen(false);
-      await load();
-      await refreshBootstrap();
-      flash(editing ? 'تم حفظ تعديلات بيانات العضو بنجاح ✓' : 'تمت إضافة وحفظ العضو بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ بيانات العضو');
-    }
+    const url = editing ? `/api/admin/members/${editing.id}` : '/api/admin/members';
+    const method = editing ? 'PATCH' : 'POST';
+    await apiFetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...form, expires_at: form.no_expiry ? '' : form.expires_at })
+    });
+    setModalOpen(false);
+    await load();
+    flash(editing ? 'تم حفظ تعديلات بيانات العضو بنجاح ✓' : 'تمت إضافة وحفظ العضو بنجاح ✓');
   };
 
   const issueCardForMember = async (m: any) => {
     const isPermanent = !m.expires_at || (String(m.position_title || '').includes('رئيس المبادرة') && !String(m.position_title || '').includes('نائب'));
-    try {
-      const res = await apiFetch('/api/admin/cards/issue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ member_id: m.id, no_expiry: isPermanent, expiry_date: isPermanent ? '' : m.expires_at })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر إصدار الكارنيه'));
-        return;
-      }
-      await load();
-      flash(`تم إصدار وحفظ كارنيه العضو ${m.full_name} بنجاح ✓`);
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء إصدار الكارنيه');
-    }
+    await apiFetch('/api/admin/cards/issue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ member_id: m.id, no_expiry: isPermanent, expiry_date: isPermanent ? '' : m.expires_at })
+    });
+    await load();
+    flash(`تم إصدار وحفظ كارنيه العضو ${m.full_name} بنجاح ✓`);
   };
 
   const deleteMember = async (id: number) => {
-    try {
-      const res = await apiFetch(`/api/admin/members/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حذف العضو'));
-        return;
-      }
-      await load();
-      await refreshBootstrap();
-      flash('تم حذف العضو بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حذف العضو');
-    }
+    await apiFetch(`/api/admin/members/${id}`, { method: 'DELETE' });
+    await load();
+    flash('تم حذف العضو بنجاح ✓');
   };
 
   const activateMemberPassword = async (e: React.FormEvent) => {
@@ -843,23 +714,19 @@ export const AdminMembersTab: React.FC = () => {
     if (!pwdModalMember) return;
     setPwdError('');
     setPwdResult(null);
-    try {
-      const res = await apiFetch(`/api/admin/members/${pwdModalMember.id}/activate-account`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: pwdInput.trim() || undefined })
-      });
-      const d = await res.json();
-      if (!res.ok) {
-        setPwdError(d.error || 'تعذر تفعيل الحساب');
-        return;
-      }
-      setPwdResult(d);
-      await load();
-      flash('تم حفظ وتفعيل كلمة مرور العضو بنجاح ✓');
-    } catch {
-      setPwdError('تعذر الاتصال بالخادم');
+    const res = await apiFetch(`/api/admin/members/${pwdModalMember.id}/activate-account`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pwdInput.trim() || undefined })
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      setPwdError(d.error || 'تعذر تفعيل الحساب');
+      return;
     }
+    setPwdResult(d);
+    await load();
+    flash('تم حفظ وتفعيل كلمة مرور العضو بنجاح ✓');
   };
 
   return (
@@ -867,12 +734,9 @@ export const AdminMembersTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="إدارة الأعضاء"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
-          await refreshBootstrap();
-          if (ok) flash('تم حفظ ومزامنة بيانات الأعضاء بنجاح ✓');
-          return ok;
+          await load();
+          flash('تم حفظ ومزامنة بيانات الأعضاء بنجاح ✓');
         }}
       />
 
@@ -978,9 +842,6 @@ export const AdminMembersTab: React.FC = () => {
               <button type="button" onClick={() => setModalOpen(false)}><X className="w-5 h-5 text-slate-400" /></button>
             </div>
             <form onSubmit={saveMember} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input required placeholder="الاسم بالكامل *" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                 <input placeholder="رقم العضوية (تلقائي إذا تُرك فارغًا)" value={form.member_number} onChange={(e) => setForm({ ...form, member_number: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg font-mono-num" />
@@ -1042,14 +903,7 @@ export const AdminMembersTab: React.FC = () => {
                 <span>{form.avatar_url ? 'تم رفع الصورة ✓' : 'رفع صورة العضو'}</span>
                 <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file) {
-                    try {
-                      const uploaded = await uploadAdminFile(file, 'avatars');
-                      setForm((prev) => ({ ...prev, avatar_url: uploaded }));
-                    } catch (err: any) {
-                      flashError(err?.message || 'تعذر رفع الصورة الشخصية');
-                    }
-                  }
+                  if (file) setForm({ ...form, avatar_url: await uploadAdminFile(file, 'avatars') });
                 }} />
               </label>
               <button type="submit" className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5">

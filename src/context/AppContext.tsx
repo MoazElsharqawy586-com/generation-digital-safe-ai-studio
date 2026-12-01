@@ -1,9 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { BrandLogo, Committee, JoinQuestion, PartnerItem, SiteStats, UserSession } from '../types';
-import { apiFetch, getStoredAuthToken, setStoredAuthToken } from '../lib/authFetch';
+import { apiFetch, setStoredAuthToken } from '../lib/authFetch';
 import { OFFICIAL_SITE_ORIGIN, trackPageView } from '../lib/analytics';
-import { buildRouteSeoMap } from '../lib/seoConfig';
-import { getInitialPreloadData } from '../lib/preloadData';
 
 export type Lang = 'ar' | 'en';
 
@@ -26,7 +24,6 @@ interface AppContextValue {
   applyAuthSession: (nextUser: UserSession | null, token?: string | null) => void;
   logout: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
-  liveVersion: number;
 }
 
 const defaultStats: SiteStats = {
@@ -42,21 +39,16 @@ const defaultStats: SiteStats = {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initialPreload = getInitialPreloadData()?.bootstrap;
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('sdg_lang') === 'en' ? 'en' : 'ar'));
   const [currentPath, setCurrentPath] = useState<string>(() => window.location.pathname || '/');
-  const [settings, setSettings] = useState<Record<string, string>>(() => initialPreload?.settings || {});
-  const [committees, setCommittees] = useState<Committee[]>(() => initialPreload?.committees || []);
-  const [marqueePartners, setMarqueePartners] = useState<PartnerItem[]>(() => initialPreload?.marqueePartners || []);
-  const [brandLogos, setBrandLogos] = useState<BrandLogo[]>(() => initialPreload?.brandLogos || []);
-  const [joinQuestions, setJoinQuestions] = useState<JoinQuestion[]>(() => initialPreload?.joinQuestions || []);
-  const [stats, setStats] = useState<SiteStats>(() => initialPreload?.stats || defaultStats);
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  const [committees, setCommittees] = useState<Committee[]>([]);
+  const [marqueePartners, setMarqueePartners] = useState<PartnerItem[]>([]);
+  const [brandLogos, setBrandLogos] = useState<BrandLogo[]>([]);
+  const [joinQuestions, setJoinQuestions] = useState<JoinQuestion[]>([]);
+  const [stats, setStats] = useState<SiteStats>(defaultStats);
   const [user, setUser] = useState<UserSession | null>(null);
-  const [authLoading, setAuthLoading] = useState<boolean>(() => {
-    const p = window.location.pathname || '/';
-    return Boolean(getStoredAuthToken()) || p.startsWith('/admin') || p.startsWith('/dashboard') || p.startsWith('/member');
-  });
-  const [liveVersion, setLiveVersion] = useState(0);
+  const [authLoading, setAuthLoading] = useState(true);
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next);
@@ -80,7 +72,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshBootstrap = useCallback(async () => {
     try {
-      const res = await fetch('/api/public/bootstrap', { cache: 'no-store' });
+      const res = await fetch('/api/public/bootstrap');
       if (!res.ok) return;
       const data = await res.json();
       setSettings(data.settings || {});
@@ -125,177 +117,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
-    const snap = getInitialPreloadData();
-    if (snap?.bootstrap) {
-      applyThemeColors(snap.bootstrap.settings || {});
-    } else {
-      void refreshBootstrap();
-    }
-
-    const p = window.location.pathname || '/';
-    const needsImmediateAuth =
-      Boolean(getStoredAuthToken()) ||
-      p.startsWith('/admin') ||
-      p.startsWith('/dashboard') ||
-      p.startsWith('/member') ||
-      p.startsWith('/login');
-
-    if (needsImmediateAuth) {
-      void refreshUser();
-      return;
-    }
-
-    const authTimer = setTimeout(() => {
-      void refreshUser();
-    }, 1500);
-    return () => clearTimeout(authTimer);
-  }, [applyThemeColors, refreshBootstrap, refreshUser]);
+    refreshBootstrap();
+    refreshUser();
+  }, [refreshBootstrap, refreshUser]);
 
   useEffect(() => {
     const onPop = () => setCurrentPath(window.location.pathname || '/');
-    const onUnauthorized = () => {
-      setUser(null);
-      setAuthLoading(false);
-    };
     window.addEventListener('popstate', onPop);
-    window.addEventListener('sdg:unauthorized', onUnauthorized);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-      window.removeEventListener('sdg:unauthorized', onUnauthorized);
-    };
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
-
-  const lastServerRevRef = useRef<number | null>(getInitialPreloadData()?.rev ?? null);
-
-  // Cross-tab, cross-device, and cross-session live sync via SSE + BroadcastChannel + revision check
-  useEffect(() => {
-    let active = true;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleRefresh = () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        if (!active) return;
-        void refreshBootstrap();
-        setLiveVersion((v) => v + 1);
-      }, 150);
-    };
-
-    const syncRevisionIfChanged = async () => {
-      if (!active) return;
-      try {
-        const res = await fetch('/api/public/live-version', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-        const rev = Number(data?.rev);
-        if (!Number.isFinite(rev) || rev <= 0) return;
-        if (lastServerRevRef.current === null) {
-          lastServerRevRef.current = rev;
-          return;
-        }
-        if (rev !== lastServerRevRef.current) {
-          lastServerRevRef.current = rev;
-          scheduleRefresh();
-        }
-      } catch {
-        // ignore transient network glitches
-      }
-    };
-
-    let pollInterval: ReturnType<typeof setInterval> | null = null;
-    let es: EventSource | null = null;
-
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void syncRevisionIfChanged();
-      }
-    };
-
-    window.addEventListener('sdg:live-sync', scheduleRefresh);
-    window.addEventListener('focus', handleVisibilityOrFocus);
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
-
-    let bc: BroadcastChannel | null = null;
-    try {
-      if ('BroadcastChannel' in window) {
-        bc = new BroadcastChannel('sdg_live_sync');
-        bc.onmessage = () => scheduleRefresh();
-      }
-    } catch {
-      // Ignore BroadcastChannel restriction
-    }
-
-    // Defer live SSE & background polling so critical LCP assets finish uncontended
-    const startLiveSyncTimer = setTimeout(() => {
-      if (!active) return;
-      void syncRevisionIfChanged();
-
-      pollInterval = setInterval(() => {
-        if (document.visibilityState === 'visible') {
-          void syncRevisionIfChanged();
-        }
-      }, 6000);
-
-      try {
-        if ('EventSource' in window) {
-          es = new EventSource('/api/public/live-stream');
-          es.addEventListener('connected', (evt: MessageEvent) => {
-            try {
-              const payload = JSON.parse(evt.data || '{}');
-              const rev = Number(payload?.rev);
-              if (Number.isFinite(rev) && rev > 0) {
-                if (lastServerRevRef.current !== null && rev !== lastServerRevRef.current) {
-                  lastServerRevRef.current = rev;
-                  scheduleRefresh();
-                } else {
-                  lastServerRevRef.current = rev;
-                }
-              }
-            } catch {
-              // ignore
-            }
-          });
-          es.addEventListener('change', (evt: MessageEvent) => {
-            try {
-              const payload = JSON.parse(evt.data || '{}');
-              const rev = Number(payload?.rev);
-              if (Number.isFinite(rev) && rev > 0) {
-                lastServerRevRef.current = rev;
-              }
-            } catch {
-              // ignore
-            }
-            scheduleRefresh();
-          });
-        }
-      } catch {
-        // Ignore EventSource errors
-      }
-    }, 2500);
-
-    return () => {
-      active = false;
-      clearTimeout(startLiveSyncTimer);
-      if (pollInterval) clearInterval(pollInterval);
-      if (debounceTimer) clearTimeout(debounceTimer);
-      window.removeEventListener('sdg:live-sync', scheduleRefresh);
-      window.removeEventListener('focus', handleVisibilityOrFocus);
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
-      if (bc) {
-        try {
-          bc.close();
-        } catch {
-          // ignore
-        }
-      }
-      if (es) {
-        try {
-          es.close();
-        } catch {
-          // ignore
-        }
-      }
-    };
-  }, [refreshBootstrap]);
 
   const navigate = useCallback((to: string) => {
     if (to.startsWith('http')) {
@@ -311,34 +141,142 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Update SEO metadata on route change
   useEffect(() => {
     const cleanPath = currentPath.replace(/\/+$/, '') || '/';
-    const routeMeta = buildRouteSeoMap(settings);
-    const baseTitle = routeMeta['/'].titleAr;
-    const baseDesc = routeMeta['/'].descAr;
+    const baseTitle = settings.seo_title || 'جيل رقمي آمن — معًا لمستقبل رقمي آمن';
+    const baseDesc =
+      settings.seo_description ||
+      'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.';
+
+    const routeMeta: Record<string, { titleAr: string; titleEn: string; descAr: string; descEn: string; noindex?: boolean }> = {
+      '/': {
+        titleAr: baseTitle,
+        titleEn: 'Safe Digital Generation — Together for a Safe Digital Future',
+        descAr: baseDesc,
+        descEn: 'Official platform of Safe Digital Generation initiative for cybersecurity, AI, programming, and youth digital safety.'
+      },
+      '/about': {
+        titleAr: 'من نحن | جيل رقمي آمن',
+        titleEn: 'About Us | Safe Digital Generation',
+        descAr: settings.about_summary_ar || 'تعرف على مبادرة جيل رقمي آمن ورؤيتها ورسالتها تحت مظلة الاتحاد النوعي حكاية وطن المشهر برقم 1279 لسنة 2025.',
+        descEn: 'Learn about Safe Digital Generation initiative, its vision, mission, and institutional umbrella.'
+      },
+      '/goals': {
+        titleAr: 'أهداف المبادرة | جيل رقمي آمن',
+        titleEn: 'Initiative Goals | Safe Digital Generation',
+        descAr: 'الأهداف الاستراتيجية لمبادرة جيل رقمي آمن في التوعية بالأمن الرقمي، البرمجة، الذكاء الاصطناعي، والمواطنة الرقمية.',
+        descEn: 'Strategic goals of Safe Digital Generation in digital safety, coding, AI literacy, and digital citizenship.'
+      },
+      '/leadership': {
+        titleAr: 'قيادات المبادرة والهيكل التنظيمي | جيل رقمي آمن',
+        titleEn: 'Leadership | Safe Digital Generation',
+        descAr: 'تعرف على القيادات التنفيذية ومجلس الإدارة ورؤساء اللجان التخصصية في مبادرة جيل رقمي آمن.',
+        descEn: 'Meet the executive leadership, board members, and specialized committee heads.'
+      },
+      '/committees': {
+        titleAr: 'اللجان المتخصصة | جيل رقمي آمن',
+        titleEn: 'Committees | Safe Digital Generation',
+        descAr: 'استكشف اللجان التخصصية التسع في مبادرة جيل رقمي آمن ومهامها وفرق العمل التطوعية.',
+        descEn: 'Explore the 9 specialized committees of Safe Digital Generation and their missions.'
+      },
+      '/events': {
+        titleAr: 'الأنشطة والفعاليات | جيل رقمي آمن',
+        titleEn: 'Events & Activities | Safe Digital Generation',
+        descAr: 'جدول الندوات وورش العمل والمؤتمرات والحملات التوعوية لمبادرة جيل رقمي آمن وسجل حضورك الآن.',
+        descEn: 'Schedule of seminars, workshops, conferences, and awareness campaigns by Safe Digital Generation.'
+      },
+      '/news-and-events': {
+        titleAr: 'الأخبار والأنشطة والفعاليات | جيل رقمي آمن',
+        titleEn: 'News & Events | Safe Digital Generation',
+        descAr: 'تابع أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة القادمة في مختلف المحافظات.',
+        descEn: 'Follow the latest news, announcements, and upcoming events from Safe Digital Generation.'
+      },
+      '/trainings': {
+        titleAr: 'البرامج التدريبية المتخصصة | جيل رقمي آمن',
+        titleEn: 'Training Programs | Safe Digital Generation',
+        descAr: 'دورات ومسارات تدريبية مجانية في الأمن السيبراني والبرمجة والذكاء الاصطناعي بشهادات إلكترونية معتمدة.',
+        descEn: 'Free specialized training tracks in cybersecurity, programming, and AI with verified certificates.'
+      },
+      '/news': {
+        titleAr: 'الأخبار والبيانات الإعلامية | جيل رقمي آمن',
+        titleEn: 'News & Updates | Safe Digital Generation',
+        descAr: 'المركز الإعلامي والتغطيات الإخبارية والبيانات الرسمية لمبادرة جيل رقمي آمن.',
+        descEn: 'Official media center, news coverage, and press statements from Safe Digital Generation.'
+      },
+      '/projects': {
+        titleAr: 'المبادرات والمشروعات المجتمعية | جيل رقمي آمن',
+        titleEn: 'Projects | Safe Digital Generation',
+        descAr: 'المشروعات التنموية والرقمية لمبادرة جيل رقمي آمن في الجامعات والمدارس والمجتمع المدني.',
+        descEn: 'Community and technological projects led by Safe Digital Generation across Egypt.'
+      },
+      '/gallery': {
+        titleAr: 'معرض الصور والفيديوهات | جيل رقمي آمن',
+        titleEn: 'Media Gallery | Safe Digital Generation',
+        descAr: 'التوثيق البصري والصور والفيديوهات لفعاليات وورش عمل ومشاركات مبادرة جيل رقمي آمن.',
+        descEn: 'Photo and video documentation of Safe Digital Generation events and workshops.'
+      },
+      '/join': {
+        titleAr: 'العضوية والتطوع | جيل رقمي آمن',
+        titleEn: 'Join & Volunteer | Safe Digital Generation',
+        descAr: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واحصل على رقم العضوية والكارنيه الإلكتروني.',
+        descEn: 'Apply for membership and volunteering at Safe Digital Generation.'
+      },
+      '/partners': {
+        titleAr: 'شركاؤنا والمظلة الرسمية | جيل رقمي آمن',
+        titleEn: 'Partners | Safe Digital Generation',
+        descAr: 'الجهات الرسمية والشركاء والداعمون لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن.',
+        descEn: 'Official partners, institutions, and supporters of Safe Digital Generation.'
+      },
+      '/library': {
+        titleAr: 'المكتبة الرقمية والأدلة التوعوية | جيل رقمي آمن',
+        titleEn: 'Digital Library | Safe Digital Generation',
+        descAr: 'أدلة السلامة الرقمية، مكافحة التنمر الإلكتروني، ومصادر تعلم البرمجة والذكاء الاصطناعي للشباب.',
+        descEn: 'Digital safety guides, anti-cyberbullying toolkits, and tech learning resources.'
+      },
+      '/contact': {
+        titleAr: 'تواصل معنا | جيل رقمي آمن',
+        titleEn: 'Contact Us | Safe Digital Generation',
+        descAr: 'تواصل مع إدارة مبادرة جيل رقمي آمن للاستفسارات والشراكات المؤسسية والتعاون التدريبي.',
+        descEn: 'Contact Safe Digital Generation for inquiries, partnerships, and training collaborations.'
+      },
+      '/verify': {
+        titleAr: 'التحقق من العضوية والشهادات | جيل رقمي آمن',
+        titleEn: 'Verify Card & Certificate | Safe Digital Generation',
+        descAr: 'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية والشهادات الصادرة عن مبادرة جيل رقمي آمن.',
+        descEn: 'Instant digital verification portal for membership cards and training certificates.'
+      },
+      '/member': {
+        titleAr: 'بوابة العضو والكارنيه الإلكتروني | جيل رقمي آمن',
+        titleEn: 'Member Portal | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
+      '/admin': {
+        titleAr: 'لوحة الإدارة | جيل رقمي آمن',
+        titleEn: 'Admin Dashboard | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
+      '/dashboard': {
+        titleAr: 'لوحة التحكم | جيل رقمي آمن',
+        titleEn: 'Dashboard | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
+      '/login': {
+        titleAr: 'تسجيل الدخول | جيل رقمي آمن',
+        titleEn: 'Login | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      }
+    };
 
     const match = routeMeta[cleanPath];
-    const isDetailRoute =
-      cleanPath.startsWith('/news/') || cleanPath.startsWith('/committees/') || /^\/events\/\d+$/.test(cleanPath);
-    const isUnknownRoute = !match && !isDetailRoute;
-
-    const resolvedTitle = match
-      ? lang === 'ar'
-        ? match.titleAr
-        : match.titleEn
-      : isUnknownRoute
-        ? lang === 'ar'
-          ? `الصفحة غير موجودة (404) | ${settings.site_name_ar || 'جيل رقمي آمن'}`
-          : 'Page Not Found (404) | Safe Digital Generation'
-        : baseTitle;
-
-    const resolvedDesc = match
-      ? lang === 'ar'
-        ? match.descAr
-        : match.descEn
-      : isUnknownRoute
-        ? lang === 'ar'
-          ? 'الصفحة التي طلبتها غير متوفرة في موقع مبادرة جيل رقمي آمن.'
-          : 'The requested page could not be found.'
-        : baseDesc;
+    const resolvedTitle = match ? (lang === 'ar' ? match.titleAr : match.titleEn) : baseTitle;
+    const resolvedDesc = match ? (lang === 'ar' ? match.descAr : match.descEn) : baseDesc;
+    const isDetailRoute = cleanPath.startsWith('/news/') || cleanPath.startsWith('/committees/') || /^\/events\/\d+$/.test(cleanPath);
 
     if (!isDetailRoute) {
       document.title = resolvedTitle;
@@ -350,16 +288,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const canonicalUrl = `${canonicalOrigin}${cleanPath}`;
 
     let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
-    if (!match?.noindex && !isUnknownRoute) {
-      if (!canonical) {
-        canonical = document.createElement('link');
-        canonical.rel = 'canonical';
-        document.head.appendChild(canonical);
-      }
-      canonical.href = canonicalUrl;
-    } else if (canonical) {
-      canonical.remove();
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
     }
+    canonical.href = canonicalUrl;
 
     const rawFav = (settings.favicon_url || '').trim();
     const isCustomFav = Boolean(rawFav && rawFav !== '/icons/logo-192.png' && !rawFav.includes('FB_IMG_1789831319399_ac126220'));
@@ -381,13 +315,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       el.setAttribute('content', content);
     };
 
-    upsertMeta('name', 'robots', match?.noindex || isUnknownRoute ? 'noindex, nofollow' : 'index, follow');
+    upsertMeta('name', 'robots', match?.noindex ? 'noindex, nofollow' : 'index, follow');
 
     if (!isDetailRoute) {
       const rawOgImg = settings.og_image_url || settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
       const absOgImg = rawOgImg.startsWith('http') ? rawOgImg : canonicalOrigin + (rawOgImg.startsWith('/') ? rawOgImg : `/${rawOgImg}`);
       upsertMeta('name', 'description', resolvedDesc);
-      if (match?.keywordsAr) upsertMeta('name', 'keywords', match.keywordsAr);
       upsertMeta('property', 'og:type', 'website');
       upsertMeta('property', 'og:title', resolvedTitle);
       upsertMeta('property', 'og:description', resolvedDesc);
@@ -398,67 +331,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       upsertMeta('name', 'twitter:description', resolvedDesc);
       upsertMeta('name', 'twitter:image', absOgImg);
 
-      if (!match?.noindex && !isUnknownRoute) {
-        const breadcrumbItems = [
-          {
-            '@type': 'ListItem',
-            position: 1,
-            name: lang === 'ar' ? 'الرئيسية' : 'Home',
-            item: `${canonicalOrigin}/`
-          }
-        ];
-        if (match && cleanPath !== '/') {
-          breadcrumbItems.push({
-            '@type': 'ListItem',
-            position: 2,
-            name: lang === 'ar' ? match.breadcrumbLabelAr : match.breadcrumbLabelEn,
-            item: canonicalUrl
-          });
-        }
-        let ldEl = document.querySelector('script[type="application/ld+json"]') as HTMLScriptElement | null;
-        if (!ldEl) {
-          ldEl = document.createElement('script');
-          ldEl.type = 'application/ld+json';
-          document.head.appendChild(ldEl);
-        }
-        ldEl.textContent = JSON.stringify({
-          '@context': 'https://schema.org',
-          '@graph': [
-            {
-              '@type': 'Organization',
-              '@id': `${canonicalOrigin}/#organization`,
-              name: `${settings.site_name_ar || 'جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`,
-              url: `${canonicalOrigin}/`
-            },
-            {
-              '@type': 'WebSite',
-              '@id': `${canonicalOrigin}/#website`,
-              url: `${canonicalOrigin}/`,
-              name: settings.site_name_ar || 'جيل رقمي آمن',
-              publisher: { '@id': `${canonicalOrigin}/#organization` }
-            },
-            {
-              '@type': match?.schemaType || 'WebPage',
-              '@id': `${canonicalUrl}#webpage`,
-              url: canonicalUrl,
-              name: resolvedTitle,
-              description: resolvedDesc,
-              isPartOf: { '@id': `${canonicalOrigin}/#website` },
-              inLanguage: lang
-            },
-            {
-              '@type': 'BreadcrumbList',
-              itemListElement: breadcrumbItems
-            }
-          ]
-        });
-      }
-
-      if (!isUnknownRoute) {
-        trackPageView(cleanPath, resolvedTitle);
-      }
+      trackPageView(cleanPath, resolvedTitle);
     }
-  }, [currentPath, lang, settings, settings.seo_title, settings.seo_description, settings.about_summary_ar, settings.site_url, settings.favicon_url, settings.logo_url, settings.og_image_url]);
+  }, [currentPath, lang, settings.seo_title, settings.seo_description, settings.about_summary_ar, settings.site_url, settings.favicon_url, settings.logo_url, settings.og_image_url]);
 
   const logout = useCallback(async () => {
     try {
@@ -501,8 +376,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshUser,
         applyAuthSession,
         logout,
-        hasPermission,
-        liveVersion
+        hasPermission
       }}
     >
       {children}

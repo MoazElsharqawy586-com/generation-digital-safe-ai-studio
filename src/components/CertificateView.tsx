@@ -209,9 +209,9 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
         >
           {/* Official Seals Row */}
           <div className="flex items-center justify-between gap-4">
-            <SafeImage src="/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg" width={80} height={80} alt="شعار اتحاد حكاية وطن" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
-            <SafeImage src="/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" width={96} height={96} alt="شعار مبادرة جيل رقمي آمن" className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg bg-white p-1" />
-            <SafeImage src="/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg" width={80} height={80} alt="شعار وزارة التضامن الاجتماعي" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
+            <SafeImage src="/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg" alt="حكاية وطن" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
+            <SafeImage src="/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" alt="جيل رقمي آمن" className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg bg-white p-1" />
+            <SafeImage src="/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg" alt="وزارة التضامن الاجتماعي" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
           </div>
 
           <div className="space-y-1.5">
@@ -265,13 +265,13 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
             </div>
             {qrDataUrl && (
               <div className="flex flex-col items-center gap-1">
-                <img src={qrDataUrl} width={80} height={80} alt="رمز التحقق QR للشهادة" className="w-20 h-20 border border-slate-200 rounded-lg p-1 bg-white" />
-                <span className="text-[10px] text-slate-600">تحقق إلكتروني فوري</span>
+                <img src={qrDataUrl} alt="QR" className="w-20 h-20 border border-slate-200 rounded-lg p-1 bg-white" />
+                <span className="text-[10px] text-slate-500">تحقق إلكتروني فوري</span>
               </div>
             )}
           </div>
 
-          <p className="text-[11px] text-slate-600 pt-1">
+          <p className="text-[11px] text-slate-500 pt-1">
             تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي
           </p>
         </div>

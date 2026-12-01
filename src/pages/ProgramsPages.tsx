@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, ExternalLink, GraduationCap, MapPin, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
-import { Breadcrumbs } from '../components/Breadcrumbs';
 import { normalizeExternalUrl } from '../lib/url';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
 import type { EventItem, ProjectItem, TrainingItem } from '../types';
@@ -27,7 +26,7 @@ function normalizeMediaGallery(raw?: string): { url: string; alt: string; captio
 }
 
 export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
-  const { t, navigate, settings, liveVersion } = useApp();
+  const { t, navigate, settings } = useApp();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [singleEvent, setSingleEvent] = useState<EventItem | null>(null);
   const [loadingSingle, setLoadingSingle] = useState(false);
@@ -40,7 +39,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
   useEffect(() => {
     if (eventId) {
       setLoadingSingle(true);
-      fetch(`/api/public/events/${eventId}`, { cache: 'no-store' })
+      fetch(`/api/public/events/${eventId}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((ev: EventItem | null) => {
           setSingleEvent(ev);
@@ -86,11 +85,11 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
         .finally(() => setLoadingSingle(false));
     } else {
       setSingleEvent(null);
-      fetch('/api/public/events', { cache: 'no-store' })
+      fetch('/api/public/events')
         .then((r) => r.json())
         .then((d) => setEvents(Array.isArray(d) ? d : []));
     }
-  }, [eventId, settings, liveVersion]);
+  }, [eventId, settings]);
 
   const filtered = events.filter((e) => {
     if (filter !== 'all' && e.status !== filter) return false;
@@ -134,25 +133,17 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
     return (
       <div className="bg-slate-50 min-h-screen py-10">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-6">
-          <Breadcrumbs variant="light" items={[{ label: t('الأنشطة والفعاليات', 'Events'), to: '/events' }, { label: t(singleEvent.title_ar, singleEvent.title_en) }]} />
-          <a
-            href="/events"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/events');
-            }}
-            className="inline-block text-sm font-medium text-blue-700 hover:underline"
-          >
+          <button type="button" onClick={() => navigate('/events')} className="text-sm font-medium text-blue-700 hover:underline">
             {t('← العودة إلى جميع الأنشطة والفعاليات', '← Back to all events')}
-          </a>
+          </button>
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             {singleEvent.cover_image && (
               <div className="aspect-[16/9] bg-slate-100 relative">
-                <SafeImage src={singleEvent.cover_image} alt={singleEvent.cover_alt || singleEvent.title_ar} width={960} height={540} fallbackTitle={singleEvent.title_ar} className="w-full h-full object-cover" />
+                <SafeImage src={singleEvent.cover_image} alt={singleEvent.cover_alt || singleEvent.title_ar} fallbackTitle={singleEvent.title_ar} className="w-full h-full object-cover" />
               </div>
             )}
             <div className="p-6 sm:p-10 space-y-5">
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
                 <span className="font-mono-num inline-flex items-center gap-1"><Calendar className="w-4 h-4 text-blue-700" /> {singleEvent.event_date}</span>
                 <span aria-hidden="true">·</span>
                 <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
@@ -203,7 +194,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
                   {extraImgs.map((g, gi) => (
                     <div key={gi} className="aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-                      <SafeImage src={g.url} alt={g.alt || `${singleEvent.title_ar} - صورة ${gi + 1}`} width={400} height={300} className="w-full h-full object-cover" />
+                      <SafeImage src={g.url} alt={g.alt || singleEvent.title_ar} className="w-full h-full object-cover" />
                     </div>
                   ))}
                 </div>
@@ -228,7 +219,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
             <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200">
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold font-display text-slate-950">{t('التسجيل في الفعالية', 'Event Registration')}</h3>
-                <button type="button" onClick={() => setSelectedEvent(null)} aria-label={t('إغلاق نافذة التسجيل', 'Close registration modal')} className="text-slate-600 hover:text-slate-900 p-1"><X className="w-5 h-5" aria-hidden="true" /></button>
+                <button type="button" onClick={() => setSelectedEvent(null)} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
               </div>
               <p className="text-sm font-medium text-blue-700">{selectedEvent.title_ar}</p>
               {msg ? (
@@ -238,10 +229,10 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                 </div>
               ) : (
                 <form onSubmit={handleRegister} className="space-y-3">
-                  <input required aria-label={t('الاسم بالكامل', 'Full Name')} placeholder={t('الاسم بالكامل', 'Full Name')} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                  <input required type="email" aria-label={t('البريد الإلكتروني', 'Email')} placeholder={t('البريد الإلكتروني', 'Email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                  <input required aria-label={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} placeholder={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                  <input aria-label={t('المحافظة', 'Governorate')} placeholder={t('المحافظة', 'Governorate')} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                  <input required placeholder={t('الاسم بالكامل', 'Full Name')} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                  <input required type="email" placeholder={t('البريد الإلكتروني', 'Email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                  <input required placeholder={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                  <input placeholder={t('المحافظة', 'Governorate')} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
                   <button type="submit" className="w-full py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl">
                     {t('تأكيد التسجيل', 'Confirm Registration')}
                   </button>
@@ -256,9 +247,8 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <Breadcrumbs items={[{ label: t('الأنشطة والفعاليات', 'Events') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('الجدول الميداني والرقمي', 'Events Calendar')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('الأنشطة والفعاليات', 'Events & Activities')}</h1>
           <p className="text-slate-300 max-w-2xl">{t('ورش العمل، الندوات، المؤتمرات، الحملات التوعوية، والمسابقات والمبادرات المجتمعية.', 'Workshops, seminars, conferences, awareness campaigns, and competitions.')}</p>
@@ -285,7 +275,6 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
 
           <select
             value={typeFilter}
-            aria-label={t('تصفية حسب نوع الفعالية', 'Filter by event type')}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="px-3.5 py-2 text-xs font-medium bg-white border border-slate-200 rounded-xl text-slate-700"
           >
@@ -305,16 +294,16 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
             return (
               <div key={ev.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
                 <div className="aspect-[16/9] bg-slate-100 relative">
-                  <SafeImage src={ev.cover_image} alt={ev.cover_alt || ev.title_ar} width={800} height={450} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
+                  <SafeImage src={ev.cover_image} alt={ev.cover_alt || ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
                   {ev.logo_url && (
                     <div className="absolute top-3 end-3 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                      <img src={ev.logo_url} alt={`شعار ${ev.title_ar}`} width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 object-contain rounded" />
+                      <img src={ev.logo_url} alt={ev.title_ar} className="w-9 h-9 object-contain rounded" />
                     </div>
                   )}
                 </div>
                 <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
                   <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span className="font-mono-num inline-flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-blue-700" /> {ev.event_date}</span>
                       <span aria-hidden="true">·</span>
                       <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
@@ -367,19 +356,19 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                         )}
                       </div>
                     )}
-                    {ev.partners_text && <p className="text-xs text-slate-600">{t('الشركاء:', 'Partners:')} {ev.partners_text}</p>}
+                    {ev.partners_text && <p className="text-xs text-slate-500">{t('الشركاء:', 'Partners:')} {ev.partners_text}</p>}
                     {extraImgs.length > 0 && (
                       <div className="grid grid-cols-4 gap-2 pt-2">
                         {extraImgs.slice(0, 4).map((g, gi) => (
                           <div key={gi} className="aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
-                            <SafeImage src={g.url} alt={g.alt || `${ev.title_ar} - صورة ${gi + 1}`} width={200} height={150} className="w-full h-full object-cover" />
+                            <SafeImage src={g.url} alt={g.alt || ev.title_ar} className="w-full h-full object-cover" />
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-600">{ev.organizer}</span>
+                    <span className="text-xs text-slate-500">{ev.organizer}</span>
                     <div className="flex items-center gap-2">
                       <a
                         href={`/events/${ev.id}`}
@@ -415,7 +404,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold font-display text-slate-950">{t('التسجيل في الفعالية', 'Event Registration')}</h3>
-              <button type="button" onClick={() => setSelectedEvent(null)} aria-label={t('إغلاق نافذة التسجيل', 'Close registration modal')} className="text-slate-600 hover:text-slate-900 p-1"><X className="w-5 h-5" aria-hidden="true" /></button>
+              <button type="button" onClick={() => setSelectedEvent(null)} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
             </div>
             <p className="text-sm font-medium text-blue-700">{selectedEvent.title_ar}</p>
             {msg ? (
@@ -425,10 +414,10 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
               </div>
             ) : (
               <form onSubmit={handleRegister} className="space-y-3">
-                <input required aria-label={t('الاسم بالكامل', 'Full Name')} placeholder={t('الاسم بالكامل', 'Full Name')} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required type="email" aria-label={t('البريد الإلكتروني', 'Email')} placeholder={t('البريد الإلكتروني', 'Email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required aria-label={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} placeholder={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input aria-label={t('المحافظة', 'Governorate')} placeholder={t('المحافظة', 'Governorate')} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required placeholder={t('الاسم بالكامل', 'Full Name')} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required type="email" placeholder={t('البريد الإلكتروني', 'Email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required placeholder={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input placeholder={t('المحافظة', 'Governorate')} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
                 <button type="submit" className="w-full py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl">
                   {t('تأكيد التسجيل', 'Confirm Registration')}
                 </button>
@@ -442,7 +431,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
 };
 
 export const TrainingsPage: React.FC = () => {
-  const { t, liveVersion } = useApp();
+  const { t } = useApp();
   const [trainings, setTrainings] = useState<TrainingItem[]>([]);
   const [track, setTrack] = useState('all');
   const [selected, setSelected] = useState<TrainingItem | null>(null);
@@ -450,10 +439,10 @@ export const TrainingsPage: React.FC = () => {
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    fetch('/api/public/trainings', { cache: 'no-store' })
+    fetch('/api/public/trainings')
       .then((r) => r.json())
       .then((d) => setTrainings(Array.isArray(d) ? d : []));
-  }, [liveVersion]);
+  }, []);
 
   const tracks = [
     ['all', t('جميع المسارات', 'All Tracks')],
@@ -491,13 +480,12 @@ export const TrainingsPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <Breadcrumbs items={[{ label: t('البرامج التدريبية', 'Training Programs') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('التأهيل وبناء القدرات', 'Training & Capacity Building')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('البرامج التدريبية المتخصصة', 'Specialized Training Programs')}</h1>
           <p className="text-slate-300 max-w-2xl">
-            {t('مسارات تدريبية عملية في الأمن السيبراني، البرمجة، الذكاء الاصطناعي، والسلامة الرقمية بشهادات معتمدة لتمكين الشباب رقميًا.', 'Practical tracks in cybersecurity, programming, AI, and digital safety with verified certificates.')}
+            {t('مسارات تدريبية عملية في الأمن السيبراني، البرمجة، الذكاء الاصطناعي، والسلامة الرقمية بشهادات معتمدة.', 'Practical tracks in cybersecurity, programming, AI, and digital safety with verified certificates.')}
           </p>
         </div>
       </section>
@@ -522,11 +510,11 @@ export const TrainingsPage: React.FC = () => {
           {filtered.map((tr) => (
             <div key={tr.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
               <div className="aspect-[16/9] bg-slate-100">
-                <SafeImage src={tr.cover_image} alt={tr.title_ar} width={800} height={450} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
+                <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
               </div>
               <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     <span className="inline-flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-blue-700" /> {tr.trainer_name}</span>
                     <span aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1 font-mono-num"><Clock className="w-3.5 h-3.5" /> {tr.hours} {t('ساعة', 'hrs')}</span>
@@ -609,7 +597,7 @@ export const TrainingsPage: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold font-display text-slate-950">{t('التسجيل في البرنامج التدريبي', 'Training Registration')}</h3>
-              <button type="button" onClick={() => setSelected(null)} aria-label={t('إغلاق نافذة التسجيل', 'Close registration modal')} className="text-slate-600 hover:text-slate-900 p-1"><X className="w-5 h-5" aria-hidden="true" /></button>
+              <button type="button" onClick={() => setSelected(null)} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
             </div>
             <p className="text-sm font-medium text-blue-700">{selected.title_ar}</p>
             {msg ? (
@@ -619,11 +607,11 @@ export const TrainingsPage: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={submitReg} className="space-y-3">
-                <input required aria-label={t('الاسم بالكامل', 'Full Name')} placeholder={t('الاسم بالكامل', 'Full Name')} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required type="email" aria-label={t('البريد الإلكتروني', 'Email')} placeholder={t('البريد الإلكتروني', 'Email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required aria-label={t('رقم الهاتف / واتساب', 'Phone')} placeholder={t('رقم الهاتف / واتساب', 'Phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input aria-label={t('المحافظة', 'Governorate')} placeholder={t('المحافظة', 'Governorate')} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input aria-label={t('رقم العضوية (إن وجد)', 'Member ID (Optional)')} placeholder={t('رقم العضوية (إن وجد)', 'Member ID (Optional)')} value={form.member_number} onChange={(e) => setForm({ ...form, member_number: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required placeholder={t('الاسم بالكامل', 'Full Name')} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required type="email" placeholder={t('البريد الإلكتروني', 'Email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required placeholder={t('رقم الهاتف / واتساب', 'Phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input placeholder={t('المحافظة', 'Governorate')} value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input placeholder={t('رقم العضوية (إن وجد)', 'Member ID (Optional)')} value={form.member_number} onChange={(e) => setForm({ ...form, member_number: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
                 <button type="submit" className="w-full py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl">
                   {t('إرسال طلب التسجيل', 'Submit Enrollment')}
                 </button>
@@ -637,25 +625,21 @@ export const TrainingsPage: React.FC = () => {
 };
 
 export const ProjectsPage: React.FC = () => {
-  const { t, liveVersion } = useApp();
+  const { t } = useApp();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
 
   useEffect(() => {
-    fetch('/api/public/projects', { cache: 'no-store' })
+    fetch('/api/public/projects')
       .then((r) => r.json())
       .then((d) => setProjects(Array.isArray(d) ? d : []));
-  }, [liveVersion]);
+  }, []);
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <Breadcrumbs items={[{ label: t('المبادرات والمشروعات', 'Projects') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('المبادرات الميدانية والرقمية', 'Impact Initiatives')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('المبادرات والمشروعات', 'Initiatives & Projects')}</h1>
-          <p className="text-slate-300 max-w-2xl">
-            {t('مبادرات وحملات ومشروعات تنموية وتكنولوجية تنفذها مبادرة جيل رقمي آمن لنشر التوعية الرقمية والأمن السيبراني وبناء قدرات الشباب في مختلف المحافظات.', 'Community and tech initiatives executed by Safe Digital Generation across Egyptian governorates.')}
-          </p>
         </div>
       </section>
 
@@ -665,15 +649,15 @@ export const ProjectsPage: React.FC = () => {
           return (
             <div key={p.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
               <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-slate-100 relative">
-                <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} width={800} height={600} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
+                <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
                 {p.logo_url && (
                   <div className="absolute top-3 end-3 bg-white/95 p-1.5 rounded-xl border border-slate-200 shadow-sm">
-                    <img src={p.logo_url} alt={`شعار ${p.title_ar}`} width={40} height={40} loading="lazy" decoding="async" className="w-10 h-10 object-contain rounded" />
+                    <img src={p.logo_url} alt={p.title_ar} className="w-10 h-10 object-contain rounded" />
                   </div>
                 )}
               </div>
               <div className="lg:col-span-7 p-6 sm:p-8 space-y-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span className="font-mono-num">{p.execution_date}</span>
                   <span aria-hidden="true">·</span>
                   <span>{p.status === 'active' ? t('مشروع قيد التنفيذ', 'Active') : p.status === 'completed' ? t('مكتمل', 'Completed') : t('مخطط', 'Planned')}</span>
@@ -742,7 +726,7 @@ export const ProjectsPage: React.FC = () => {
                     {extraImgs.slice(0, 4).map((g, gi) => (
                       <div key={gi} className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
                         <div className="aspect-[4/3]">
-                          <SafeImage src={g.url} alt={g.alt || `${p.title_ar} - صورة ${gi + 1}`} width={200} height={150} className="w-full h-full object-cover" />
+                          <SafeImage src={g.url} alt={g.alt || p.title_ar} className="w-full h-full object-cover" />
                         </div>
                         {g.caption && <p className="p-1 text-[10px] text-slate-600 truncate">{g.caption}</p>}
                       </div>

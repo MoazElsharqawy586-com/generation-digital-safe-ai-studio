@@ -5,9 +5,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-export const UPLOADS_DIR = process.env.SDG_UPLOADS_DIR
-  ? path.resolve(process.env.SDG_UPLOADS_DIR)
-  : path.resolve(process.cwd(), 'uploads');
+const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -19,13 +17,7 @@ for (const sub of ['images', 'logos', 'avatars', 'documents', 'media']) {
   }
 }
 
-export const DB_PATH = process.env.SDG_DB_PATH
-  ? path.resolve(process.env.SDG_DB_PATH)
-  : path.join(DATA_DIR, 'sdg_initiative.db');
-const dbDir = path.dirname(DB_PATH);
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
-}
+export const DB_PATH = path.join(DATA_DIR, 'sdg_initiative.db');
 export const db = new Database(DB_PATH);
 
 db.pragma('busy_timeout = 5000');
@@ -469,7 +461,6 @@ export function initDatabase() {
   `);
 
   ensureSchemaMigrations();
-  ensurePerformanceIndexes();
   seedInitialData();
   migrateLogosAndDefaults();
 }
@@ -558,26 +549,6 @@ function ensureSchemaMigrations() {
   ensureColumn('projects', 'external_url', "TEXT DEFAULT ''");
 }
 
-function ensurePerformanceIndexes() {
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_members_status ON members(status);
-    CREATE INDEX IF NOT EXISTS idx_members_committee_id ON members(committee_id);
-    CREATE INDEX IF NOT EXISTS idx_members_email ON members(email);
-    CREATE INDEX IF NOT EXISTS idx_members_national_id ON members(national_id_number);
-    CREATE INDEX IF NOT EXISTS idx_cards_member_id ON membership_cards(member_id);
-    CREATE INDEX IF NOT EXISTS idx_cards_qr_token ON membership_cards(qr_token);
-    CREATE INDEX IF NOT EXISTS idx_applications_status ON membership_applications(status);
-    CREATE INDEX IF NOT EXISTS idx_applications_pref_committee ON membership_applications(preferred_committee_id);
-    CREATE INDEX IF NOT EXISTS idx_news_status_published ON news(status, published_at);
-    CREATE INDEX IF NOT EXISTS idx_events_status_date ON events(status, event_date);
-    CREATE INDEX IF NOT EXISTS idx_certificates_member_id ON certificates(member_id);
-    CREATE INDEX IF NOT EXISTS idx_certificates_qr_token ON certificates(qr_token);
-    CREATE INDEX IF NOT EXISTS idx_committee_members_cid ON committee_members(committee_id);
-    CREATE INDEX IF NOT EXISTS idx_gallery_album_id ON gallery(album_id);
-    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
-  `);
-}
-
 const OFFICIAL_SDG_LOGO = '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
 const OFFICIAL_HEKAYET_LOGO = '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg';
 const OFFICIAL_MOSS_LOGO = '/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg';
@@ -648,21 +619,6 @@ function migrateLogosAndDefaults() {
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_ministry_website_v1', '1')").run();
   }
 
-  // One-time migration: upgrade old default homepage SEO title/description to comprehensive target snippet
-  const seoV2Flag = db.prepare("SELECT value FROM settings WHERE key = 'migration_seo_homepage_v2'").get();
-  if (!seoV2Flag) {
-    const newSeoTitle = 'مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن';
-    const newSeoDesc =
-      'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع.';
-    db.prepare(
-      "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = 'seo_title' AND (value = '' OR value = 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION')"
-    ).run(newSeoTitle);
-    db.prepare(
-      "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = 'seo_description' AND (value = '' OR value = 'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.')"
-    ).run(newSeoDesc);
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_seo_homepage_v2', '1')").run();
-  }
-
   // One-time migration: remove/hide official stamp from existing card designs per user request
   const stampHiddenFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_card_stamp_hidden_v1'").get();
   if (!stampHiddenFlag) {
@@ -673,100 +629,6 @@ function migrateLogosAndDefaults() {
   db.prepare('UPDATE card_designs SET stamp_url = ? WHERE stamp_url IS NULL').run(OFFICIAL_STAMP_LOGO);
   db.prepare("UPDATE card_designs SET stamp_position = 'over_signature' WHERE stamp_position IS NULL").run();
   db.prepare("UPDATE card_designs SET whatsapp_number = '01277714301' WHERE whatsapp_number IS NULL").run();
-
-  // One-time guarded migration: populate official leadership board, members, and issued cards
-  // so Admin & Preview show real editable records immediately without overwriting later admin deletions/edits.
-  const leadershipSeedFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_seed_official_leadership_v1'").get();
-  if (!leadershipSeedFlag) {
-    const leadershipCount = (db.prepare('SELECT COUNT(*) as c FROM leadership').get() as { c: number }).c;
-    const membersCount = (db.prepare('SELECT COUNT(*) as c FROM members').get() as { c: number }).c;
-    const cardsCount = (db.prepare('SELECT COUNT(*) as c FROM membership_cards').get() as { c: number }).c;
-
-    if (leadershipCount === 0 && membersCount === 0 && cardsCount === 0) {
-      const seedTx = db.transaction(() => {
-        const defaultDesign = db.prepare('SELECT id FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as { id: number } | undefined;
-        const designId = defaultDesign?.id || 1;
-        const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-        const executives = [
-          {
-            memberNumber: '000001',
-            cardNumber: 'CARD-2026-0001',
-            name_ar: 'أ. معاذ الشرقاوي',
-            name_en: 'Moaz Elsharkawy',
-            role_ar: 'رئيس المبادرة',
-            role_en: 'Initiative President',
-            tier: 'president',
-            bio_ar: 'رئيس مبادرة جيل رقمي آمن — المشرف العام على الرؤية الاستراتيجية والشراكات وبرامج التمكين التكنولوجي للشباب.',
-            bio_en: 'President of the Safe Digital Generation Initiative — leading strategic vision, partnerships, and youth tech empowerment.',
-            expires_at: '',
-            sort_order: 1
-          },
-          {
-            memberNumber: '000002',
-            cardNumber: 'CARD-2026-0002',
-            name_ar: 'د. داليا نصار',
-            name_en: 'Dr. Dalia Nassar',
-            role_ar: 'نائب رئيس المبادرة',
-            role_en: 'Vice President',
-            tier: 'vice_president',
-            bio_ar: 'نائب رئيس مبادرة جيل رقمي آمن — الإشراف على مسارات التوعية المجتمعية والشراكات الأكاديمية.',
-            bio_en: 'Vice President of Safe Digital Generation — overseeing community awareness and academic partnerships.',
-            expires_at: nextYear,
-            sort_order: 2
-          },
-          {
-            memberNumber: '000003',
-            cardNumber: 'CARD-2026-0003',
-            name_ar: 'أ. أحمد نصار',
-            name_en: 'Ahmed Nassar',
-            role_ar: 'نائب رئيس المبادرة',
-            role_en: 'Vice President',
-            tier: 'vice_president',
-            bio_ar: 'نائب رئيس مبادرة جيل رقمي آمن — الإشراف على التنسيق الميداني وتنظيم الفعاليات واللجان بالمحافظات.',
-            bio_en: 'Vice President of Safe Digital Generation — overseeing field coordination, events, and governorate committees.',
-            expires_at: nextYear,
-            sort_order: 3
-          },
-          {
-            memberNumber: '000004',
-            cardNumber: 'CARD-2026-0004',
-            name_ar: 'أ. أماني عبد الفتاح',
-            name_en: 'Amani Abdel Fattah',
-            role_ar: 'نائب رئيس المبادرة',
-            role_en: 'Vice President',
-            tier: 'vice_president',
-            bio_ar: 'نائب رئيس مبادرة جيل رقمي آمن — الإشراف على برامج التأهيل والتدريب والتنمية المجتمعية.',
-            bio_en: 'Vice President of Safe Digital Generation — overseeing training, capacity building, and community programs.',
-            expires_at: nextYear,
-            sort_order: 4
-          }
-        ];
-
-        const insLeader = db.prepare(
-          `INSERT INTO leadership (name_ar, name_en, role_ar, role_en, tier, committee_id, governorate, avatar_url, bio_ar, bio_en, joined_at, sort_order, is_active)
-           VALUES (?, ?, ?, ?, ?, NULL, '', '', ?, ?, date('now'), ?, 1)`
-        );
-        const insMember = db.prepare(
-          `INSERT INTO members (member_number, full_name, full_name_en, avatar_url, governorate, phone, email, committee_id, position_title, status, joined_at, expires_at)
-           VALUES (?, ?, ?, '', '', '', '', NULL, ?, 'active', date('now'), ?)`
-        );
-        const insCard = db.prepare(
-          `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-           VALUES (?, ?, ?, date('now'), ?, 'active', ?, 'system_seed')`
-        );
-
-        for (const exec of executives) {
-          insLeader.run(exec.name_ar, exec.name_en, exec.role_ar, exec.role_en, exec.tier, exec.bio_ar, exec.bio_en, exec.sort_order);
-          const mRes = insMember.run(exec.memberNumber, exec.name_ar, exec.name_en, exec.role_ar, exec.expires_at);
-          const qrToken = crypto.randomBytes(12).toString('hex');
-          insCard.run(mRes.lastInsertRowid, exec.cardNumber, designId, exec.expires_at, qrToken);
-        }
-      });
-      seedTx();
-    }
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_seed_official_leadership_v1', '1')").run();
-  }
 
   // Seed initial Brand Logos manager rows if none exist
   const logoCount = (db.prepare('SELECT COUNT(*) as c FROM brand_logos').get() as { c: number }).c;
@@ -941,9 +803,9 @@ function seedInitialData() {
       { title_ar: 'تنفيذ برامج تدريبية وتوعوية', title_en: 'Deliver Training & Awareness Programs' },
       { title_ar: 'بناء مجتمع رقمي آمن', title_en: 'Build a Safe Digital Community' }
     ]),
-    seo_title: 'مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن',
+    seo_title: 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION',
     seo_description:
-      'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع.',
+      'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.',
     gsc_verification: ''
   };
 

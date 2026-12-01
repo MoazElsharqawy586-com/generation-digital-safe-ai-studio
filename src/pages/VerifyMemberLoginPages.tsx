@@ -1,15 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Award, CheckCircle2, CreditCard, LogOut, QrCode, Search, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ElectronicCardView } from '../components/ElectronicCardView';
-import { Breadcrumbs } from '../components/Breadcrumbs';
 import { CertificateView } from '../components/CertificateView';
 import { apiFetch } from '../lib/authFetch';
 import { normalizeArabicDigits, parseEgyptianNationalId, type ParsedEgyptianNationalId } from '../lib/egyptianNationalId';
 import { trackEvent } from '../lib/analytics';
 
 export const VerifyPage: React.FC = () => {
-  const { t, navigate, liveVersion } = useApp();
+  const { t, navigate } = useApp();
   const [mode, setMode] = useState<'card' | 'cert' | 'nid'>('card');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -17,19 +16,15 @@ export const VerifyPage: React.FC = () => {
   const [cardRes, setCardRes] = useState<any>(null);
   const [certRes, setCertRes] = useState<any>(null);
   const [nidCivil, setNidCivil] = useState<ParsedEgyptianNationalId | null>(null);
-  const lastLookupRef = useRef<{ type: 'card' | 'cert' | 'nid'; code: string } | null>(null);
 
-  const runVerify = async (type: 'card' | 'cert' | 'nid', code: string, silent = false) => {
+  const runVerify = async (type: 'card' | 'cert' | 'nid', code: string) => {
     const normalized = normalizeArabicDigits(code).trim();
     if (!normalized) return;
-    lastLookupRef.current = { type, code: normalized };
-    if (!silent) {
-      setLoading(true);
-      setError('');
-      setCardRes(null);
-      setCertRes(null);
-      setNidCivil(null);
-    }
+    setLoading(true);
+    setError('');
+    setCardRes(null);
+    setCertRes(null);
+    setNidCivil(null);
 
     if (type === 'nid') {
       const parsed = parseEgyptianNationalId(normalized);
@@ -41,13 +36,12 @@ export const VerifyPage: React.FC = () => {
         return;
       }
       try {
-        const res = await fetch(`/api/public/verify/card/${encodeURIComponent(parsed.clean)}`, { cache: 'no-store' });
+        const res = await fetch(`/api/public/verify/card/${encodeURIComponent(parsed.clean)}`);
         if (res.ok) {
           const data = await res.json();
           setCardRes(data);
           trackEvent('verify_lookup', { mode: 'nid', found: true, civil_valid: true });
         } else {
-          setCardRes(null);
           trackEvent('verify_lookup', { mode: 'nid', found: false, civil_valid: true });
         }
       } catch {
@@ -60,21 +54,13 @@ export const VerifyPage: React.FC = () => {
 
     try {
       const url = type === 'card' ? `/api/public/verify/card/${encodeURIComponent(normalized)}` : `/api/public/verify/certificate/${encodeURIComponent(normalized)}`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const res = await fetch(url);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'غير موجود');
-      if (type === 'card') {
-        setCardRes(data);
-        setCertRes(null);
-      } else {
-        setCertRes(data);
-        setCardRes(null);
-      }
-      setError('');
+      if (type === 'card') setCardRes(data);
+      else setCertRes(data);
       trackEvent('verify_lookup', { mode: type, found: true });
     } catch (e: any) {
-      setCardRes(null);
-      setCertRes(null);
       trackEvent('verify_lookup', { mode: type, found: false });
       setError(e.message);
     } finally {
@@ -102,25 +88,15 @@ export const VerifyPage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    if (liveVersion > 0 && lastLookupRef.current) {
-      void runVerify(lastLookupRef.current.type, lastLookupRef.current.code, true);
-    }
-  }, [liveVersion]);
-
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <Breadcrumbs items={[{ label: t('التحقق الرقمي', 'Verify') }]} />
           <div className="inline-flex items-center gap-2 text-cyan-400 text-xs font-semibold">
             <QrCode className="w-4 h-4" />
             <span>{t('نظام التوثيق والتحقق الرقمي', 'QR Digital Verification')}</span>
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('التحقق من صحة العضوية والشهادات والرقم القومي', 'Verify Cards, Certificates & National ID')}</h1>
-          <p className="text-slate-300 max-w-2xl">
-            {t('بوابة التحقق الفوري من صلاحية الكارنيه الإلكتروني والشهادات الصادرة عن مبادرة جيل رقمي آمن عبر رمز QR أو رقم العضوية.', 'Instant digital verification for official Safe Digital Generation membership cards and certificates.')}
-          </p>
         </div>
       </section>
 
@@ -180,13 +156,6 @@ export const VerifyPage: React.FC = () => {
           >
             <input
               required
-              aria-label={
-                mode === 'nid'
-                  ? t('الرقم القومي المصري المكون من 14 رقمًا', '14-digit Egyptian National ID')
-                  : mode === 'card'
-                    ? t('رقم العضوية أو رقم الكارنيه أو الرقم القومي', 'Member, Card, or National ID Number')
-                    : t('رقم الشهادة الإلكترونية', 'Certificate Number')
-              }
               inputMode={mode === 'nid' ? 'numeric' : undefined}
               maxLength={mode === 'nid' ? 14 : undefined}
               value={query}
@@ -224,7 +193,7 @@ export const VerifyPage: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-950 font-display">{t('وحدة فحص وتحقق الرقم القومي', 'National ID Verification Unit')}</h2>
-                  <p className="text-xs text-slate-600 font-mono-num">{nidCivil.clean}</p>
+                  <p className="text-xs text-slate-500 font-mono-num">{nidCivil.clean}</p>
                 </div>
               </div>
               <span className="px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
@@ -234,21 +203,21 @@ export const VerifyPage: React.FC = () => {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 rounded-2xl border border-dashed border-amber-300 bg-amber-50/50 p-4">
               <div>
-                <p className="text-xs text-slate-600 mb-1">{t('تاريخ الميلاد', 'Birth Date')}</p>
+                <p className="text-xs text-slate-500 mb-1">{t('تاريخ الميلاد', 'Birth Date')}</p>
                 <p className="text-sm sm:text-base font-bold text-slate-900">{nidCivil.birthDateAr}</p>
               </div>
               <div>
-                <p className="text-xs text-slate-600 mb-1">{t('النوع', 'Gender')}</p>
+                <p className="text-xs text-slate-500 mb-1">{t('النوع', 'Gender')}</p>
                 <p className="text-sm sm:text-base font-bold text-slate-900">{nidCivil.gender}</p>
               </div>
               <div>
-                <p className="text-xs text-slate-600 mb-1">{t('السن', 'Age')}</p>
+                <p className="text-xs text-slate-500 mb-1">{t('السن', 'Age')}</p>
                 <p className="text-sm sm:text-base font-bold text-slate-900 font-mono-num">{nidCivil.age} {t('سنة', 'yrs')}</p>
               </div>
               <div>
-                <p className="text-xs text-slate-600 mb-1">{t('محافظة الميلاد', 'Birth Governorate')}</p>
+                <p className="text-xs text-slate-500 mb-1">{t('محافظة الميلاد', 'Birth Governorate')}</p>
                 <p className="text-sm sm:text-base font-bold text-slate-900">
-                  {nidCivil.governorate} <span className="text-xs font-mono-num text-slate-600">({nidCivil.governorateCode})</span>
+                  {nidCivil.governorate} <span className="text-xs font-mono-num text-slate-500">({nidCivil.governorateCode})</span>
                 </p>
               </div>
             </div>
@@ -256,16 +225,13 @@ export const VerifyPage: React.FC = () => {
             {!cardRes && (
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
                 <span>{t('الرقم القومي صحيح مدنيًا، ولا يوجد له كارنيه عضوية نشط مسجل بالمبادرة حاليًا.', 'National ID is civilly valid, with no active initiative card registered under this ID.')}</span>
-                <a
-                  href="/join"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate('/join');
-                  }}
+                <button
+                  type="button"
+                  onClick={() => navigate('/join')}
                   className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
                 >
                   {t('التقديم على العضوية الآن', 'Apply for Membership')}
-                </a>
+                </button>
               </div>
             )}
           </div>
@@ -312,7 +278,7 @@ export const VerifyPage: React.FC = () => {
 };
 
 export const MemberPortalPage: React.FC = () => {
-  const { user, t, navigate, logout, liveVersion } = useApp();
+  const { user, t, navigate, logout } = useApp();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -325,7 +291,7 @@ export const MemberPortalPage: React.FC = () => {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setProfile(d))
       .finally(() => setLoading(false));
-  }, [user, liveVersion]);
+  }, [user]);
 
   if (!user) {
     return (
@@ -348,7 +314,7 @@ export const MemberPortalPage: React.FC = () => {
             </div>
             <div>
               <h1 className="text-xl font-bold text-slate-950 font-display">{user.name}</h1>
-              <p className="text-xs text-slate-600 font-mono-num">{user.email}</p>
+              <p className="text-xs text-slate-500 font-mono-num">{user.email}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -486,7 +452,7 @@ export const LoginPage: React.FC = () => {
               ? t('تفعيل حساب المدير العام الأول', 'Activate Super Admin Account')
               : t('تسجيل الدخول إلى المنصة', 'Platform Login')}
           </h1>
-          <p className="text-xs text-slate-600">{t('مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION', 'Safe Digital Generation Initiative')}</p>
+          <p className="text-xs text-slate-500">{t('مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION', 'Safe Digital Generation Initiative')}</p>
         </div>
 
         {needsAdminSetup && mode !== 'bootstrap' && (
@@ -551,7 +517,7 @@ export const LoginPage: React.FC = () => {
 
         {mode !== 'bootstrap' && (
           <div className="pt-3 border-t border-slate-100 text-center space-y-1.5">
-            <p className="text-xs text-slate-600">{t('عضو جديد وتريد الانضمام للمبادرة؟', 'New applicant looking to join?')}</p>
+            <p className="text-xs text-slate-500">{t('عضو جديد وتريد الانضمام للمبادرة؟', 'New applicant looking to join?')}</p>
             <button
               type="button"
               onClick={() => navigate('/join')}
