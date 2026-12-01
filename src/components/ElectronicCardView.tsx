@@ -14,8 +14,7 @@ import {
   User,
   Users
 } from 'lucide-react';
-import { jsPDF } from 'jspdf';
-import QRCode from 'qrcode';
+import type { jsPDF } from 'jspdf';
 import type { CardDesign, CardLogo } from '../types';
 import { SafeImage } from './SafeImage';
 import { trackEvent } from '../lib/analytics';
@@ -309,7 +308,8 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
     let cancelled = false;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const targetUrl = `${origin}${verifyPath}`;
-    QRCode.toDataURL(targetUrl, { width: 220, margin: 1 })
+    import('qrcode')
+      .then((m) => m.default.toDataURL(targetUrl, { width: 220, margin: 1 }))
       .then((url) => {
         if (!cancelled) setAutoQrDataUrl(url);
       })
@@ -488,7 +488,8 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
       let exportQrUrl = effectiveQrDataUrl;
       if (!exportQrUrl) {
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
-        exportQrUrl = await QRCode.toDataURL(`${origin}${verifyPath}`, { width: 240, margin: 1 }).catch(() => '');
+        const QRCodeMod = (await import('qrcode')).default;
+        exportQrUrl = await QRCodeMod.toDataURL(`${origin}${verifyPath}`, { width: 240, margin: 1 }).catch(() => '');
       }
 
       const [sdgImg, avatarImg, qrImg, sigImg, stampImg, ...sealImgs] = await Promise.all([
@@ -1169,7 +1170,8 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
       };
 
       // Page 1: True-to-scale 1:1 A4 Print & Cut Sheet (CR80 85.6 x 54 mm for Lanyard ID Holder)
-      const pdf = new jsPDF({
+      const { jsPDF: JsPDFCtor } = await import('jspdf');
+      const pdf = new JsPDFCtor({
         orientation: 'portrait',
         unit: 'mm',
         format: 'a4'
@@ -1266,6 +1268,9 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
   const compactRows = memberRows.length > 6;
 
   const [avatarFailed, setAvatarFailed] = useState(false);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [member.avatar_url]);
 
   const FrontCard = (
     <div

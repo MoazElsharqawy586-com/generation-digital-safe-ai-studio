@@ -51,172 +51,223 @@ export const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
+      <div className="h-0.5 w-full bg-gradient-to-l from-[#0a192f] via-[#1d4ed8] to-[#0ea5e9]" aria-hidden="true" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Single-line Brand */}
-        <button
-          type="button"
-          onClick={() => handleLink('/')}
-          className="flex items-center gap-2.5 text-slate-900 font-display font-bold text-base sm:text-lg tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            handleLink('/');
+          }}
+          className="flex items-center gap-2.5 text-slate-950 font-display font-bold text-base sm:text-lg tracking-tight whitespace-nowrap shrink-0 rounded-lg"
         >
-          <SafeImage src={logoUrl} alt={brandName} className="w-9 h-9 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0" />
+          <SafeImage
+            priority
+            width={38}
+            height={38}
+            src={logoUrl}
+            alt={`شعار ${brandName}`}
+            className="w-9 h-9 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+          />
           <span>{brandName}</span>
-        </button>
+        </a>
 
-        {/* Zone 2: Clean Navigation */}
-        <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-slate-700" aria-label={t('القائمة الرئيسية', 'Main Navigation')}>
-          <button
-            type="button"
-            onClick={() => handleLink('/')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
+        {/* Zone 2: Clean Single-Row Navigation */}
+        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-700" aria-label={t('القائمة الرئيسية', 'Main Navigation')}>
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/');
+            }}
+            className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+              currentPath === '/' ? 'border-blue-700 text-slate-950 font-semibold' : 'border-transparent hover:text-slate-950 hover:border-slate-300'
             }`}
           >
             {t('الرئيسية', 'Home')}
-          </button>
+          </a>
 
-          {navGroups.map((grp) => (
-            <div
-              key={grp.id}
-              className="relative"
-              onMouseEnter={() => setOpenMenu(grp.id)}
-              onMouseLeave={() => setOpenMenu(null)}
-            >
-              <button
-                type="button"
-                onClick={() => setOpenMenu((m) => (m === grp.id ? null : grp.id))}
-                className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 py-1 text-slate-700 hover:text-slate-950 transition-colors"
+          {navGroups.map((grp) => {
+            const isGroupActive = grp.items.some((item) => currentPath === item.path);
+            return (
+              <div
+                key={grp.id}
+                className="relative"
+                onMouseEnter={() => setOpenMenu(grp.id)}
+                onMouseLeave={() => setOpenMenu(null)}
               >
-                <span>{grp.label}</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
-              </button>
-              {openMenu === grp.id && (
-                <div className="absolute top-full start-0 pt-2 w-60 z-50">
-                  <div className="bg-white border border-slate-200 rounded-xl shadow-lg py-1.5">
-                    {grp.items.map((item) => (
-                      <button
-                        key={item.path}
-                        type="button"
-                        onClick={() => handleLink(item.path)}
-                        className={`w-full text-start px-4 py-2 text-sm transition-colors ${
-                          currentPath === item.path ? 'bg-blue-50 text-blue-800 font-semibold' : 'text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
+                <button
+                  type="button"
+                  aria-expanded={openMenu === grp.id}
+                  onClick={() => setOpenMenu((m) => (m === grp.id ? null : grp.id))}
+                  className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                    isGroupActive ? 'border-blue-700 text-slate-950 font-semibold' : 'border-transparent text-slate-700 hover:text-slate-950 hover:border-slate-300'
+                  }`}
+                >
+                  <span>{grp.label}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                </button>
+                {openMenu === grp.id && (
+                  <div className="absolute top-full start-0 pt-2 w-60 z-50">
+                    <div className="bg-white border border-slate-200 rounded-xl shadow-lg py-1.5">
+                      {grp.items.map((item) => (
+                        <a
+                          key={item.path}
+                          href={item.path}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handleLink(item.path);
+                          }}
+                          className={`block w-full text-start px-4 py-2 text-sm transition-colors ${
+                            currentPath === item.path ? 'bg-blue-50 text-blue-800 font-semibold' : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
+                          }`}
+                        >
+                          {item.label}
+                        </a>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            );
+          })}
 
-          <button
-            type="button"
-            onClick={() => handleLink('/news-and-events')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/news-and-events' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
+          <a
+            href="/news-and-events"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/news-and-events');
+            }}
+            className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+              currentPath === '/news-and-events' ? 'border-blue-700 text-slate-950 font-semibold' : 'border-transparent hover:text-slate-950 hover:border-slate-300'
             }`}
           >
             {t('الأخبار والفعاليات', 'News & Events')}
-          </button>
+          </a>
 
-          <button
-            type="button"
-            onClick={() => handleLink('/verify')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/verify' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
+          <a
+            href="/verify"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/verify');
+            }}
+            className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+              currentPath === '/verify' ? 'border-blue-700 text-slate-950 font-semibold' : 'border-transparent hover:text-slate-950 hover:border-slate-300'
             }`}
           >
             {t('التحقق', 'Verify')}
-          </button>
+          </a>
 
-          <button
-            type="button"
-            onClick={() => handleLink('/contact')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/contact' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
+          <a
+            href="/contact"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/contact');
+            }}
+            className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+              currentPath === '/contact' ? 'border-blue-700 text-slate-950 font-semibold' : 'border-transparent hover:text-slate-950 hover:border-slate-300'
             }`}
           >
             {t('تواصل معنا', 'Contact')}
-          </button>
+          </a>
         </nav>
 
-        {/* Zone 3: Actions (Login Icon always visible on mobile & desktop) */}
+        {/* Zone 3: Crisp Action Controls */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}
-            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-slate-950 border border-slate-200 hover:border-slate-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title={t('تغيير اللغة', 'Switch language')}
+            aria-label={t('تغيير اللغة إلى الإنجليزية', 'Switch language to Arabic')}
           >
-            <Globe className="w-3.5 h-3.5" />
+            <Globe className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
             <span>{lang === 'ar' ? 'EN' : 'AR'}</span>
           </button>
 
           {user ? (
-            <button
-              type="button"
-              onClick={() => handleLink(user.adminRole ? '/admin' : '/member')}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            <a
+              href={user.adminRole ? '/admin' : '/member'}
+              onClick={(e) => {
+                e.preventDefault();
+                handleLink(user.adminRole ? '/admin' : '/member');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
               title={user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Portal')}
             >
               {user.adminRole ? <Shield className="w-4 h-4 text-blue-700" /> : <UserCheck className="w-4 h-4 text-blue-700" />}
               <span className="hidden sm:inline">{user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Portal')}</span>
-            </button>
+            </a>
           ) : (
-            <button
-              type="button"
-              onClick={() => handleLink('/login')}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:border-blue-500 hover:text-blue-700 hover:bg-blue-50/60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            <a
+              href="/login"
+              rel="nofollow"
+              onClick={(e) => {
+                e.preventDefault();
+                handleLink('/login');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:border-blue-600 hover:text-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
               title={t('تسجيل الدخول', 'Login')}
               aria-label={t('تسجيل الدخول', 'Login')}
             >
               <LogIn className="w-4 h-4 text-blue-700" />
               <span className="hidden sm:inline">{t('تسجيل الدخول', 'Login')}</span>
-            </button>
+            </a>
           )}
 
-          <button
-            type="button"
-            onClick={() => handleLink('/join')}
-            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+          <a
+            href="/join"
+            onClick={(e) => {
+              e.preventDefault();
+              handleLink('/join');
+            }}
+            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-xs hover:opacity-95"
             style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
           >
             {t('انضم للمبادرة', 'Join Initiative')}
-          </button>
+          </a>
 
           <button
             type="button"
             onClick={() => setMobileOpen((o) => !o)}
-            className="lg:hidden p-2 text-slate-700 hover:bg-slate-100 rounded-lg"
+            className="lg:hidden p-2.5 text-slate-700 hover:bg-slate-100 rounded-lg"
             aria-label={t('القائمة', 'Menu')}
+            aria-expanded={mobileOpen}
           >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Navigation Drawer */}
       {mobileOpen && (
-        <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-4 max-h-[80vh] overflow-y-auto">
+        <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-4 max-h-[82vh] overflow-y-auto shadow-lg">
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => handleLink('/join')}
-              className="flex-1 px-4 py-2.5 text-sm font-semibold text-white rounded-lg text-center"
+            <a
+              href="/join"
+              onClick={(e) => {
+                e.preventDefault();
+                handleLink('/join');
+              }}
+              className="flex-1 px-4 py-2.5 text-sm font-semibold text-white rounded-lg text-center whitespace-nowrap"
               style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
             >
               {t('انضم إلى المبادرة', 'Join Initiative')}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLink(user ? (user.adminRole ? '/admin' : '/member') : '/login')}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-slate-800 border border-slate-200 rounded-lg"
+            </a>
+            <a
+              href={user ? (user.adminRole ? '/admin' : '/member') : '/login'}
+              rel={user ? undefined : 'nofollow'}
+              onClick={(e) => {
+                e.preventDefault();
+                handleLink(user ? (user.adminRole ? '/admin' : '/member') : '/login');
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-slate-800 border border-slate-200 rounded-lg whitespace-nowrap"
             >
               <LogIn className="w-4 h-4 text-blue-700" />
               <span>{user ? (user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Member Portal')) : t('تسجيل الدخول', 'Login')}</span>
-            </button>
+            </a>
           </div>
           <div className="grid grid-cols-2 gap-2 text-sm">
             {[
@@ -236,16 +287,19 @@ export const Navbar: React.FC = () => {
               ['/verify', t('التحقق QR', 'Verify QR')],
               ['/contact', t('تواصل معنا', 'Contact')]
             ].map(([p, label]) => (
-              <button
+              <a
                 key={p}
-                type="button"
-                onClick={() => handleLink(p)}
-                className={`text-start px-3 py-2 rounded-lg border ${
-                  currentPath === p ? 'border-blue-600 bg-blue-50 text-blue-800 font-semibold' : 'border-slate-100 text-slate-700'
+                href={p}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleLink(p);
+                }}
+                className={`block text-start px-3 py-2.5 rounded-lg border transition-colors ${
+                  currentPath === p ? 'border-blue-600 bg-blue-50 text-blue-800 font-semibold' : 'border-slate-200/80 text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 {label}
-              </button>
+              </a>
             ))}
           </div>
         </div>

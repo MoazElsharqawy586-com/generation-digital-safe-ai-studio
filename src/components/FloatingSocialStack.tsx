@@ -148,7 +148,7 @@ export const FloatingSocialStack: React.FC = () => {
     <div className={`no-print fixed bottom-5 left-5 z-40 flex flex-col items-start ${open ? 'gap-2.5' : 'gap-0'}`} aria-label={t('روابط التواصل الاجتماعي', 'Social Media Links')}>
       {/* Collapsible vertical stack */}
       <div
-        aria-hidden={!open}
+        hidden={!open}
         className={`flex flex-col items-start gap-2.5 transition-all duration-200 origin-bottom-left ${
           open ? 'opacity-100 translate-y-0 scale-100 max-h-[520px] pointer-events-auto' : 'opacity-0 translate-y-3 scale-95 max-h-0 pointer-events-none overflow-hidden'
         }`}
@@ -159,7 +159,6 @@ export const FloatingSocialStack: React.FC = () => {
             href={item.url}
             target="_blank"
             rel="noopener noreferrer"
-            tabIndex={open ? 0 : -1}
             title={item.label}
             aria-label={item.label}
             className={`w-11 h-11 rounded-full flex items-center justify-center text-white shadow-lg border transition-transform hover:scale-110 ${item.className}`}
@@ -172,7 +171,6 @@ export const FloatingSocialStack: React.FC = () => {
           href={whatsappUrl}
           target="_blank"
           rel="noopener noreferrer"
-          tabIndex={open ? 0 : -1}
           title={`${t('تواصل واتساب:', 'WhatsApp:')} ${whatsappPhone}`}
           aria-label={`${t('تواصل عبر واتساب', 'Contact via WhatsApp')} ${whatsappPhone}`}
           className="inline-flex items-center gap-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2.5 shadow-lg border border-emerald-400/50 transition-transform hover:scale-105"

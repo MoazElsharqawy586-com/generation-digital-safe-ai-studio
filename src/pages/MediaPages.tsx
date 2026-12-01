@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Calendar, CheckCircle2, Copy, Download, ExternalLink, Film, Image as ImageIcon, MapPin, Search, Share2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
+import { Breadcrumbs } from '../components/Breadcrumbs';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
 import type { AlbumItem, EventItem, GalleryItem, LibraryItem, NewsItem } from '../types';
 
@@ -35,7 +36,7 @@ function normalizeGallery(raw?: string): NormalizedGalleryItem[] {
 }
 
 export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
-  const { t, navigate, settings } = useApp();
+  const { t, navigate, settings, liveVersion } = useApp();
   const [list, setList] = useState<NewsItem[]>([]);
   const [article, setArticle] = useState<NewsItem | null>(null);
   const [category, setCategory] = useState('all');
@@ -44,7 +45,7 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
 
   useEffect(() => {
     if (slug) {
-      fetch(`/api/public/news/${encodeURIComponent(slug)}`)
+      fetch(`/api/public/news/${encodeURIComponent(slug)}`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: NewsItem | null) => {
           setArticle(d);
@@ -90,11 +91,11 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
           }
         });
     } else {
-      fetch('/api/public/news')
+      fetch('/api/public/news', { cache: 'no-store' })
         .then((r) => r.json())
         .then((d) => setList(Array.isArray(d) ? d : []));
     }
-  }, [slug, settings]);
+  }, [slug, settings, liveVersion]);
 
   if (slug) {
     if (!article) {
@@ -125,9 +126,17 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
     return (
       <article className="bg-slate-50 min-h-screen py-10">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-8">
-          <button type="button" onClick={() => navigate('/news')} className="text-sm font-medium text-blue-700 hover:underline">
+          <Breadcrumbs variant="light" items={[{ label: t('الأخبار', 'News'), to: '/news' }, { label: t(article.title_ar, article.title_en) }]} />
+          <a
+            href="/news"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/news');
+            }}
+            className="inline-block text-sm font-medium text-blue-700 hover:underline"
+          >
             {t('← العودة إلى جميع الأخبار', '← Back to all news')}
-          </button>
+          </a>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             {article.cover_image && (
@@ -135,19 +144,21 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
                 <SafeImage
                   src={article.cover_image}
                   alt={article.cover_alt || article.title_ar}
+                  width={960}
+                  height={540}
                   fallbackTitle={article.title_ar}
                   className="w-full h-full object-cover"
                 />
                 {article.logo_url && (
                   <div className="absolute top-4 end-4 bg-white/95 p-1.5 rounded-xl border border-slate-200 shadow-sm">
-                    <img src={article.logo_url} alt={article.department_ar || article.title_ar} className="w-12 h-12 object-contain rounded-lg" />
+                    <img src={article.logo_url} alt={`شعار ${article.department_ar || article.title_ar}`} width={48} height={48} loading="lazy" decoding="async" className="w-12 h-12 object-contain rounded-lg" />
                   </div>
                 )}
               </div>
             )}
 
             <div className="p-6 sm:p-10 space-y-6">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 <span className="font-semibold text-blue-700">{article.category}</span>
                 {article.department_ar && (
                   <>
@@ -255,7 +266,7 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
             <div className="max-w-4xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700" onClick={(e) => e.stopPropagation()}>
               <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
                 <span className="text-sm font-semibold">{articleLightbox.caption || articleLightbox.alt || article.title_ar}</span>
-                <button type="button" onClick={() => setArticleLightbox(null)} className="p-1 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+                <button type="button" onClick={() => setArticleLightbox(null)} aria-label={t('إغلاق الصورة', 'Close')} className="p-1 text-slate-200 hover:text-white"><X className="w-5 h-5" aria-hidden="true" /></button>
               </div>
               <div className="bg-black flex items-center justify-center max-h-[75vh]">
                 <SafeImage src={articleLightbox.url} alt={articleLightbox.alt || article.title_ar} className="max-h-[75vh] w-auto object-contain" />
@@ -272,10 +283,14 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('الأخبار والبيانات', 'News') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('التغطيات والبيانات الرسمية', 'Official Press & Updates')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('أخبار مبادرة جيل رقمي آمن', 'Initiative News')}</h1>
+          <p className="text-slate-300 max-w-2xl">
+            {t('البيانات الصحفية والتغطيات الإعلامية لفعاليات ومبادرات جيل رقمي آمن في مصر.', 'Official press releases and media coverage of Safe Digital Generation events and activities.')}
+          </p>
         </div>
       </section>
 
@@ -299,35 +314,43 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
           {filtered.map((item) => (
             <article
               key={item.id}
-              onClick={() => navigate(`/news/${item.slug}`)}
-              className="cursor-pointer bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
+              className="bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
             >
-              <div className="aspect-[4/3] bg-slate-100 relative">
-                <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
-                {item.logo_url && (
-                  <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                    <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
-                  </div>
-                )}
-              </div>
-              <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1.5">
-                    <span className="font-semibold text-blue-700">{item.category}</span>
-                    {item.department_ar && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.department_ar}</span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                  </div>
-                  <h2 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h2>
-                  <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+              <a
+                href={`/news/${item.slug}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate(`/news/${item.slug}`);
+                }}
+                className="flex flex-col flex-1"
+              >
+                <div className="aspect-[4/3] bg-slate-100 relative">
+                  <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} width={800} height={600} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
+                  {item.logo_url && (
+                    <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
+                      <img src={item.logo_url} alt={`شعار ${item.department_ar || item.title_ar}`} width={32} height={32} loading="lazy" decoding="async" className="w-8 h-8 object-contain rounded" />
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
-              </div>
+                <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mb-1.5">
+                      <span className="font-semibold text-blue-700">{item.category}</span>
+                      {item.department_ar && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.department_ar}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
+                    </div>
+                    <h2 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h2>
+                    <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                  </div>
+                  <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
+                </div>
+              </a>
             </article>
           ))}
         </div>
@@ -337,29 +360,33 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
 };
 
 export const GalleryPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, liveVersion } = useApp();
   const [albums, setAlbums] = useState<AlbumItem[]>([]);
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [activeAlbum, setActiveAlbum] = useState<number | 'all'>('all');
   const [lightbox, setLightbox] = useState<GalleryItem | null>(null);
 
   useEffect(() => {
-    fetch('/api/public/gallery')
+    fetch('/api/public/gallery', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
         setAlbums(d.albums || []);
         setItems(d.items || []);
       });
-  }, []);
+  }, [liveVersion]);
 
   const filtered = activeAlbum === 'all' ? items : items.filter((i) => i.album_id === activeAlbum);
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('معرض الصور والفيديو', 'Gallery') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('الأرشيف المرئي', 'Visual Archive')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('معرض الصور والفيديوهات', 'Photo & Video Gallery')}</h1>
+          <p className="text-slate-300 max-w-2xl">
+            {t('توثيق مرئي لندوات وورش عمل ومبادرات جيل رقمي آمن للوعي الرقمي والأمن السيبراني بالمحافظات.', 'Visual archive of Safe Digital Generation workshops, awareness campaigns, and events.')}
+          </p>
         </div>
       </section>
 
@@ -390,25 +417,27 @@ export const GalleryPage: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {filtered.map((item) => (
-            <div
+            <button
               key={item.id}
+              type="button"
               onClick={() => setLightbox(item)}
-              className="cursor-pointer group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-blue-400 transition-colors"
+              aria-label={t(`فتح ${item.title_ar}`, `Open ${item.title_en || item.title_ar}`)}
+              className="cursor-pointer group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-blue-400 transition-colors text-start"
             >
               <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden">
-                <SafeImage src={item.thumbnail_url || item.url} alt={item.alt_text || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                <div className="absolute top-3 end-3 p-1.5 rounded-lg bg-slate-950/70 text-white">
+                <SafeImage src={item.thumbnail_url || item.url} alt={item.alt_text || item.title_ar} width={640} height={480} fallbackTitle={item.title_ar} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                <div className="absolute top-3 end-3 p-1.5 rounded-lg bg-slate-950/70 text-white" aria-hidden="true">
                   {item.media_type === 'video' ? <Film className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
                 </div>
               </div>
               <div className="p-4 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900 truncate">{t(item.title_ar, item.title_en)}</h3>
-                  <span className="text-xs text-slate-400 font-mono-num shrink-0">{item.event_date}</span>
+                  <h2 className="text-sm font-bold text-slate-900 truncate">{t(item.title_ar, item.title_en)}</h2>
+                  <span className="text-xs text-slate-600 font-mono-num shrink-0">{item.event_date}</span>
                 </div>
-                {item.caption_ar && <p className="text-xs text-slate-500 line-clamp-2">{item.caption_ar}</p>}
+                {item.caption_ar && <p className="text-xs text-slate-600 line-clamp-2">{item.caption_ar}</p>}
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </div>
@@ -419,7 +448,7 @@ export const GalleryPage: React.FC = () => {
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
               <div className="min-w-0">
                 <span className="text-sm font-semibold block truncate">{t(lightbox.title_ar, lightbox.title_en)}</span>
-                {lightbox.caption_ar && <span className="text-xs text-slate-400 block truncate">{lightbox.caption_ar}</span>}
+                {lightbox.caption_ar && <span className="text-xs text-slate-300 block truncate">{lightbox.caption_ar}</span>}
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
@@ -430,7 +459,7 @@ export const GalleryPage: React.FC = () => {
                 >
                   {t('مشاركة', 'Share')}
                 </a>
-                <button type="button" onClick={() => setLightbox(null)} className="p-1 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+                <button type="button" onClick={() => setLightbox(null)} aria-label={t('إغلاق', 'Close')} className="p-1 text-slate-200 hover:text-white"><X className="w-5 h-5" aria-hidden="true" /></button>
               </div>
             </div>
             <div className="bg-black flex items-center justify-center max-h-[75vh]">
@@ -454,15 +483,15 @@ export const GalleryPage: React.FC = () => {
 };
 
 export const LibraryPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, liveVersion } = useApp();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [cat, setCat] = useState('all');
 
   useEffect(() => {
-    fetch('/api/public/library')
+    fetch('/api/public/library', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => setItems(Array.isArray(d) ? d : []));
-  }, []);
+  }, [liveVersion]);
 
   const cats = [
     ['all', t('الكل', 'All')],
@@ -486,10 +515,14 @@ export const LibraryPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('المكتبة الرقمية', 'Digital Library') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('المعرفة المفتوحة والأدلة التوعوية', 'Open Knowledge Base')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('المكتبة الرقمية', 'Digital Library')}</h1>
+          <p className="text-slate-300 max-w-2xl">
+            {t('أدلة إرشادية وحقائب توعوية وكتب ومصادر رقمية مفتوحة في الأمن الرقمي والسلامة على الإنترنت والذكاء الاصطناعي.', 'Free awareness kits, security guides, and open digital resources for online safety and AI literacy.')}
+          </p>
         </div>
       </section>
 
@@ -540,7 +573,7 @@ export const LibraryPage: React.FC = () => {
 };
 
 export const NewsAndEventsPage: React.FC = () => {
-  const { t, navigate } = useApp();
+  const { t, navigate, liveVersion } = useApp();
   const [news, setNews] = useState<NewsItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [tab, setTab] = useState<'all' | 'news' | 'events'>('all');
@@ -552,15 +585,15 @@ export const NewsAndEventsPage: React.FC = () => {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/public/news').then((r) => (r.ok ? r.json() : [])),
-      fetch('/api/public/events').then((r) => (r.ok ? r.json() : []))
+      fetch('/api/public/news', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])),
+      fetch('/api/public/events', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : []))
     ])
       .then(([nData, eData]) => {
         setNews(Array.isArray(nData) ? nData : []);
         setEvents(Array.isArray(eData) ? eData : []);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [liveVersion]);
 
   const q = search.trim().toLowerCase();
   const filteredNews = news.filter(
@@ -590,8 +623,9 @@ export const NewsAndEventsPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('الأخبار والفعاليات', 'News & Events') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('المركز الإعلامي والأنشطة الميدانية', 'Media Center & Field Activities')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('الأخبار والأنشطة والفعاليات', 'News, Activities & Events')}</h1>
           <p className="text-slate-300 max-w-2xl text-sm sm:text-base">
@@ -628,9 +662,10 @@ export const NewsAndEventsPage: React.FC = () => {
           </div>
 
           <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+            <Search className="w-4 h-4 text-slate-500 absolute top-1/2 -translate-y-1/2 start-3" aria-hidden="true" />
             <input
               value={search}
+              aria-label={t('بحث في الأخبار والفعاليات', 'Search news & events')}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('بحث في الأخبار والفعاليات...', 'Search news & events...')}
               className="w-full ps-9 pe-3 py-2 text-xs bg-white border border-slate-200 rounded-xl"
@@ -646,9 +681,16 @@ export const NewsAndEventsPage: React.FC = () => {
               <section className="space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأنشطة والفعاليات', 'Activities & Events')}</h2>
-                  <button type="button" onClick={() => navigate('/events')} className="text-xs font-semibold text-blue-700 hover:underline">
+                  <a
+                    href="/events"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate('/events');
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
                     {t('عرض صفحة الفعاليات المستقلة', 'Standalone Events View')}
-                  </button>
+                  </a>
                 </div>
 
                 {filteredEvents.length === 0 ? (
@@ -658,16 +700,16 @@ export const NewsAndEventsPage: React.FC = () => {
                     {filteredEvents.map((ev) => (
                       <div key={ev.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
                         <div className="aspect-[16/9] bg-slate-100 relative">
-                          <SafeImage src={ev.cover_image} alt={ev.cover_alt || ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
+                          <SafeImage src={ev.cover_image} alt={ev.cover_alt || ev.title_ar} width={800} height={450} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
                           {ev.logo_url && (
                             <div className="absolute top-3 end-3 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                              <img src={ev.logo_url} alt={ev.title_ar} className="w-8 h-8 object-contain rounded" />
+                              <img src={ev.logo_url} alt={`شعار ${ev.title_ar}`} width={32} height={32} loading="lazy" decoding="async" className="w-8 h-8 object-contain rounded" />
                             </div>
                           )}
                         </div>
                         <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
                           <div className="space-y-2">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                               <span className="font-mono-num inline-flex items-center gap-1">
                                 <Calendar className="w-3.5 h-3.5 text-blue-700" /> {ev.event_date}
                               </span>
@@ -680,7 +722,18 @@ export const NewsAndEventsPage: React.FC = () => {
                                 {ev.status === 'upcoming' ? t('قادم', 'Upcoming') : ev.status === 'ongoing' ? t('جاري', 'Ongoing') : t('منتهي', 'Completed')}
                               </span>
                             </div>
-                            <h3 className="text-lg font-bold text-slate-950 font-display">{t(ev.title_ar, ev.title_en)}</h3>
+                            <h3 className="text-lg font-bold text-slate-950 font-display">
+                              <a
+                                href={`/events/${ev.id}`}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  navigate(`/events/${ev.id}`);
+                                }}
+                                className="hover:text-blue-700 transition-colors"
+                              >
+                                {t(ev.title_ar, ev.title_en)}
+                              </a>
+                            </h3>
                             <p className="text-sm text-slate-600 leading-relaxed">{t(ev.description_ar, ev.description_en)}</p>
                           </div>
                           <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
@@ -708,9 +761,16 @@ export const NewsAndEventsPage: React.FC = () => {
               <section className="space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأخبار والبيانات الرسمية', 'News & Press Releases')}</h2>
-                  <button type="button" onClick={() => navigate('/news')} className="text-xs font-semibold text-blue-700 hover:underline">
+                  <a
+                    href="/news"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate('/news');
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
                     {t('أرشيف الأخبار بالتصنيفات', 'News Archive')}
-                  </button>
+                  </a>
                 </div>
 
                 {filteredNews.length === 0 ? (
@@ -720,35 +780,43 @@ export const NewsAndEventsPage: React.FC = () => {
                     {filteredNews.map((item) => (
                       <article
                         key={item.id}
-                        onClick={() => navigate(`/news/${item.slug}`)}
-                        className="cursor-pointer bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
+                        className="bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
                       >
-                        <div className="aspect-[4/3] bg-slate-100 relative">
-                          <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
-                          {item.logo_url && (
-                            <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                              <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1.5">
-                              <span className="font-semibold text-blue-700">{item.category}</span>
-                              {item.department_ar && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{item.department_ar}</span>
-                                </>
-                              )}
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                            </div>
-                            <h3 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h3>
-                            <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                        <a
+                          href={`/news/${item.slug}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/news/${item.slug}`);
+                          }}
+                          className="flex flex-col flex-1"
+                        >
+                          <div className="aspect-[4/3] bg-slate-100 relative">
+                            <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} width={800} height={600} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
+                            {item.logo_url && (
+                              <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
+                                <img src={item.logo_url} alt={`شعار ${item.department_ar || item.title_ar}`} width={32} height={32} loading="lazy" decoding="async" className="w-8 h-8 object-contain rounded" />
+                              </div>
+                            )}
                           </div>
-                          <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
-                        </div>
+                          <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mb-1.5">
+                                <span className="font-semibold text-blue-700">{item.category}</span>
+                                {item.department_ar && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{item.department_ar}</span>
+                                  </>
+                                )}
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
+                              </div>
+                              <h3 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h3>
+                              <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                            </div>
+                            <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
+                          </div>
+                        </a>
                       </article>
                     ))}
                   </div>
@@ -764,8 +832,8 @@ export const NewsAndEventsPage: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold font-display text-slate-950">{t('التسجيل في الفعالية', 'Event Registration')}</h3>
-              <button type="button" onClick={() => setSelectedEvent(null)} className="text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setSelectedEvent(null)} aria-label={t('إغلاق نافذة التسجيل', 'Close registration modal')} className="text-slate-600 hover:text-slate-900 p-1">
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
             <p className="text-sm font-medium text-blue-700">{selectedEvent.title_ar}</p>
@@ -776,10 +844,10 @@ export const NewsAndEventsPage: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleRegister} className="space-y-3">
-                <input required placeholder={t('الاسم بالكامل', 'Full Name')} value={regForm.full_name} onChange={(e) => setRegForm({ ...regForm, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required type="email" placeholder={t('البريد الإلكتروني', 'Email')} value={regForm.email} onChange={(e) => setRegForm({ ...regForm, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required placeholder={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} value={regForm.phone} onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input placeholder={t('المحافظة', 'Governorate')} value={regForm.governorate} onChange={(e) => setRegForm({ ...regForm, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required aria-label={t('الاسم بالكامل', 'Full Name')} placeholder={t('الاسم بالكامل', 'Full Name')} value={regForm.full_name} onChange={(e) => setRegForm({ ...regForm, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required type="email" aria-label={t('البريد الإلكتروني', 'Email')} placeholder={t('البريد الإلكتروني', 'Email')} value={regForm.email} onChange={(e) => setRegForm({ ...regForm, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required aria-label={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} placeholder={t('رقم الهاتف / واتساب', 'Phone / WhatsApp')} value={regForm.phone} onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input aria-label={t('المحافظة', 'Governorate')} placeholder={t('المحافظة', 'Governorate')} value={regForm.governorate} onChange={(e) => setRegForm({ ...regForm, governorate: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
                 <button type="submit" className="w-full py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl">
                   {t('تأكيد التسجيل', 'Confirm Registration')}
                 </button>

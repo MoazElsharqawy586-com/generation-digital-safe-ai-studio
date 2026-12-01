@@ -3,30 +3,43 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- Google Tag Manager -->
-    <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-    new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-    j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-    'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-    })(window,document,'script','dataLayer','GTM-WFGLGBLL');</script>
-    <!-- End Google Tag Manager -->
-    <!-- Google Analytics 4 (manual SPA page_view via analytics.ts to prevent duplicate hits) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-SR7213MVXP"></script>
+    <!-- Analytics queue initialized synchronously; third-party scripts deferred after paint to protect LCP -->
     <script>
       window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
+      function gtag(){window.dataLayer.push(arguments);}
       window.gtag = gtag;
       gtag('js', new Date());
       gtag('config', 'G-SR7213MVXP', { send_page_view: false });
+      (function(){
+        var loaded = false;
+        function loadTelemetry() {
+          if (loaded) return;
+          loaded = true;
+          window.dataLayer.push({'gtm.start': new Date().getTime(), event: 'gtm.js'});
+          var gtm = document.createElement('script');
+          gtm.async = true;
+          gtm.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-WFGLGBLL';
+          document.head.appendChild(gtm);
+          var ga = document.createElement('script');
+          ga.async = true;
+          ga.src = 'https://www.googletagmanager.com/gtag/js?id=G-SR7213MVXP';
+          document.head.appendChild(ga);
+        }
+        if (document.readyState === 'complete') {
+          setTimeout(loadTelemetry, 50);
+        } else {
+          window.addEventListener('load', function(){ setTimeout(loadTelemetry, 50); }, { once: true });
+        }
+      })();
     </script>
-    <title>جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION</title>
+    <title>مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن</title>
     <meta
       name="description"
-      content="المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025). برامج الأمن السيبراني، البرمجة، الذكاء الاصطناعي، والتوعية الرقمية للشباب."
+      content="الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع."
     />
     <meta
       name="keywords"
-      content="جيل رقمي آمن, SAFE DIGITAL GENERATION, حكاية وطن, وزارة التضامن الاجتماعي, الأمن السيبراني, التوعية الرقمية, الذكاء الاصطناعي, البرمجة للشباب, السلامة الرقمية"
+      content="مبادرة جيل رقمي آمن, جيل رقمي آمن, SAFE DIGITAL GENERATION, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي, السلامة الرقمية, الثقافة الرقمية, تمكين الشباب رقمياً, التدريب على التكنولوجيا والذكاء الاصطناعي, مبادرات التوعية الرقمية في مصر"
     />
     <meta name="google-site-verification" content="HXP-EDvILB2MqyR6q9kA9RFDZpFEiVuOrcTjTomsPsg" />
     <meta name="robots" content="index, follow" />
@@ -35,10 +48,10 @@
     <meta property="og:locale" content="ar_EG" />
     <meta property="og:site_name" content="جيل رقمي آمن — SAFE DIGITAL GENERATION" />
     <meta property="og:url" content="https://generation-digital-safe.ai.studio/" />
-    <meta property="og:title" content="جيل رقمي آمن — معًا لمستقبل رقمي آمن" />
+    <meta property="og:title" content="مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن" />
     <meta
       property="og:description"
-      content="مبادرة شبابية تكنولوجية تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي."
+      content="الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع."
     />
     <meta property="og:image" content="https://generation-digital-safe.ai.studio/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" />
     <meta property="og:image:secure_url" content="https://generation-digital-safe.ai.studio/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" />
@@ -48,10 +61,10 @@
     <meta property="og:image:alt" content="شعار مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION" />
     <meta name="thumbnail" content="https://generation-digital-safe.ai.studio/icons/logo-512.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="جيل رقمي آمن — معًا لمستقبل رقمي آمن" />
+    <meta name="twitter:title" content="مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن" />
     <meta
       name="twitter:description"
-      content="المنصة الرسمية لمبادرة جيل رقمي آمن للأمن الرقمي والبرمجة والذكاء الاصطناعي وتنمية مهارات الشباب."
+      content="الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع."
     />
     <meta name="twitter:image" content="https://generation-digital-safe.ai.studio/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" />
     <meta name="twitter:image:alt" content="شعار مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION" />
@@ -65,9 +78,17 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      rel="preload"
+      as="style"
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
+      onload="this.onload=null;this.rel='stylesheet'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",

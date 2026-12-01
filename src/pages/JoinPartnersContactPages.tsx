@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CreditCard, ExternalLink, Eye, EyeOff, Mail, MapPin, Phone, Search, ShieldCheck, Upload } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
+import { Breadcrumbs } from '../components/Breadcrumbs';
 import { ElectronicCardView } from '../components/ElectronicCardView';
 import { normalizeExternalUrl } from '../lib/url';
 import { apiFetch } from '../lib/authFetch';
@@ -187,8 +188,9 @@ export const JoinPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('انضم للمبادرة', 'Join Initiative') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('بوابة الانضمام والتطوع', 'Membership & Volunteer Portal')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('انضم إلى مبادرة جيل رقمي آمن', 'Join Safe Digital Generation')}</h1>
           <p className="text-slate-300 max-w-2xl">
@@ -221,6 +223,7 @@ export const JoinPage: React.FC = () => {
             <form onSubmit={handleTrack} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <input
                 required
+                aria-label={t('رقم الطلب', 'Application Number')}
                 placeholder={t('رقم الطلب (مثال: APP-2026-...)', 'Application Number')}
                 value={trackCode}
                 onChange={(e) => setTrackCode(e.target.value)}
@@ -228,6 +231,7 @@ export const JoinPage: React.FC = () => {
               />
               <input
                 required
+                aria-label={t('رقم الهاتف المسجل بالطلب', 'Registered Phone')}
                 placeholder={t('رقم الهاتف المسجل بالطلب', 'Registered Phone')}
                 value={trackPhone}
                 onChange={(e) => setTrackPhone(e.target.value)}
@@ -388,6 +392,7 @@ export const JoinPage: React.FC = () => {
                   </label>
                   <input
                     required
+                    aria-label={t('الرقم القومي', 'National ID')}
                     inputMode="numeric"
                     maxLength={14}
                     value={form.national_id_number}
@@ -396,7 +401,7 @@ export const JoinPage: React.FC = () => {
                     className="w-full px-4 py-3 text-base border border-slate-300 rounded-xl font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
                   />
                   <div className="mt-1.5 flex items-center justify-between text-xs">
-                    <span className="text-slate-500 font-medium">
+                    <span className="text-slate-600 font-medium">
                       {parsedNationalId.clean.length === 14
                         ? t('14 رقمًا', '14 digits')
                         : `${parsedNationalId.clean.length} / 14 ${t('رقمًا', 'digits')}`}
@@ -412,31 +417,31 @@ export const JoinPage: React.FC = () => {
                 <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50/50 p-4 sm:p-5 space-y-3">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('تاريخ الميلاد', 'Birth Date')}</p>
+                      <p className="text-xs text-slate-600 mb-1">{t('تاريخ الميلاد', 'Birth Date')}</p>
                       <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
                         {parsedNationalId.isValid ? parsedNationalId.birthDateAr : '—'}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('النوع', 'Gender')}</p>
+                      <p className="text-xs text-slate-600 mb-1">{t('النوع', 'Gender')}</p>
                       <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
                         {parsedNationalId.isValid ? parsedNationalId.gender : '—'}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('السن', 'Age')}</p>
+                      <p className="text-xs text-slate-600 mb-1">{t('السن', 'Age')}</p>
                       <p className="text-sm sm:text-base font-bold text-slate-900 font-mono-num leading-snug">
                         {parsedNationalId.isValid && parsedNationalId.age !== null ? parsedNationalId.age : '—'}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('محافظة الميلاد', 'Birth Governorate')}</p>
+                      <p className="text-xs text-slate-600 mb-1">{t('محافظة الميلاد', 'Birth Governorate')}</p>
                       <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
                         {parsedNationalId.isValid && parsedNationalId.governorate ? parsedNationalId.governorate : '—'}
                       </p>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600">
                     {t('يتم استخراج تاريخ الميلاد والنوع والسن ومحافظة الميلاد تلقائيًا من الرقم القومي.', 'Birth date, gender, age, and governorate are automatically extracted from the National ID.')}
                   </p>
                 </div>
@@ -474,9 +479,9 @@ export const JoinPage: React.FC = () => {
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? t('إخفاء كلمة المرور', 'Hide password') : t('إظهار كلمة المرور', 'Show password')}
-                      className="absolute inset-y-0 end-0 px-3 flex items-center text-slate-400 hover:text-slate-700"
+                      className="absolute inset-y-0 end-0 px-3 flex items-center text-slate-600 hover:text-slate-900"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
@@ -534,8 +539,8 @@ export const JoinPage: React.FC = () => {
                 <h2 className="text-lg font-bold text-slate-950 font-display">
                   {t('2. صور البطاقة الشخصية (معاينة قبل الإرسال)', '2. National ID Photos (Preview Before Submit)')}
                 </h2>
-                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                   <span>{t('محمية ومشفرة للإدارة فقط', 'Protected')}</span>
                 </span>
               </div>
@@ -790,21 +795,25 @@ export const JoinPage: React.FC = () => {
 };
 
 export const PartnersPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, liveVersion } = useApp();
   const [partners, setPartners] = useState<PartnerItem[]>([]);
 
   useEffect(() => {
-    fetch('/api/public/partners')
+    fetch('/api/public/partners', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => setPartners(Array.isArray(d) ? d : []));
-  }, []);
+  }, [liveVersion]);
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('من نحن', 'About'), to: '/about' }, { label: t('الشركاء والمظلة الرسمية', 'Partners') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('الجهات الرسمية والداعمة', 'Official Umbrella & Partners')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('شركاء المبادرة والداعمون', 'Partners & Supporters')}</h1>
+          <p className="text-slate-300 max-w-2xl">
+            {t('تعمل مبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي، وبالتعاون مع الجهات الشريكة.', 'Working under Hikayat Watan Community Development Union (Reg. No. 1279/2025, Ministry of Social Solidarity) alongside official partners.')}
+          </p>
         </div>
       </section>
 
@@ -826,11 +835,11 @@ export const PartnersPage: React.FC = () => {
                     onClick={() => trackEvent('outbound_click', { label: `partner:${p.name_ar}`, url: siteUrl })}
                     className="h-28 flex items-center justify-center bg-slate-50 hover:bg-blue-50/40 rounded-xl p-3 border border-slate-100 hover:border-blue-300 transition-colors"
                   >
-                    <SafeImage src={p.logo_url} alt={p.name_ar} className="max-h-24 w-auto object-contain" />
+                    <SafeImage src={p.logo_url} width={96} height={96} alt={`شعار ${p.name_ar}`} className="max-h-24 w-auto object-contain" />
                   </a>
                 ) : (
                   <div className="h-28 flex items-center justify-center bg-slate-50 rounded-xl p-3 border border-slate-100">
-                    <SafeImage src={p.logo_url} alt={p.name_ar} className="max-h-24 w-auto object-contain" />
+                    <SafeImage src={p.logo_url} width={96} height={96} alt={`شعار ${p.name_ar}`} className="max-h-24 w-auto object-contain" />
                   </div>
                 )}
                 <div>
@@ -892,10 +901,14 @@ export const ContactPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="relative overflow-hidden bg-[#0a192f] sdg-tech-grid text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
+          <Breadcrumbs items={[{ label: t('تواصل معنا', 'Contact') }]} />
           <p className="text-xs font-semibold text-cyan-400">{t('قنوات التواصل الرسمية', 'Official Channels')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('تواصل معنا', 'Contact Us')}</h1>
+          <p className="text-slate-300 max-w-2xl">
+            {t('تواصل مباشرة مع فريق مبادرة جيل رقمي آمن للاستفسارات والشراكات والمشاركة في الأنشطة والدورات التدريبية في مصر.', 'Contact Safe Digital Generation directly for partnerships, training inquiries, and volunteering.')}
+          </p>
         </div>
       </section>
 
@@ -947,7 +960,7 @@ export const ContactPage: React.FC = () => {
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-            <h3 className="text-base font-bold text-slate-950 font-display">{t('منصات التواصل الاجتماعي', 'Social Media')}</h3>
+            <h2 className="text-base font-bold text-slate-950 font-display">{t('منصات التواصل الاجتماعي', 'Social Media')}</h2>
             <div className="flex flex-col gap-2 text-sm">
               <a
                 href={settings.facebook_url || 'https://www.facebook.com/generation.digital.safe'}
@@ -994,14 +1007,14 @@ export const ContactPage: React.FC = () => {
             <form onSubmit={submit} className="space-y-4">
               {err && <p className="text-sm text-red-600">{err}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input required placeholder={t('الاسم *', 'Name *')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required type="email" placeholder={t('البريد الإلكتروني *', 'Email *')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required aria-label={t('الاسم', 'Name')} placeholder={t('الاسم *', 'Name *')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required type="email" aria-label={t('البريد الإلكتروني', 'Email')} placeholder={t('البريد الإلكتروني *', 'Email *')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input placeholder={t('رقم الهاتف', 'Phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                <input required placeholder={t('موضوع الرسالة *', 'Subject *')} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input aria-label={t('رقم الهاتف', 'Phone')} placeholder={t('رقم الهاتف', 'Phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+                <input required aria-label={t('موضوع الرسالة', 'Subject')} placeholder={t('موضوع الرسالة *', 'Subject *')} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
               </div>
-              <textarea required rows={4} placeholder={t('نص الرسالة *', 'Message *')} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
+              <textarea required rows={4} aria-label={t('نص الرسالة', 'Message')} placeholder={t('نص الرسالة *', 'Message *')} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
               <button type="submit" className="px-6 py-3 text-sm font-semibold text-white rounded-xl" style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}>
                 {t('إرسال الرسالة', 'Send Message')}
               </button>
