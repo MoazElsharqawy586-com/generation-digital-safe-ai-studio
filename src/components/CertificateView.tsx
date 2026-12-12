@@ -210,7 +210,7 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
           {/* Official Seals Row */}
           <div className="flex items-center justify-between gap-4">
             <SafeImage src="/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg" alt="حكاية وطن" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
-            <SafeImage src="/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" alt="جيل رقمي آمن" className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg bg-white p-1" />
+            <SafeImage src="/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" alt="مبادرة جيل رقمي آمن" className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg bg-white p-1" />
             <SafeImage src="/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg" alt="وزارة التضامن الاجتماعي" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
           </div>
 

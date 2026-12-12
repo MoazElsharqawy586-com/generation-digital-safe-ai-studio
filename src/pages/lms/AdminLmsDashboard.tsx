@@ -503,7 +503,7 @@ export const AdminLmsDashboard: React.FC = () => {
       {/* Sidebar */}
       <aside className="w-64 bg-[#0a192f] text-slate-100 hidden lg:flex flex-col shrink-0 print:hidden">
         <div className="p-4 border-b border-slate-800 flex items-center gap-3">
-          <img src={logoUrl} alt="جيل رقمي آمن" className="w-9 h-9 rounded-lg object-cover bg-white" />
+          <img src={logoUrl} alt="مبادرة جيل رقمي آمن" className="w-9 h-9 rounded-lg object-cover bg-white" />
           <div className="min-w-0">
             <p className="text-sm font-display font-bold truncate">إدارة التدريب LMS</p>
             <p className="text-[11px] text-sky-300 truncate">مبادرة جيل رقمي آمن</p>

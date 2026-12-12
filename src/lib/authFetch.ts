@@ -52,3 +52,18 @@ export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     credentials: init?.credentials ?? 'include'
   });
 }
+
+export async function extractApiError(res: Response, fallback = 'حدث خطأ غير متوقع'): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return fallback;
+    try {
+      const json = JSON.parse(text);
+      return String(json?.error || json?.message || fallback);
+    } catch {
+      return text.length < 250 ? text : fallback;
+    }
+  } catch {
+    return fallback;
+  }
+}

@@ -42,12 +42,14 @@ import {
   AdminUsersRbacTab
 } from './admin/AdminSettingsRbacSection';
 import { AdminLogosIdentitySection } from './admin/AdminLogosIdentitySection';
+import { AdminCommitteesWorkspaceTab, AdminOrgHierarchyTab } from './admin/AdminOrgHierarchySection';
+import { AdminLmsDashboard } from './lms/AdminLmsDashboard';
 
 const AdminLoginGate: React.FC = () => {
   const { user, applyAuthSession, logout, navigate } = useApp();
   const [needsSetup, setNeedsSetup] = useState(false);
   const [setupMode, setSetupMode] = useState(false);
-  const [form, setForm] = useState({ name: 'المدير العام — جيل رقمي آمن', email: 'generationdigitalsafe@gmail.com', password: '' });
+  const [form, setForm] = useState({ name: 'المدير العام — مبادرة جيل رقمي آمن', email: 'generationdigitalsafe@gmail.com', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -207,8 +209,11 @@ export const AdminDashboard: React.FC = () => {
     { id: 'applications', label: 'طلبات العضوية', icon: UserCheck, perm: 'applications' },
     { id: 'members', label: 'إدارة الأعضاء', icon: Users, perm: 'members' },
     { id: 'cards', label: 'الكارنيهات والشعارات', icon: CreditCard, perm: 'cards' },
+    { id: 'org-hierarchy', label: 'الهيكل التنظيمي والتعيينات', icon: Shield, perm: 'org:manage' },
     { id: 'leadership', label: 'القيادات', icon: Shield, perm: 'leadership' },
     { id: 'committees', label: 'اللجان', icon: Building2, perm: 'committees' },
+    { id: 'committee-workspace', label: 'مساحة عمل اللجنة', icon: FolderKanban, perm: 'committees:workspace' },
+    { id: 'lms', label: 'نظام التدريب والتعليم (LMS)', icon: GraduationCap, perm: 'lms' },
     { id: 'news', label: 'الأخبار', icon: FileText, perm: 'news' },
     { id: 'events', label: 'الأنشطة والفعاليات', icon: Calendar, perm: 'events' },
     { id: 'trainings', label: 'البرامج التدريبية', icon: GraduationCap, perm: 'trainings' },
@@ -220,7 +225,13 @@ export const AdminDashboard: React.FC = () => {
     { id: 'settings', label: 'إعدادات الموقع و SEO', icon: Settings, perm: 'settings' },
     { id: 'admins', label: 'المشرفون والصلاحيات', icon: Shield, perm: 'admins' },
     { id: 'audit', label: 'سجل العمليات', icon: History, perm: 'audit' }
-  ].filter((item) => (item.id === 'logos' ? hasPermission('logos') || hasPermission('settings') : hasPermission(item.perm)));
+  ].filter((item) => {
+    if (item.id === 'logos') return hasPermission('logos') || hasPermission('settings');
+    if (item.id === 'org-hierarchy') return hasPermission('org:manage') || hasPermission('leadership');
+    if (item.id === 'committee-workspace') return hasPermission('committees:workspace') || hasPermission('committees');
+    if (item.id === 'lms') return hasPermission('lms') || hasPermission('trainings');
+    return hasPermission(item.perm);
+  });
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row" dir="rtl">
@@ -228,7 +239,7 @@ export const AdminDashboard: React.FC = () => {
       <aside className="w-full lg:w-64 bg-slate-950 text-slate-200 shrink-0 border-e border-slate-800 flex flex-col justify-between">
         <div>
           <div className="p-5 border-b border-slate-800 space-y-1">
-            <p className="text-sm font-bold text-white font-display">لوحة إدارة جيل رقمي آمن</p>
+            <p className="text-sm font-bold text-white font-display">لوحة إدارة مبادرة جيل رقمي آمن</p>
             <p className="text-[11px] text-cyan-400 font-mono-num truncate">{user.email}</p>
             <p className="text-[11px] text-slate-400">الصلاحية: {user.adminRole}</p>
           </div>
@@ -282,8 +293,11 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'applications' && <AdminApplicationsTab />}
         {activeTab === 'members' && <AdminMembersTab />}
         {activeTab === 'cards' && <AdminCardDesignerSection />}
+        {activeTab === 'org-hierarchy' && <AdminOrgHierarchyTab />}
         {activeTab === 'leadership' && <AdminLeadershipTab />}
         {activeTab === 'committees' && <AdminCommitteesTab />}
+        {activeTab === 'committee-workspace' && <AdminCommitteesWorkspaceTab />}
+        {activeTab === 'lms' && <AdminLmsDashboard />}
         {activeTab === 'news' && <AdminNewsTab />}
         {activeTab === 'events' && <AdminEventsTab />}
         {activeTab === 'trainings' && <AdminTrainingsProjectsTab mode="trainings" />}

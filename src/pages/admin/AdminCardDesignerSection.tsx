@@ -24,7 +24,7 @@ const BUILTIN_LOGO_PRESETS: LogoPresetOption[] = [
   { label: 'شعار مبادرة جيل رقمي آمن', url: '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg' },
   { label: 'شعار اتحاد حكاية وطن', url: '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg' },
   { label: 'شعار وزارة التضامن الاجتماعي', url: '/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg' },
-  { label: 'الختم الرسمي — جيل رقمي آمن وحكاية وطن', url: '/assets/aistudio/file_000000006a4c820a8bb98e0bc0a1a48d_248264a5.png' }
+  { label: 'الختم الرسمي — مبادرة جيل رقمي آمن وحكاية وطن', url: '/assets/aistudio/file_000000006a4c820a8bb98e0bc0a1a48d_248264a5.png' }
 ];
 
 export const AdminCardDesignerSection: React.FC = () => {
@@ -629,7 +629,7 @@ export const AdminCardDesignerSection: React.FC = () => {
                   <label className="block space-y-1">
                     <span className="font-semibold text-slate-700">اسم المبادرة (عربي)</span>
                     <input
-                      value={activeDesign.header_title_ar ?? 'جيل رقمي آمن'}
+                      value={activeDesign.header_title_ar ?? 'مبادرة جيل رقمي آمن'}
                       onChange={(e) => updateDesignField('header_title_ar', e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
                     />

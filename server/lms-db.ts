@@ -82,7 +82,7 @@ export function initLmsDatabase(): void {
   ensureColumn('trainings', 'min_attendance_percent', 'INTEGER DEFAULT 75');
   ensureColumn('trainings', 'pass_score_percent', 'INTEGER DEFAULT 60');
   ensureColumn('trainings', 'instructor_id', 'INTEGER');
-  ensureColumn('trainings', 'updated_at', "TEXT DEFAULT (datetime('now'))");
+  ensureColumn('trainings', 'updated_at', "TEXT DEFAULT ''");
 
   ensureColumn('training_registrations', 'application_number', "TEXT DEFAULT ''");
   ensureColumn('training_registrations', 'user_id', 'INTEGER');
@@ -105,7 +105,7 @@ export function initLmsDatabase(): void {
   ensureColumn('training_registrations', 'admin_notes', "TEXT DEFAULT ''");
   ensureColumn('training_registrations', 'reviewed_by', "TEXT DEFAULT ''");
   ensureColumn('training_registrations', 'reviewed_at', "TEXT DEFAULT ''");
-  ensureColumn('training_registrations', 'updated_at', "TEXT DEFAULT (datetime('now'))");
+  ensureColumn('training_registrations', 'updated_at', "TEXT DEFAULT ''");
 
   ensureColumn('certificates', 'trainee_id', 'INTEGER');
   ensureColumn('certificates', 'user_id', 'INTEGER');
@@ -430,6 +430,21 @@ export function initLmsDatabase(): void {
       requested_ip TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS lms_course_evaluations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      trainee_id INTEGER NOT NULL,
+      user_id INTEGER,
+      rating INTEGER NOT NULL DEFAULT 5,
+      instructor_rating INTEGER NOT NULL DEFAULT 5,
+      content_rating INTEGER NOT NULL DEFAULT 5,
+      feedback_ar TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(course_id, trainee_id),
+      FOREIGN KEY (course_id) REFERENCES trainings(id) ON DELETE CASCADE,
+      FOREIGN KEY (trainee_id) REFERENCES lms_trainees(id) ON DELETE CASCADE
     );
 
     CREATE INDEX IF NOT EXISTS idx_lms_enrollments_user ON lms_enrollments(user_id);

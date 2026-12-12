@@ -3,8 +3,9 @@ import multer from 'multer';
 import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import ExcelJS from 'exceljs';
 import { GoogleGenAI, Type } from '@google/genai';
-import { db, generateSafeCode, generateNextMemberNumber } from './db.ts';
+import { db, generateSafeCode, generateNextMemberNumber, issueOrUpdateSingleCardForMember } from './db.ts';
 import {
   type AuthedRequest,
   PERMISSION_GROUPS,
@@ -16,6 +17,7 @@ import {
   requireSuperAdmin
 } from './auth.ts';
 import { syncPublicSeoFiles } from './seo.ts';
+import { broadcastLiveSync } from './liveSync.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -80,18 +82,34 @@ router.post('/upload', (req: AuthedRequest, res: Response) => {
 
 // Dashboard overview
 router.get('/dashboard', requirePermission('dashboard'), (_req: AuthedRequest, res: Response) => {
+  let totalTrainees = 0;
+  let totalLmsCourses = 0;
+  try {
+    totalTrainees = (db.prepare('SELECT COUNT(*) as c FROM lms_trainees').get() as { c: number }).c;
+    totalLmsCourses = (db.prepare('SELECT COUNT(*) as c FROM trainings WHERE COALESCE(is_archived, 0) = 0').get() as { c: number }).c;
+  } catch {
+    totalTrainees = 0;
+  }
+
   const counts = {
-    totalMembers: (db.prepare('SELECT COUNT(*) as c FROM members').get() as { c: number }).c,
+    totalMembers: (db.prepare("SELECT COUNT(*) as c FROM members WHERE status != 'archived'").get() as { c: number }).c,
     activeMembers: (db.prepare("SELECT COUNT(*) as c FROM members WHERE status = 'active'").get() as { c: number }).c,
-    pendingApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE status = 'pending'").get() as { c: number }).c,
-    totalApplications: (db.prepare('SELECT COUNT(*) as c FROM membership_applications').get() as { c: number }).c,
+    newApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0 AND status IN ('new', 'pending')").get() as { c: number }).c,
+    underReviewApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0 AND status = 'under_review'").get() as { c: number }).c,
+    needsInfoApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0 AND status = 'needs_info'").get() as { c: number }).c,
+    acceptedApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0 AND status = 'accepted'").get() as { c: number }).c,
+    rejectedApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0 AND status = 'rejected'").get() as { c: number }).c,
+    pendingApplications: (db.prepare("SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0 AND status IN ('new', 'pending', 'under_review', 'needs_info')").get() as { c: number }).c,
+    totalApplications: (db.prepare('SELECT COUNT(*) as c FROM membership_applications WHERE COALESCE(is_archived, 0) = 0').get() as { c: number }).c,
+    certifiedTrainers: (db.prepare("SELECT COUNT(*) as c FROM members WHERE status = 'active' AND (is_certified_trainer = 1 OR trainer_request_status = 'approved')").get() as { c: number }).c,
+    totalTrainees,
     totalEvents: (db.prepare('SELECT COUNT(*) as c FROM events').get() as { c: number }).c,
-    totalTrainings: (db.prepare('SELECT COUNT(*) as c FROM trainings').get() as { c: number }).c,
+    totalTrainings: totalLmsCourses || (db.prepare('SELECT COUNT(*) as c FROM trainings').get() as { c: number }).c,
     totalNews: (db.prepare('SELECT COUNT(*) as c FROM news').get() as { c: number }).c,
-    totalCommittees: (db.prepare('SELECT COUNT(*) as c FROM committees').get() as { c: number }).c,
+    totalCommittees: (db.prepare('SELECT COUNT(*) as c FROM committees WHERE is_active = 1').get() as { c: number }).c,
     totalPartners: (db.prepare('SELECT COUNT(*) as c FROM partners').get() as { c: number }).c,
-    totalCertificates: (db.prepare('SELECT COUNT(*) as c FROM certificates').get() as { c: number }).c,
-    totalCards: (db.prepare('SELECT COUNT(*) as c FROM membership_cards').get() as { c: number }).c,
+    totalCertificates: (db.prepare("SELECT COUNT(*) as c FROM certificates WHERE status = 'valid'").get() as { c: number }).c,
+    totalCards: (db.prepare("SELECT COUNT(*) as c FROM membership_cards WHERE status != 'archived'").get() as { c: number }).c,
     totalProjects: (db.prepare('SELECT COUNT(*) as c FROM projects').get() as { c: number }).c,
     unreadContacts: (db.prepare("SELECT COUNT(*) as c FROM contact_messages WHERE status = 'new'").get() as { c: number }).c
   };
@@ -101,21 +119,25 @@ router.get('/dashboard', requirePermission('dashboard'), (_req: AuthedRequest, r
       `SELECT a.*, c.name_ar as preferred_committee_name
        FROM membership_applications a
        LEFT JOIN committees c ON c.id = a.preferred_committee_id
+       WHERE COALESCE(a.is_archived, 0) = 0
        ORDER BY a.created_at DESC LIMIT 6`
     )
     .all();
 
   const recentLogs = db
-    .prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 10')
+    .prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 12')
     .all();
 
   const committeeDistribution = db
     .prepare(
-      `SELECT c.name_ar, COUNT(m.id) as members_count
+      `SELECT c.id, c.slug, c.name_ar,
+              COUNT(CASE WHEN m.status = 'active' THEN 1 END) as members_count,
+              (SELECT COUNT(*) FROM membership_applications a WHERE COALESCE(a.is_archived, 0) = 0 AND COALESCE(a.assigned_committee_id, a.preferred_committee_id) = c.id) as applications_count
        FROM committees c
        LEFT JOIN members m ON m.committee_id = c.id
+       WHERE c.is_active = 1
        GROUP BY c.id
-       ORDER BY c.sort_order ASC`
+       ORDER BY c.sort_order ASC, c.id ASC`
     )
     .all();
 
@@ -125,25 +147,141 @@ router.get('/dashboard', requirePermission('dashboard'), (_req: AuthedRequest, r
 // ==================== APPLICATIONS ====================
 router.get('/applications', requirePermission('applications'), (req: AuthedRequest, res: Response) => {
   const status = req.query.status ? String(req.query.status) : '';
+  const committeeId = req.query.committee_id ? Number(req.query.committee_id) : 0;
+  const governorate = req.query.governorate ? String(req.query.governorate).trim() : '';
   const search = req.query.search ? `%${String(req.query.search).trim()}%` : '';
   let sql = `
     SELECT a.*, c1.name_ar as preferred_committee_name, c2.name_ar as assigned_committee_name
     FROM membership_applications a
     LEFT JOIN committees c1 ON c1.id = a.preferred_committee_id
     LEFT JOIN committees c2 ON c2.id = a.assigned_committee_id
-    WHERE 1=1
+    WHERE COALESCE(a.is_archived, 0) = 0
   `;
   const params: unknown[] = [];
   if (status) {
-    sql += ' AND a.status = ?';
-    params.push(status);
+    if (status === 'new' || status === 'pending') {
+      sql += " AND a.status IN ('new', 'pending')";
+    } else {
+      sql += ' AND a.status = ?';
+      params.push(status);
+    }
+  }
+  if (committeeId) {
+    sql += ' AND COALESCE(a.assigned_committee_id, a.preferred_committee_id) = ?';
+    params.push(committeeId);
+  }
+  if (governorate) {
+    sql += ' AND a.governorate = ?';
+    params.push(governorate);
   }
   if (search) {
-    sql += ' AND (a.full_name LIKE ? OR a.application_number LIKE ? OR a.email LIKE ? OR a.phone LIKE ?)';
-    params.push(search, search, search, search);
+    sql += ' AND (a.full_name LIKE ? OR a.application_number LIKE ? OR a.email LIKE ? OR a.phone LIKE ? OR a.whatsapp LIKE ? OR a.governorate LIKE ?)';
+    params.push(search, search, search, search, search, search);
   }
-  sql += ' ORDER BY a.created_at DESC';
+  sql += ' ORDER BY a.created_at DESC, a.id DESC';
   res.json(db.prepare(sql).all(...params));
+});
+
+router.get('/applications/export-xlsx', requirePermission('applications'), async (req: AuthedRequest, res: Response) => {
+  try {
+    const status = req.query.status ? String(req.query.status) : '';
+    const committeeId = req.query.committee_id ? Number(req.query.committee_id) : 0;
+    const governorate = req.query.governorate ? String(req.query.governorate).trim() : '';
+    let sql = `
+      SELECT a.*, c1.name_ar as preferred_committee_name, c2.name_ar as assigned_committee_name
+      FROM membership_applications a
+      LEFT JOIN committees c1 ON c1.id = a.preferred_committee_id
+      LEFT JOIN committees c2 ON c2.id = a.assigned_committee_id
+      WHERE COALESCE(a.is_archived, 0) = 0
+    `;
+    const params: unknown[] = [];
+    if (status) {
+      if (status === 'new' || status === 'pending') {
+        sql += " AND a.status IN ('new', 'pending')";
+      } else {
+        sql += ' AND a.status = ?';
+        params.push(status);
+      }
+    }
+    if (committeeId) {
+      sql += ' AND COALESCE(a.assigned_committee_id, a.preferred_committee_id) = ?';
+      params.push(committeeId);
+    }
+    if (governorate) {
+      sql += ' AND a.governorate = ?';
+      params.push(governorate);
+    }
+    sql += ' ORDER BY a.created_at DESC, a.id DESC';
+    const rows = db.prepare(sql).all(...params) as any[];
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Safe Digital Generation Platform';
+    const ws = wb.addWorksheet('طلبات الانضمام', { views: [{ rightToLeft: true }] });
+    ws.columns = [
+      { header: 'رقم الطلب', key: 'application_number', width: 18 },
+      { header: 'الحالة', key: 'status_label', width: 16 },
+      { header: 'الاسم الرباعي', key: 'full_name', width: 28 },
+      { header: 'السن', key: 'age', width: 10 },
+      { header: 'رقم الواتساب', key: 'whatsapp', width: 18 },
+      { header: 'رقم الهاتف', key: 'phone', width: 18 },
+      { header: 'البريد الإلكتروني', key: 'email', width: 28 },
+      { header: 'المحافظة', key: 'governorate', width: 16 },
+      { header: 'الجامعة / المدرسة', key: 'university_school', width: 24 },
+      { header: 'السنة الدراسية / المؤهل', key: 'academic_year', width: 22 },
+      { header: 'اللجنة المختارة', key: 'preferred_committee_name', width: 26 },
+      { header: 'اللجنة المعتمدة', key: 'assigned_committee_name', width: 26 },
+      { header: 'الدور الإداري المطلوب', key: 'desired_admin_role', width: 20 },
+      { header: 'عرفنا بنفسك', key: 'self_intro', width: 32 },
+      { header: 'لماذا تريد الانضمام؟', key: 'join_motivation', width: 32 },
+      { header: 'رأيك في المبادرة', key: 'initiative_impression', width: 28 },
+      { header: 'ما تتوقع تعلمه', key: 'learning_goals', width: 28 },
+      { header: 'خبرتك في اللجنة', key: 'committee_experience', width: 28 },
+      { header: 'المهارات', key: 'skills', width: 26 },
+      { header: 'مدرب معتمد؟', key: 'is_certified_trainer', width: 14 },
+      { header: 'جهة اعتماد المدرب', key: 'cert_issuer', width: 22 },
+      { header: 'التخصص التدريبي', key: 'training_specialization', width: 22 },
+      { header: 'هل تلتزم بالعمل؟', key: 'can_commit', width: 14 },
+      { header: 'عدد الساعات الأسبوعية', key: 'weekly_hours', width: 18 },
+      { header: 'خبرات كيانات سابقة', key: 'prev_entity_experience', width: 28 },
+      { header: 'التعامل مع الخلافات', key: 'conflict_handling', width: 28 },
+      { header: 'ما يميزك', key: 'unique_strength', width: 28 },
+      { header: 'استفسارات المتقدم', key: 'inquiries', width: 26 },
+      { header: 'ملاحظات الإدارة', key: 'admin_notes', width: 26 },
+      { header: 'تاريخ التقديم', key: 'created_at', width: 20 }
+    ];
+
+    const headerRow = ws.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A192F' } };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+
+    const statusLabels: Record<string, string> = {
+      new: 'جديد',
+      pending: 'جديد',
+      under_review: 'قيد المراجعة',
+      needs_info: 'مطلوب استكمال',
+      accepted: 'مقبول',
+      rejected: 'مرفوض'
+    };
+
+    for (const r of rows) {
+      ws.addRow({
+        ...r,
+        status_label: statusLabels[r.status] || r.status,
+        academic_year: r.academic_year || r.qualification || '',
+        is_certified_trainer: r.is_certified_trainer ? 'نعم' : 'لا'
+      });
+    }
+
+    logAudit(req, 'export_applications_xlsx', 'membership_application', 'bulk', { count: rows.length });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="sdg-applications.xlsx"');
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) {
+    console.error('export applications xlsx error:', err);
+    res.status(500).json({ error: 'تعذر تصدير ملف Excel' });
+  }
 });
 
 router.patch('/applications/:id', requirePermission('applications'), (req: AuthedRequest, res: Response) => {
@@ -154,7 +292,7 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
     return;
   }
 
-  const b = req.body;
+  const b = req.body || {};
   const { status, assigned_committee_id, position_title, admin_notes, issue_card } = b;
   const nextStatus = status || appRow.status;
   const committeeId =
@@ -164,11 +302,15 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
         : null
       : appRow.assigned_committee_id || appRow.preferred_committee_id;
 
+  const actor = req.user?.email || 'admin';
+  const nextTrainerStatus = b.trainer_request_status ?? appRow.trainer_request_status ?? 'none';
+
   db.prepare(
     `UPDATE membership_applications
-     SET full_name = ?, phone = ?, whatsapp = ?, email = ?, governorate = ?, area = ?,
-         national_id_number = ?, qualification = ?, university_school = ?, major = ?, graduation_year = ?,
+     SET full_name = ?, phone = ?, whatsapp = ?, email = ?, governorate = ?, area = ?, age = ?,
+         national_id_number = ?, qualification = ?, university_school = ?, major = ?, academic_year = ?, graduation_year = ?,
          preferred_committee_id = ?, skills = ?, experiences = ?, reason = ?,
+         trainer_request_status = ?, trainer_review_notes = ?,
          status = ?, assigned_committee_id = ?, admin_notes = ?, reviewed_by = ?, reviewed_at = datetime('now')
      WHERE id = ?`
   ).run(
@@ -178,10 +320,12 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
     b.email ?? appRow.email,
     b.governorate ?? appRow.governorate,
     b.area ?? appRow.area,
+    b.age ?? appRow.age ?? '',
     b.national_id_number ?? appRow.national_id_number,
     b.qualification ?? appRow.qualification,
     b.university_school ?? appRow.university_school,
     b.major ?? appRow.major,
+    b.academic_year ?? appRow.academic_year ?? '',
     b.graduation_year ?? appRow.graduation_year,
     b.preferred_committee_id !== undefined
       ? b.preferred_committee_id
@@ -191,10 +335,12 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
     b.skills ?? appRow.skills,
     b.experiences ?? appRow.experiences,
     b.reason ?? appRow.reason,
+    nextTrainerStatus,
+    b.trainer_review_notes ?? appRow.trainer_review_notes ?? '',
     nextStatus,
     committeeId || null,
     admin_notes ?? appRow.admin_notes,
-    req.user?.email || '',
+    actor,
     id
   );
 
@@ -205,21 +351,28 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
 
   if (nextStatus === 'accepted') {
     const existingMember = db
-      .prepare("SELECT * FROM members WHERE email = ? OR (phone = ? AND phone != '')")
+      .prepare("SELECT * FROM members WHERE lower(email) = lower(?) OR (phone = ? AND phone != '')")
       .get(savedApp.email, savedApp.phone) as any;
 
     if (!existingMember) {
       const matchedUser = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(savedApp.email) as { id: number } | undefined;
       const memberNumber = generateNextMemberNumber();
       const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const safePosition = position_title || 'عضو عامل';
+      const trainerApproved = nextTrainerStatus === 'approved' ? 1 : 0;
+
+      // Approval creates a regular Member record ONLY — NEVER automatic admin RBAC
       const mRes = db
         .prepare(
           `INSERT INTO members (
-             user_id, member_number, full_name, avatar_url, birth_date, gender, governorate, area,
-             phone, whatsapp, email, qualification, university_school, major, graduation_year,
+             user_id, member_number, full_name, avatar_url, birth_date, gender, age, governorate, area,
+             phone, whatsapp, email, qualification, university_school, major, academic_year, graduation_year,
              national_id_number, national_id_front_url, national_id_back_url,
+             self_intro, join_motivation, learning_goals, experiences, skills, weekly_hours, unique_strength,
+             is_certified_trainer, trainer_request_status, trainer_certificate_url, trainer_review_notes,
+             cert_issuer, cert_number, training_specialization,
              committee_id, position_title, status, joined_at, expires_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', date('now'), ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', date('now'), ?)`
         )
         .run(
           matchedUser?.id || null,
@@ -228,43 +381,56 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
           savedApp.avatar_url || '',
           savedApp.birth_date || '',
           savedApp.gender || '',
+          savedApp.age || '',
           savedApp.governorate || '',
           savedApp.area || '',
           savedApp.phone,
           savedApp.whatsapp || '',
           savedApp.email,
-          savedApp.qualification || '',
+          savedApp.qualification || savedApp.academic_year || '',
           savedApp.university_school || '',
           savedApp.major || '',
+          savedApp.academic_year || '',
           savedApp.graduation_year || '',
           savedApp.national_id_number || '',
           savedApp.national_id_front_url || '',
           savedApp.national_id_back_url || '',
+          savedApp.self_intro || '',
+          savedApp.join_motivation || '',
+          savedApp.learning_goals || '',
+          savedApp.experiences || savedApp.committee_experience || '',
+          savedApp.skills || '',
+          savedApp.weekly_hours || '',
+          savedApp.unique_strength || '',
+          trainerApproved,
+          savedApp.trainer_request_status || 'none',
+          savedApp.trainer_certificate_url || '',
+          savedApp.trainer_review_notes || '',
+          savedApp.cert_issuer || '',
+          savedApp.cert_number || '',
+          savedApp.training_specialization || '',
           committeeId || null,
-          position_title || 'عضو عامل',
+          safePosition,
           expiresAt
         );
 
       createdMember = db.prepare('SELECT * FROM members WHERE id = ?').get(mRes.lastInsertRowid);
 
+      db.prepare(
+        `INSERT INTO member_profile_logs (member_id, field_name, old_value, new_value, actor_email, actor_role)
+         VALUES (?, 'membership_approved', ?, ?, ?, ?)`
+      ).run(createdMember.id, savedApp.application_number, memberNumber, actor, req.user?.adminRole || 'admin');
+
       if (committeeId) {
         db.prepare(
           `INSERT INTO committee_members (committee_id, member_id, person_name, role_title, avatar_url)
            VALUES (?, ?, ?, ?, ?)`
-        ).run(committeeId, createdMember.id, savedApp.full_name, position_title || 'عضو لجنة', savedApp.avatar_url || '');
+        ).run(committeeId, createdMember.id, savedApp.full_name, safePosition || 'عضو لجنة', savedApp.avatar_url || '');
       }
 
       if (issue_card !== false) {
-        const defaultDesign = db.prepare('SELECT id FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as { id: number } | undefined;
-        const cardNumber = generateSafeCode('CARD');
-        const qrToken = crypto.randomBytes(12).toString('hex');
-        const cRes = db
-          .prepare(
-            `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-             VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?)`
-          )
-          .run(createdMember.id, cardNumber, defaultDesign?.id || null, expiresAt, qrToken, req.user?.email || '');
-        createdCard = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(cRes.lastInsertRowid);
+        const resCard = issueOrUpdateSingleCardForMember({ memberId: createdMember.id, issuedBy: actor, expiryDate: expiresAt });
+        createdCard = resCard?.card || null;
       }
     }
   }
@@ -274,7 +440,9 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
       ? 'تم قبول طلب العضوية في مبادرة جيل رقمي آمن'
       : nextStatus === 'rejected'
         ? 'تحديث بشأن طلب العضوية'
-        : 'مطلوب استكمال بيانات طلب العضوية';
+        : nextStatus === 'under_review'
+          ? 'طلبك قيد المراجعة'
+          : 'مطلوب استكمال بيانات طلب العضوية';
   const notifMessage =
     nextStatus === 'accepted'
       ? `تهانينا ${savedApp.full_name}! تم قبول طلبك رقم ${savedApp.application_number}${createdMember ? ` وإصدار رقم العضوية ${createdMember.member_number}` : ''}.`
@@ -290,6 +458,7 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
     committeeId,
     createdMember: createdMember?.member_number
   });
+  broadcastLiveSync('applications');
 
   res.json({ success: true, member: createdMember, card: createdCard });
 });
@@ -405,6 +574,74 @@ router.get('/members', requirePermission('members'), (req: AuthedRequest, res: R
   res.json(db.prepare(sql).all(...params));
 });
 
+router.get(['/members/export-xlsx', '/members/export-excel'], requirePermission('members'), async (req: AuthedRequest, res: Response) => {
+  try {
+    const committeeId = req.query.committee_id ? Number(req.query.committee_id) : 0;
+    const status = req.query.status ? String(req.query.status) : '';
+    let sql = `
+      SELECT m.*, c.name_ar as committee_name,
+             (SELECT card_number FROM membership_cards mc WHERE mc.member_id = m.id ORDER BY mc.id DESC LIMIT 1) as card_number
+      FROM members m
+      LEFT JOIN committees c ON c.id = m.committee_id
+      WHERE m.status != 'archived'
+    `;
+    const params: unknown[] = [];
+    if (committeeId) {
+      sql += ' AND m.committee_id = ?';
+      params.push(committeeId);
+    }
+    if (status) {
+      sql += ' AND m.status = ?';
+      params.push(status);
+    }
+    sql += ' ORDER BY m.id ASC';
+    const rows = db.prepare(sql).all(...params) as any[];
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Safe Digital Generation Platform';
+    const ws = wb.addWorksheet('الأعضاء المعتمدون', { views: [{ rightToLeft: true }] });
+    ws.columns = [
+      { header: 'رقم العضوية', key: 'member_number', width: 16 },
+      { header: 'الاسم الكامل', key: 'full_name', width: 28 },
+      { header: 'الصفة / المنصب', key: 'position_title', width: 22 },
+      { header: 'اللجنة', key: 'committee_name', width: 26 },
+      { header: 'المحافظة', key: 'governorate', width: 16 },
+      { header: 'الهاتف', key: 'phone', width: 18 },
+      { header: 'الواتساب', key: 'whatsapp', width: 18 },
+      { header: 'البريد الإلكتروني', key: 'email', width: 28 },
+      { header: 'الجامعة / المدرسة', key: 'university_school', width: 24 },
+      { header: 'السنة الدراسية / المؤهل', key: 'academic_year', width: 22 },
+      { header: 'رقم الكارنيه', key: 'card_number', width: 20 },
+      { header: 'مدرب معتمد؟', key: 'is_certified_trainer', width: 14 },
+      { header: 'الحالة', key: 'status', width: 14 },
+      { header: 'تاريخ الانضمام', key: 'joined_at', width: 16 },
+      { header: 'تاريخ الانتهاء', key: 'expires_at', width: 16 }
+    ];
+
+    const headerRow = ws.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A192F' } };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+
+    for (const r of rows) {
+      ws.addRow({
+        ...r,
+        academic_year: r.academic_year || r.qualification || '',
+        is_certified_trainer: r.is_certified_trainer ? 'نعم' : 'لا'
+      });
+    }
+
+    logAudit(req, 'export_members_xlsx', 'member', 'bulk', { count: rows.length, committeeId });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="sdg-members.xlsx"');
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) {
+    console.error('export members xlsx error:', err);
+    res.status(500).json({ error: 'تعذر تصدير قائمة الأعضاء Excel' });
+  }
+});
+
 router.post('/members', requirePermission('members:create'), (req: AuthedRequest, res: Response) => {
   const b = req.body;
   if (!b.full_name) {
@@ -471,6 +708,28 @@ router.patch('/members/:id', requirePermission('members:edit'), (req: AuthedRequ
     b.member_number && String(b.member_number).trim()
       ? String(b.member_number).trim()
       : existing.member_number;
+  const existingObj = existing as Record<string, any>;
+  const trackedFields: [string, unknown][] = [
+    ['full_name', b.full_name ?? existing.full_name],
+    ['governorate', b.governorate ?? existing.governorate],
+    ['phone', b.phone ?? existing.phone],
+    ['email', b.email ?? existing.email],
+    ['committee_id', b.committee_id !== undefined ? (b.committee_id ? Number(b.committee_id) : null) : existing.committee_id],
+    ['position_title', b.position_title ?? existing.position_title],
+    ['status', b.status ?? existing.status]
+  ];
+  const insertLog = db.prepare(
+    `INSERT INTO member_profile_logs (member_id, field_name, old_value, new_value, actor_email, actor_role)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  );
+  for (const [field, nextVal] of trackedFields) {
+    const oldStr = String(existingObj[field] ?? '');
+    const newStr = String(nextVal ?? '');
+    if (oldStr !== newStr) {
+      insertLog.run(id, field, oldStr, newStr, req.user?.email || 'admin', req.user?.adminRole || 'admin');
+    }
+  }
+
   db.prepare(
     `UPDATE members SET
       member_number = ?, full_name = ?, full_name_en = ?, avatar_url = ?, birth_date = ?, gender = ?, governorate = ?, area = ?,
@@ -502,7 +761,14 @@ router.patch('/members/:id', requirePermission('members:edit'), (req: AuthedRequ
     id
   );
   logAudit(req, 'update', 'member', id, { status: b.status });
+  broadcastLiveSync('members');
   res.json(db.prepare('SELECT * FROM members WHERE id = ?').get(id));
+});
+
+router.get('/members/:id/logs', requirePermission('members'), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const logs = db.prepare('SELECT * FROM member_profile_logs WHERE member_id = ? ORDER BY id DESC LIMIT 100').all(id);
+  res.json(logs);
 });
 
 router.delete('/members/:id', requirePermission('members:delete'), (req: AuthedRequest, res: Response) => {
@@ -803,7 +1069,7 @@ router.patch('/card-designs/:id', requirePermission('cards'), (req: AuthedReques
     b.orientation ?? existing.orientation,
     b.show_expiry !== undefined ? (b.show_expiry ? 1 : 0) : existing.show_expiry,
     b.footer_note_ar ?? existing.footer_note_ar,
-    b.header_title_ar ?? existing.header_title_ar ?? 'جيل رقمي آمن',
+    b.header_title_ar ?? existing.header_title_ar ?? 'مبادرة جيل رقمي آمن',
     b.header_title_en ?? existing.header_title_en ?? 'SAFE DIGITAL GENERATION',
     b.header_subtitle_ar ?? existing.header_subtitle_ar ?? 'معًا لمستقبل رقمي آمن',
     b.card_badge_ar ?? existing.card_badge_ar ?? 'كارنيه عضوية',

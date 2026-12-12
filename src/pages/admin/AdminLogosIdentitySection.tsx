@@ -267,7 +267,7 @@ export const AdminLogosIdentitySection: React.FC = () => {
                 {origin}
               </p>
               <p className="text-sm font-bold text-slate-950 line-clamp-1">
-                {settings.seo_title || 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION'}
+                {settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION'}
               </p>
               <p className="text-[11px] text-slate-600 line-clamp-2">
                 {settings.seo_description ||

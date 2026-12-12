@@ -124,6 +124,8 @@ Disallow: /admin
 Disallow: /dashboard
 Disallow: /login
 Disallow: /member
+Disallow: /student-portal
+Disallow: /instructor
 Disallow: /api/admin/
 
 Sitemap: ${cleanOrigin}/sitemap.xml
@@ -163,10 +165,12 @@ export function buildSitemapXml(baseUrl: string): string {
     { path: '/about', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.8' },
     { path: '/goals', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.8' },
     { path: '/leadership', lastmod: settingsLastMod, changefreq: 'weekly', priority: '0.8' },
+    { path: '/org-structure', lastmod: settingsLastMod, changefreq: 'weekly', priority: '0.8' },
     { path: '/committees', lastmod: committeesLastMod, changefreq: 'weekly', priority: '0.9' },
     { path: '/events', lastmod: eventsLastMod, changefreq: 'daily', priority: '0.9' },
     { path: '/news-and-events', lastmod: newsLastMod > eventsLastMod ? newsLastMod : eventsLastMod, changefreq: 'daily', priority: '0.9' },
     { path: '/trainings', lastmod: trainingsLastMod, changefreq: 'weekly', priority: '0.9' },
+    { path: '/courses', lastmod: trainingsLastMod, changefreq: 'weekly', priority: '0.9' },
     { path: '/news', lastmod: newsLastMod, changefreq: 'daily', priority: '0.9' },
     { path: '/projects', lastmod: projectsLastMod, changefreq: 'weekly', priority: '0.8' },
     { path: '/gallery', lastmod: galleryLastMod, changefreq: 'weekly', priority: '0.7' },
@@ -188,6 +192,10 @@ export function buildSitemapXml(baseUrl: string): string {
   const eventRows = db
     .prepare('SELECT id, event_date, created_at FROM events ORDER BY event_date DESC, id DESC')
     .all() as { id: number; event_date: string; created_at: string }[];
+
+  const courseRows = db
+    .prepare('SELECT id, created_at FROM trainings WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1 ORDER BY id DESC')
+    .all() as { id: number; created_at: string }[];
 
   const urlNodes: string[] = [];
   const seenUrls = new Set<string>();
@@ -218,6 +226,10 @@ export function buildSitemapXml(baseUrl: string): string {
     pushUrl(`/events/${e.id}`, formatDateIso(e.created_at || e.event_date, today), 'weekly', '0.8');
   }
 
+  for (const cr of courseRows) {
+    pushUrl(`/courses/${cr.id}`, formatDateIso(cr.created_at, today), 'weekly', '0.8');
+  }
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urlNodes.join('\n')}
@@ -231,7 +243,7 @@ export function buildSsrFallbackHtml(
   pageDesc: string,
   settings: Record<string, string>
 ): string {
-  const siteNameAr = settings.site_name_ar || 'جيل رقمي آمن';
+  const siteNameAr = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
   const siteNameEn = settings.site_name_en || 'SAFE DIGITAL GENERATION';
   const slogan = settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن';
 

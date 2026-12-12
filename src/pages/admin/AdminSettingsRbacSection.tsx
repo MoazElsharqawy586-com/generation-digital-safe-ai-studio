@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CheckSquare, Edit3, KeyRound, Lock, Plus, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import { CheckCircle2, CheckSquare, Database, Download, Edit3, ExternalLink, HardDrive, KeyRound, Lock, Plus, RefreshCw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { uploadAdminFile } from './adminHelpers';
 import { apiFetch } from '../../lib/authFetch';
@@ -123,13 +123,15 @@ export const AdminSettingsTab: React.FC = () => {
         {/* Membership Auto Card Toggle */}
         <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex items-center justify-between gap-4">
           <div>
-            <p className="font-bold text-slate-950">إصدار الكارنيه الإلكتروني فور التقديم</p>
-            <p className="text-slate-600 mt-0.5">عند التفعيل، يحصل المتقدم في صفحة الانضمام على رقم العضوية والكارنيه الإلكتروني فور إرسال الطلب.</p>
+            <p className="font-bold text-slate-950">إصدار الكارنيه الإلكتروني فور التقديم (غير موصى به مؤسسيًا)</p>
+            <p className="text-slate-600 mt-0.5">
+              الوضع المؤسسي الآمن يبقي هذا الخيار معطلاً بحيث تخضع جميع طلبات الانضمام للمراجعة والاعتماد أولاً قبل إصدار رقم العضوية والكارنيه.
+            </p>
           </div>
           <label className="inline-flex items-center gap-2 font-bold text-blue-800 cursor-pointer shrink-0">
             <input
               type="checkbox"
-              checked={form.auto_issue_card_on_apply !== '0'}
+              checked={form.auto_issue_card_on_apply === '1'}
               onChange={(e) => setForm({ ...form, auto_issue_card_on_apply: e.target.checked ? '1' : '0' })}
             />
             <span>مفعل</span>
@@ -149,7 +151,7 @@ export const AdminSettingsTab: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 cursor-pointer hover:bg-slate-50">
               <img src={form.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg'} alt="شعار المبادرة" className="w-12 h-12 object-contain rounded" />
-              <span className="inline-flex items-center gap-1 font-semibold"><Upload className="w-3.5 h-3.5 text-blue-700" /> شعار جيل رقمي آمن</span>
+              <span className="inline-flex items-center gap-1 font-semibold"><Upload className="w-3.5 h-3.5 text-blue-700" /> شعار مبادرة جيل رقمي آمن</span>
               <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, logo_url: await uploadAdminFile(f, 'logos') }); }} />
             </label>
             <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 cursor-pointer hover:bg-slate-50">
@@ -219,6 +221,23 @@ export const AdminSettingsTab: React.FC = () => {
           <div className="sm:col-span-2"><label className="block font-semibold mb-1">الدومين الرسمي للموقع (اختياري لروابط Sitemap و Canonical — يُكتشف تلقائيًا عند تركه فارغًا)</label><input dir="ltr" placeholder="https://your-domain.com" value={form.site_url || ''} onChange={(e) => setForm({ ...form, site_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono-num" /></div>
         </div>
 
+        {/* Admin-Only Google Search Console Card */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="font-bold text-slate-950">لوحة Google Search Console الرسمية (للمشرفين فقط)</p>
+            <p className="text-slate-600">متابعة فهرسة الصفحات، تقارير الظهور، وخرائط الموقع في محرك بحث Google.</p>
+          </div>
+          <a
+            href="https://search.google.com/search-console/https/drilldown?resource_id=https%3A%2F%2Fgeneration-digital-safe.ai.studio%2F&sharing_key=5LLTlAymz4mHRlLQ4xyI2Q"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0a192f] hover:bg-slate-900 text-white font-semibold"
+          >
+            <span>فتح تقرير Search Console</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
         <div className="flex items-center justify-between pt-3 border-t border-slate-100">
           {saved ? (
             <span className="inline-flex items-center gap-1.5 text-emerald-700 font-bold">
@@ -232,6 +251,210 @@ export const AdminSettingsTab: React.FC = () => {
           </button>
         </div>
       </form>
+
+      <DatabaseProtectionPanel />
+    </div>
+  );
+};
+
+const DatabaseProtectionPanel: React.FC = () => {
+  const [info, setInfo] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const loadIntegrity = async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const res = await apiFetch('/api/admin/system/db-integrity');
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'تعذر فحص قاعدة البيانات');
+      setInfo(d);
+    } catch (e: any) {
+      setErr(e?.message || 'تعذر فحص قاعدة البيانات');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadIntegrity();
+  }, []);
+
+  const handleCreateBackup = async () => {
+    setCreating(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await apiFetch('/api/admin/system/create-backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'admin_manual' })
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'تعذر إنشاء النسخة الاحتياطية');
+      setMsg(d.message || 'تم إنشاء النسخة الاحتياطية بنجاح ✓');
+      await loadIntegrity();
+    } catch (e: any) {
+      setErr(e?.message || 'تعذر إنشاء النسخة الاحتياطية');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDownloadBackup = async (filename: string) => {
+    setErr('');
+    try {
+      const res = await apiFetch(`/api/admin/system/backups/${encodeURIComponent(filename)}`);
+      if (!res.ok) throw new Error('تعذر تحميل ملف النسخة الاحتياطية');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      setErr(e?.message || 'تعذر تحميل النسخة الاحتياطية');
+    }
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (!bytes) return '0 KB';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-10 h-10 rounded-xl bg-slate-950 text-cyan-300 flex items-center justify-center shrink-0">
+            <Database className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-slate-950 font-display">حماية قاعدة البيانات والنسخ الاحتياطية الموثقة</h3>
+            <p className="text-slate-500 mt-0.5">فحص سلامة SQLite الفوري، توثيق السجلات المحفوظة، وإنشاء نسخ استعادة آمنة.</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadIntegrity}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-xl font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> فحص السلامة
+          </button>
+          <button
+            type="button"
+            disabled={creating}
+            onClick={handleCreateBackup}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-semibold disabled:opacity-60"
+          >
+            <HardDrive className="w-3.5 h-3.5" /> {creating ? 'جارٍ الإنشاء...' : 'إنشاء نسخة احتياطية موثقة الآن'}
+          </button>
+        </div>
+      </div>
+
+      {msg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl font-semibold">{msg}</div>}
+      {err && <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl font-semibold">{err}</div>}
+
+      {loading || !info ? (
+        <p className="py-4 text-center text-slate-500">جارٍ فحص سلامة قاعدة البيانات...</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+            <div className={`col-span-2 rounded-xl p-3 border ${info.integrityOk ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}>
+              <p className="text-[11px] font-semibold">حالة فحص PRAGMA</p>
+              <p className="text-sm font-bold font-mono-num mt-1">
+                {info.integrityOk ? 'سليمة ومؤمنة (ok)' : info.integrityResult}
+              </p>
+              <p className="text-[11px] opacity-80 font-mono-num mt-0.5">حجم القاعدة: {formatBytes(info.dbSizeBytes)}</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <p className="text-slate-500">الأعضاء</p>
+              <p className="text-lg font-extrabold font-mono-num tabular-nums text-slate-950">{info.counts?.members ?? 0}</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <p className="text-slate-500">الطلبات</p>
+              <p className="text-lg font-extrabold font-mono-num tabular-nums text-slate-950">{info.counts?.applications ?? 0}</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <p className="text-slate-500">الكارنيهات</p>
+              <p className="text-lg font-extrabold font-mono-num tabular-nums text-slate-950">{info.counts?.cards ?? 0}</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <p className="text-slate-500">اللجان</p>
+              <p className="text-lg font-extrabold font-mono-num tabular-nums text-slate-950">{info.counts?.committees ?? 0}</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <p className="text-slate-500">الشهادات</p>
+              <p className="text-lg font-extrabold font-mono-num tabular-nums text-slate-950">{info.counts?.certificates ?? 0}</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <p className="text-slate-500">الوسائط</p>
+              <p className="text-lg font-extrabold font-mono-num tabular-nums text-slate-950">{info.counts?.mediaBlobs ?? 0}</p>
+            </div>
+          </div>
+
+          {Array.isArray(info.founders) && info.founders.length > 0 && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+              <p className="font-bold text-slate-900">التحقق من السجلات القيادية المؤسسة (000001 — 000004)</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {info.founders.map((f: any) => (
+                  <div key={f.member_number} className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                    <p className="font-mono-num text-[11px] font-bold text-blue-700">{f.member_number}</p>
+                    <p className="font-semibold text-slate-900 truncate">{f.full_name}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{f.position_title}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <p className="font-bold text-slate-900">النسخ الاحتياطية المتاحة ({info.backups?.length || 0})</p>
+            {!info.backups || info.backups.length === 0 ? (
+              <p className="text-slate-500 py-2">لا توجد نسخ احتياطية محفوظة بعد.</p>
+            ) : (
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-xs text-start">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                      <th className="py-2 px-3 text-start">اسم النسخة</th>
+                      <th className="py-2 px-3 text-start">الحجم</th>
+                      <th className="py-2 px-3 text-start">تاريخ الإنشاء</th>
+                      <th className="py-2 px-3 text-start">تنزيل</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {info.backups.map((b: any) => (
+                      <tr key={b.filename}>
+                        <td className="py-2 px-3 font-mono-num font-semibold text-slate-900">{b.filename}</td>
+                        <td className="py-2 px-3 font-mono-num text-slate-600">{formatBytes(b.sizeBytes)}</td>
+                        <td className="py-2 px-3 font-mono-num text-slate-500">{b.updatedAt?.slice(0, 19).replace('T', ' ')}</td>
+                        <td className="py-2 px-3">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadBackup(b.filename)}
+                            className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                          >
+                            <Download className="w-3.5 h-3.5" /> تنزيل
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };

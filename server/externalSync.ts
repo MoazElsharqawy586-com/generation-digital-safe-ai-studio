@@ -960,7 +960,13 @@ async function mirrorExternalUploadToLocal(relUrl: string): Promise<void> {
     if (!checked.ok) return;
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(targetPath, buf);
-    saveMediaBlob(relPath, checked.mimeType, buf);
+    saveMediaBlob({
+      publicUrl: clean,
+      folder: relPath.split('/')[0] || 'images',
+      filename: path.basename(relPath),
+      mimeType: checked.mimeType,
+      buffer: buf
+    });
   } catch {
     // Non-fatal: SafeImage / proxy handles fallback dynamically
   } finally {

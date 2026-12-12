@@ -6,7 +6,8 @@ import fs from 'fs';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
-import { db, initDatabase, generateSafeCode, generateNextMemberNumber } from './server/db.ts';
+import { db, initDatabase, generateSafeCode, generateNextMemberNumber, saveMediaBlob } from './server/db.ts';
+import { initLmsDatabase } from './server/lms-db.ts';
 import {
   type AuthedRequest,
   SESSION_COOKIE_NAME,
@@ -16,6 +17,10 @@ import {
   verifySession
 } from './server/auth.ts';
 import adminRoutes from './server/routes-admin.ts';
+import orgRouter from './server/routes-org.ts';
+import lmsAdminRouter from './server/routes-lms-admin.ts';
+import lmsStudentRouter from './server/routes-lms-student.ts';
+import { addLiveClient, broadcastLiveSync } from './server/liveSync.ts';
 import {
   buildRobotsTxt,
   buildSitemapIndexXml,
@@ -29,6 +34,7 @@ import {
 } from './server/seo.ts';
 
 initDatabase();
+initLmsDatabase();
 
 const app = express();
 const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
@@ -47,8 +53,21 @@ app.get(['/health', '/api/health'], (_req, res) => {
   res.status(200).json({ ok: true });
 });
 
-// Serve uploaded assets permanently from disk
+// Serve uploaded assets permanently from disk + persistent DB blob fallback
 app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
+app.get('/uploads/*', (req, res, next) => {
+  const cleanUrl = `/uploads/${String((req.params as any)[0] || '').replace(/^\/+/, '')}`;
+  const row = db
+    .prepare('SELECT mime_type, data_blob FROM persistent_media_blobs WHERE public_url = ? LIMIT 1')
+    .get(cleanUrl) as { mime_type?: string; data_blob?: Buffer } | undefined;
+  if (!row || !row.data_blob) {
+    next();
+    return;
+  }
+  res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.send(row.data_blob);
+});
 
 // Public application upload (avatar & CV)
 const publicUpload = multer({
@@ -107,7 +126,7 @@ app.post('/api/auth/bootstrap-admin', (req, res) => {
   const hash = bcrypt.hashSync(String(password), 12);
   const u = db
     .prepare('INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?)')
-    .run(name || 'المدير العام — جيل رقمي آمن', normalizedEmail, hash, 'super_admin', 'active');
+    .run(name || 'المدير العام — مبادرة جيل رقمي آمن', normalizedEmail, hash, 'super_admin', 'active');
   db.prepare('INSERT INTO admins (user_id, role, permissions_json, title_ar) VALUES (?, ?, ?, ?)').run(
     u.lastInsertRowid,
     'super_admin',
@@ -256,10 +275,36 @@ app.get('/api/auth/me', (req, res) => {
 
 // ==================== PUBLIC API ROUTES (NO PII LEAKAGE) ====================
 
+// Live Sync SSE Stream
+app.get('/api/public/live-stream', (req, res) => {
+  addLiveClient(req, res);
+});
+
+const COMMITTEE_SLUG_ALIASES: Record<string, string> = {
+  training: 'training-education',
+  'graphic-design': 'media',
+  'social-media-content': 'marketing'
+};
+
+function resolveCommitteeSlug(raw: string): string {
+  const s = String(raw || '').trim();
+  return COMMITTEE_SLUG_ALIASES[s] || s;
+}
+
 app.get('/api/public/bootstrap', (_req, res) => {
   const settings = getSettingsMap();
   const committees = db
-    .prepare('SELECT id, slug, name_ar, name_en, logo_url, description_ar, description_en, head_name, head_title, deputy_head_name, coordinator_name, sort_order FROM committees WHERE is_active = 1 ORDER BY sort_order ASC')
+    .prepare(
+      `SELECT c.id, c.slug, c.name_ar, c.name_en, c.logo_url, c.description_ar, c.description_en,
+              c.objectives_ar, c.objectives_en, c.tasks_ar, c.tasks_en, c.skills_ar, c.skills_en,
+              c.conditions_ar, c.conditions_en, c.icon_key, c.unit_type, c.requires_governorate,
+              c.requires_trainer_cert, c.is_admin_structure,
+              c.head_name, c.head_title, c.deputy_head_name, c.coordinator_name, c.sort_order,
+              (SELECT COUNT(*) FROM members m WHERE m.committee_id = c.id AND m.status = 'active') as members_count
+       FROM committees c
+       WHERE c.is_active = 1
+       ORDER BY c.sort_order ASC, c.id ASC`
+    )
     .all();
   const marqueePartners = db
     .prepare('SELECT id, name_ar, name_en, partner_type, logo_url, website_url, marquee_order FROM partners WHERE is_visible = 1 AND show_in_marquee = 1 ORDER BY marquee_order ASC, id ASC')
@@ -271,14 +316,23 @@ app.get('/api/public/bootstrap', (_req, res) => {
     .prepare('SELECT * FROM join_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
     .all();
 
+  let traineesCount = 0;
+  try {
+    traineesCount = (db.prepare('SELECT COUNT(*) as c FROM lms_trainees').get() as { c: number }).c;
+  } catch {
+    traineesCount = 0;
+  }
+
   const stats = {
     membersCount: (db.prepare("SELECT COUNT(*) as c FROM members WHERE status = 'active'").get() as { c: number }).c,
     committeesCount: committees.length,
-    trainingsCount: (db.prepare('SELECT COUNT(*) as c FROM trainings').get() as { c: number }).c,
+    trainingsCount: (db.prepare('SELECT COUNT(*) as c FROM trainings WHERE COALESCE(is_archived, 0) = 0').get() as { c: number }).c,
     eventsCount: (db.prepare('SELECT COUNT(*) as c FROM events').get() as { c: number }).c,
     projectsCount: (db.prepare('SELECT COUNT(*) as c FROM projects').get() as { c: number }).c,
     partnersCount: (db.prepare('SELECT COUNT(*) as c FROM partners WHERE is_visible = 1').get() as { c: number }).c,
-    certificatesCount: (db.prepare("SELECT COUNT(*) as c FROM certificates WHERE status = 'valid'").get() as { c: number }).c
+    certificatesCount: (db.prepare("SELECT COUNT(*) as c FROM certificates WHERE status = 'valid'").get() as { c: number }).c,
+    certifiedTrainersCount: (db.prepare("SELECT COUNT(*) as c FROM members WHERE status = 'active' AND (is_certified_trainer = 1 OR trainer_request_status = 'approved')").get() as { c: number }).c,
+    traineesCount
   };
 
   res.json({ settings, committees, marqueePartners, brandLogos, joinQuestions, stats });
@@ -292,7 +346,7 @@ app.get('/api/public/home', (_req, res) => {
     .prepare('SELECT * FROM events ORDER BY event_date DESC LIMIT 4')
     .all();
   const trainings = db
-    .prepare('SELECT * FROM trainings ORDER BY created_at DESC LIMIT 4')
+    .prepare('SELECT * FROM trainings WHERE COALESCE(is_archived, 0) = 0 ORDER BY created_at DESC LIMIT 4')
     .all();
   const projects = db
     .prepare('SELECT * FROM projects ORDER BY created_at DESC LIMIT 4')
@@ -310,22 +364,120 @@ app.get('/api/public/home', (_req, res) => {
 });
 
 app.get('/api/public/committees', (_req, res) => {
-  const list = db.prepare('SELECT * FROM committees WHERE is_active = 1 ORDER BY sort_order ASC').all() as any[];
+  const list = db
+    .prepare(
+      `SELECT c.*,
+              (SELECT COUNT(*) FROM members m WHERE m.committee_id = c.id AND m.status = 'active') as members_count
+       FROM committees c
+       WHERE c.is_active = 1
+       ORDER BY c.sort_order ASC, c.id ASC`
+    )
+    .all() as any[];
   res.json(list);
 });
 
 app.get('/api/public/committees/:slug', (req, res) => {
-  const committee = db.prepare('SELECT * FROM committees WHERE slug = ? AND is_active = 1').get(req.params.slug) as any;
+  const resolvedSlug = resolveCommitteeSlug(req.params.slug);
+  const committee = db.prepare('SELECT * FROM committees WHERE slug = ? AND is_active = 1').get(resolvedSlug) as any;
   if (!committee) {
     res.status(404).json({ error: 'اللجنة غير موجودة' });
     return;
   }
-  const members = db
+  const activeMembers = db
+    .prepare(
+      `SELECT id, full_name, position_title, committee_role, avatar_url, governorate, joined_at,
+              is_certified_trainer, training_specialization
+       FROM members
+       WHERE committee_id = ? AND status = 'active'
+       ORDER BY CASE committee_role
+         WHEN 'committee_head' THEN 0
+         WHEN 'committee_vp' THEN 1
+         WHEN 'committee_assistant' THEN 2
+         ELSE 3 END, id ASC`
+    )
+    .all(committee.id) as any[];
+  const legacyMembers = db
     .prepare('SELECT id, person_name, role_title, avatar_url, bio, joined_at, is_head FROM committee_members WHERE committee_id = ? ORDER BY is_head DESC, id ASC')
-    .all(committee.id);
+    .all(committee.id) as any[];
   const events = db.prepare('SELECT * FROM events WHERE committee_id = ? ORDER BY event_date DESC').all(committee.id);
   const news = db.prepare("SELECT * FROM news WHERE committee_id = ? AND status = 'published' ORDER BY published_at DESC").all(committee.id);
-  res.json({ committee, members, events, news });
+  const head = activeMembers.find((m) => m.committee_role === 'committee_head' || m.position_title === 'رئيس اللجنة') || null;
+  const vps = activeMembers.filter((m) => m.id !== head?.id && (m.committee_role === 'committee_vp' || String(m.position_title || '').includes('نائب')));
+  const assistants = activeMembers.filter((m) => m.id !== head?.id && !vps.some((v) => v.id === m.id) && (m.committee_role === 'committee_assistant' || String(m.position_title || '').includes('مساعد')));
+  res.json({
+    committee: { ...committee, members_count: activeMembers.length },
+    members: legacyMembers,
+    activeMembers,
+    head,
+    vps,
+    assistants,
+    events,
+    news
+  });
+});
+
+app.get('/api/public/org-structure', (_req, res) => {
+  const activeMembers = db
+    .prepare(
+      `SELECT id, full_name, position_title, committee_role, committee_id, avatar_url, governorate,
+              joined_at, is_certified_trainer, training_specialization
+       FROM members
+       WHERE status = 'active'
+       ORDER BY id ASC`
+    )
+    .all() as any[];
+
+  const leadershipRows = db
+    .prepare(
+      `SELECT l.id, l.name_ar, l.name_en, l.role_ar, l.role_en, l.tier, l.committee_id,
+              l.governorate, l.avatar_url, l.bio_ar, l.bio_en, c.name_ar as committee_name
+       FROM leadership l
+       LEFT JOIN committees c ON c.id = l.committee_id
+       WHERE l.is_active = 1
+       ORDER BY l.sort_order ASC, l.id ASC`
+    )
+    .all() as any[];
+
+  const initiativeLeadership = {
+    president: activeMembers.filter(
+      (m) => m.committee_role === 'president' || (m.position_title === 'رئيس المبادرة' && !String(m.position_title).includes('نائب'))
+    ),
+    vice_presidents: activeMembers.filter(
+      (m) => m.committee_role === 'vice_president' || String(m.position_title || '').includes('نائب رئيس المبادرة')
+    ),
+    assistants: activeMembers.filter(
+      (m) => m.committee_role === 'assistant_president' || String(m.position_title || '').includes('مساعد رئيس المبادرة')
+    ),
+    board: leadershipRows
+  };
+
+  const committees = db
+    .prepare('SELECT id, slug, name_ar, name_en, description_ar, description_en, icon_key, unit_type, head_name, deputy_head_name, coordinator_name, sort_order FROM committees WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
+    .all() as any[];
+
+  const structuredCommittees = committees.map((c) => {
+    const cm = activeMembers.filter((m) => Number(m.committee_id) === Number(c.id));
+    const head = cm.find((m) => m.committee_role === 'committee_head' || m.position_title === 'رئيس اللجنة') || null;
+    const vps = cm.filter((m) => m.id !== head?.id && (m.committee_role === 'committee_vp' || String(m.position_title || '').includes('نائب')));
+    const assistants = cm.filter(
+      (m) => m.id !== head?.id && !vps.some((v) => v.id === m.id) && (m.committee_role === 'committee_assistant' || String(m.position_title || '').includes('مساعد'))
+    );
+    const regularMembers = cm.filter((m) => m.id !== head?.id && !vps.some((v) => v.id === m.id) && !assistants.some((a) => a.id === m.id));
+    return {
+      ...c,
+      head,
+      vps,
+      assistants,
+      membersCount: cm.length,
+      regularMembers
+    };
+  });
+
+  res.json({
+    initiativeLeadership,
+    committees: structuredCommittees,
+    totalActiveMembers: activeMembers.length
+  });
 });
 
 app.get('/api/public/leadership', (_req, res) => {
@@ -449,7 +601,20 @@ app.post('/api/public/upload-application-file', (req, res) => {
       return;
     }
     const sub = path.basename(path.dirname(req.file.path));
-    res.json({ url: `/uploads/${sub}/${req.file.filename}` });
+    const url = `/uploads/${sub}/${req.file.filename}`;
+    try {
+      const buf = fs.readFileSync(req.file.path);
+      saveMediaBlob({
+        publicUrl: url,
+        folder: sub,
+        filename: req.file.filename,
+        mimeType: req.file.mimetype || 'application/octet-stream',
+        buffer: buf
+      });
+    } catch {
+      // non-blocking
+    }
+    res.json({ url });
   });
 });
 
@@ -473,255 +638,215 @@ function parseEgyptianNationalIdServer(raw: string): { birthDate: string; gender
 
 app.post('/api/public/applications', async (req, res) => {
   try {
-  const b = req.body;
-  if (!b.full_name || !b.phone || !b.email) {
-    res.status(400).json({ error: 'الاسم الكامل ورقم الهاتف والبريد الإلكتروني حقول إلزامية' });
-    return;
-  }
+    const b = req.body || {};
+    const toAsciiDigits = (v: unknown) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
 
-  const normalizedEmail = String(b.email).trim().toLowerCase();
-  const normalizedPhone = String(b.phone).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
-  const normalizedNationalId = String(b.national_id_number || '')
-    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-    .replace(/\D/g, '');
-  const parsedId = parseEgyptianNationalIdServer(normalizedNationalId);
-  if (!parsedId) {
-    res.status(400).json({ error: 'يرجى إدخال رقم قومي مصري صحيح مكون من 14 رقمًا' });
-    return;
-  }
+    const fullName = String(b.full_name || '').trim();
+    const normalizedEmail = String(b.email || '').trim().toLowerCase();
+    const normalizedWhatsapp = toAsciiDigits(b.whatsapp || b.phone);
+    const normalizedPhone = toAsciiDigits(b.phone || b.whatsapp);
+    const governorate = String(b.governorate || '').trim();
+    const universitySchool = String(b.university_school || '').trim();
+    const academicYear = String(b.academic_year || '').trim();
+    const age = toAsciiDigits(b.age || '');
 
-  const password = String(b.password || '');
-  if (password.length < 8) {
-    res.status(400).json({ error: 'كلمة المرور إلزامية ويجب أن تكون 8 أحرف على الأقل' });
-    return;
-  }
-
-  const existingUser = db.prepare('SELECT * FROM users WHERE lower(email) = lower(?)').get(normalizedEmail) as any;
-  if (existingUser) {
-    res.status(400).json({ error: 'هذا البريد الإلكتروني مسجل بالفعل، يمكنك تسجيل الدخول مباشرة' });
-    return;
-  }
-
-  const allQuestions = db.prepare('SELECT id, question_ar, is_required FROM join_questions WHERE is_active = 1').all() as {
-    id: number;
-    question_ar: string;
-    is_required: number;
-  }[];
-  const questionMap = new Map(allQuestions.map((q) => [q.id, q.question_ar]));
-
-  let customAnswers: { question_id: number; question_ar: string; answer: string }[] = [];
-  if (Array.isArray(b.custom_answers)) {
-    customAnswers = b.custom_answers
-      .map((a: any) => ({
-        question_id: Number(a.question_id),
-        question_ar: String(a.question_ar || questionMap.get(Number(a.question_id)) || ''),
-        answer: String(a.answer ?? '').trim()
-      }))
-      .filter((a: any) => a.question_id && a.answer !== '');
-  } else if (b.custom_answers && typeof b.custom_answers === 'object') {
-    customAnswers = Object.entries(b.custom_answers)
-      .map(([k, v]) => ({
-        question_id: Number(k),
-        question_ar: questionMap.get(Number(k)) || '',
-        answer: String(v ?? '').trim()
-      }))
-      .filter((a) => a.question_id && a.answer !== '');
-  }
-
-  // Validate required custom questions
-  for (const rq of allQuestions.filter((q) => q.is_required === 1)) {
-    const found = customAnswers.find((a) => a.question_id === rq.id && a.answer !== '');
-    if (!found) {
-      res.status(400).json({ error: `يرجى الإجابة على السؤال المطلوب: ${rq.question_ar}` });
+    if (!fullName || !normalizedEmail || !normalizedWhatsapp || !governorate) {
+      res.status(400).json({ error: 'الاسم الرباعي، البريد الإلكتروني، رقم الواتساب، والمحافظة حقول إلزامية' });
       return;
     }
-  }
 
-  // Create member login account immediately with password set during Join
-  const passwordHash = bcrypt.hashSync(password, 12);
-  const userRes = db
-    .prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')")
-    .run(String(b.full_name).trim(), normalizedEmail, passwordHash);
-  const newUserId = Number(userRes.lastInsertRowid);
+    const normalizedNationalId = toAsciiDigits(b.national_id_number || '').replace(/\D/g, '');
+    let parsedId: { birthDate: string; gender: 'ذكر' | 'أنثى' } | null = null;
+    if (normalizedNationalId) {
+      parsedId = parseEgyptianNationalIdServer(normalizedNationalId);
+      if (!parsedId) {
+        res.status(400).json({ error: 'الرقم القومي المدخل غير صحيح (يجب أن يكون 14 رقمًا صحيحًا)' });
+        return;
+      }
+    }
 
-  const appNumber = generateSafeCode('APP');
-  const settingsMap = getSettingsMap();
-  const autoIssue = settingsMap.auto_issue_card_on_apply !== '0';
-  const prefCommitteeId = b.preferred_committee_id ? Number(b.preferred_committee_id) : null;
-  const resolvedBirthDate = parsedId.birthDate || b.birth_date || '';
-  const resolvedGender = parsedId.gender || b.gender || '';
+    // Prevent duplicate active membership applications (same email OR same phone/whatsapp)
+    const duplicateApp = db
+      .prepare(
+        `SELECT application_number, status
+         FROM membership_applications
+         WHERE COALESCE(is_archived, 0) = 0
+           AND status != 'rejected'
+           AND (lower(email) = lower(?) OR (phone != '' AND phone = ?) OR (whatsapp != '' AND whatsapp = ?))
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(normalizedEmail, normalizedPhone, normalizedWhatsapp) as { application_number: string; status: string } | undefined;
 
-  const info = db
-    .prepare(
-      `INSERT INTO membership_applications (
-        application_number, full_name, avatar_url, birth_date, gender, governorate, area,
-        phone, whatsapp, email, qualification, university_school, major, graduation_year,
-        experiences, skills, interests, preferred_committee_id, assigned_committee_id,
-        reason, availability, cv_url, national_id_number, national_id_front_url, national_id_back_url,
-        custom_answers_json, status, admin_notes, reviewed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      appNumber,
-      String(b.full_name).trim(),
-      b.avatar_url || '',
-      resolvedBirthDate,
-      resolvedGender,
-      b.governorate || '',
-      b.area || '',
-      normalizedPhone,
-      b.whatsapp || normalizedPhone,
-      normalizedEmail,
-      b.qualification || '',
-      b.university_school || '',
-      b.major || '',
-      b.graduation_year || '',
-      b.experiences || '',
-      b.skills || '',
-      b.interests || '',
-      prefCommitteeId,
-      autoIssue ? prefCommitteeId : null,
-      b.reason || '',
-      b.availability || '',
-      b.cv_url || '',
-      normalizedNationalId,
-      b.national_id_front_url || '',
-      b.national_id_back_url || '',
-      JSON.stringify(customAnswers),
-      autoIssue ? 'accepted' : 'pending',
-      autoIssue ? 'تم القبول المبدئي وإصدار الكارنيه الإلكتروني تلقائيًا فور التقديم' : '',
-      autoIssue ? new Date().toISOString().replace('T', ' ').slice(0, 19) : ''
+    if (duplicateApp) {
+      res.status(409).json({
+        error: `يوجد طلب انضمام مسجل بالفعل بنفس البريد الإلكتروني أو رقم الهاتف برقم (${duplicateApp.application_number}). يمكنك متابعة حالة طلبك من تبويب المتابعة.`
+      });
+      return;
+    }
+
+    const prefCommitteeId = b.preferred_committee_id ? Number(b.preferred_committee_id) : null;
+    const committeeRow = prefCommitteeId
+      ? (db.prepare('SELECT * FROM committees WHERE id = ?').get(prefCommitteeId) as any)
+      : null;
+
+    // Enforce special condition for Photography Committee (Giza governorate only)
+    if (committeeRow && (committeeRow.slug === 'photography' || committeeRow.requires_governorate === 'الجيزة')) {
+      const govNorm = governorate.toLowerCase();
+      if (!govNorm.includes('الجيزة') && !govNorm.includes('الجيزه') && !govNorm.includes('جيزة') && !govNorm.includes('جيزه') && !govNorm.includes('giza')) {
+        res.status(400).json({ error: 'شرط الانضمام إلى لجنة التصوير أن يكون المتقدم من محافظة الجيزة فقط.' });
+        return;
+      }
+    }
+
+    // Enforce special condition for Training Committee (certified trainer + certificate verification)
+    const isTrainingCommittee = Boolean(committeeRow && (committeeRow.slug === 'training-education' || committeeRow.requires_trainer_cert === 1));
+    const trainerCertificateUrl = String(b.trainer_certificate_url || '').trim();
+    const certIssuer = String(b.cert_issuer || '').trim();
+    const certNumber = String(b.cert_number || '').trim();
+    const trainingSpec = String(b.training_specialization || '').trim();
+    const isCertifiedTrainer = isTrainingCommittee || Boolean(b.is_certified_trainer) ? 1 : 0;
+
+    if (isTrainingCommittee && !trainerCertificateUrl && !certIssuer) {
+      res.status(400).json({
+        error: 'للانضمام إلى لجنة التدريب، يُشترط أن تكون مدربًا معتمدًا وإرفاق شهادة الاعتماد أو بيانات الجهة المانحة للمراجعة.'
+      });
+      return;
+    }
+
+    const password = String(b.password || '');
+    if (password && password.length < 8) {
+      res.status(400).json({ error: 'كلمة المرور يجب أن تكون 8 أحرف على الأقل عند إدخالها' });
+      return;
+    }
+
+    const allQuestions = db.prepare('SELECT id, question_ar, is_required FROM join_questions WHERE is_active = 1').all() as {
+      id: number;
+      question_ar: string;
+      is_required: number;
+    }[];
+    const questionMap = new Map(allQuestions.map((q) => [q.id, q.question_ar]));
+
+    let customAnswers: { question_id: number; question_ar: string; answer: string }[] = [];
+    if (Array.isArray(b.custom_answers)) {
+      customAnswers = b.custom_answers
+        .map((a: any) => ({
+          question_id: Number(a.question_id),
+          question_ar: String(a.question_ar || questionMap.get(Number(a.question_id)) || ''),
+          answer: String(a.answer ?? '').trim()
+        }))
+        .filter((a: any) => a.question_id && a.answer !== '');
+    } else if (b.custom_answers && typeof b.custom_answers === 'object') {
+      customAnswers = Object.entries(b.custom_answers)
+        .map(([k, v]) => ({
+          question_id: Number(k),
+          question_ar: questionMap.get(Number(k)) || '',
+          answer: String(v ?? '').trim()
+        }))
+        .filter((a) => a.question_id && a.answer !== '');
+    }
+
+    for (const rq of allQuestions.filter((q) => q.is_required === 1)) {
+      const found = customAnswers.find((a) => a.question_id === rq.id && a.answer !== '');
+      if (!found) {
+        res.status(400).json({ error: `يرجى الإجابة على السؤال المطلوب: ${rq.question_ar}` });
+        return;
+      }
+    }
+
+    // Create optional member-only account ONLY if password supplied and email not registered (strictly role='member', NEVER admin)
+    if (password && !db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(normalizedEmail)) {
+      const passwordHash = bcrypt.hashSync(password, 12);
+      db.prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')").run(
+        fullName,
+        normalizedEmail,
+        passwordHash
+      );
+    }
+
+    const appNumber = generateSafeCode('APP');
+    const resolvedBirthDate = parsedId?.birthDate || String(b.birth_date || '');
+    const resolvedGender = parsedId?.gender || String(b.gender || '');
+
+    // STRICT APPROVAL GATE: status ALWAYS starts as 'new'; NEVER auto-create a member or grant RBAC on submission
+    const info = db
+      .prepare(
+        `INSERT INTO membership_applications (
+          application_number, full_name, avatar_url, birth_date, gender, age, governorate, area,
+          phone, whatsapp, email, qualification, university_school, major, academic_year, graduation_year,
+          experiences, skills, interests, preferred_committee_id, assigned_committee_id,
+          reason, availability, cv_url, national_id_number, national_id_front_url, national_id_back_url,
+          custom_answers_json, self_intro, join_motivation, initiative_impression, learning_goals,
+          committee_experience, can_commit, weekly_hours, prev_entity_experience, conflict_handling,
+          unique_strength, inquiries, desired_admin_role,
+          trainer_certificate_url, is_certified_trainer, cert_issuer, cert_number, training_specialization,
+          trainer_request_status, status, admin_notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', '')`
+      )
+      .run(
+        appNumber,
+        fullName,
+        String(b.avatar_url || ''),
+        resolvedBirthDate,
+        resolvedGender,
+        age,
+        governorate,
+        String(b.area || ''),
+        normalizedPhone,
+        normalizedWhatsapp,
+        normalizedEmail,
+        String(b.qualification || ''),
+        universitySchool,
+        String(b.major || ''),
+        academicYear,
+        String(b.graduation_year || ''),
+        String(b.experiences || b.committee_experience || ''),
+        String(b.skills || ''),
+        String(b.interests || ''),
+        prefCommitteeId,
+        String(b.reason || b.join_motivation || ''),
+        String(b.availability || b.weekly_hours || ''),
+        String(b.cv_url || ''),
+        normalizedNationalId,
+        String(b.national_id_front_url || ''),
+        String(b.national_id_back_url || ''),
+        JSON.stringify(customAnswers),
+        String(b.self_intro || ''),
+        String(b.join_motivation || ''),
+        String(b.initiative_impression || ''),
+        String(b.learning_goals || ''),
+        String(b.committee_experience || ''),
+        String(b.can_commit || 'نعم'),
+        String(b.weekly_hours || ''),
+        String(b.prev_entity_experience || ''),
+        String(b.conflict_handling || ''),
+        String(b.unique_strength || ''),
+        String(b.inquiries || ''),
+        String(b.desired_admin_role || ''),
+        trainerCertificateUrl,
+        isCertifiedTrainer,
+        certIssuer,
+        certNumber,
+        trainingSpec,
+        isTrainingCommittee || trainerCertificateUrl ? 'pending' : 'none'
+      );
+
+    db.prepare(
+      `INSERT INTO notifications (target_role, title_ar, message_ar, ref_type, ref_id)
+       VALUES ('membership_manager', 'طلب عضوية جديد للمراجعة', ?, 'application', ?)`
+    ).run(
+      `تقدم ${fullName} بطلب انضمام رقم ${appNumber}${committeeRow ? ` — ${committeeRow.name_ar}` : ''} (قيد المراجعة)`,
+      appNumber
     );
 
-  let cardData: any = null;
-  let memberNumber: string | null = null;
-  let cardNumber: string | null = null;
+    broadcastLiveSync('applications');
 
-  if (autoIssue) {
-    let member = db
-      .prepare("SELECT * FROM members WHERE lower(email) = lower(?) OR (phone = ? AND phone != '')")
-      .get(normalizedEmail, normalizedPhone) as any;
-
-    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-    if (!member) {
-      memberNumber = generateNextMemberNumber();
-      const mRes = db
-        .prepare(
-          `INSERT INTO members (
-             user_id, member_number, full_name, avatar_url, birth_date, gender, governorate, area,
-             phone, whatsapp, email, qualification, university_school, major, graduation_year,
-             national_id_number, national_id_front_url, national_id_back_url,
-             committee_id, position_title, status, joined_at, expires_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', date('now'), ?)`
-        )
-        .run(
-          newUserId,
-          memberNumber,
-          String(b.full_name).trim(),
-          b.avatar_url || '',
-          resolvedBirthDate,
-          resolvedGender,
-          b.governorate || '',
-          b.area || '',
-          normalizedPhone,
-          b.whatsapp || normalizedPhone,
-          normalizedEmail,
-          b.qualification || '',
-          b.university_school || '',
-          b.major || '',
-          b.graduation_year || '',
-          normalizedNationalId,
-          b.national_id_front_url || '',
-          b.national_id_back_url || '',
-          prefCommitteeId,
-          'عضو عامل',
-          expiresAt
-        );
-      member = db.prepare('SELECT * FROM members WHERE id = ?').get(mRes.lastInsertRowid);
-
-      if (prefCommitteeId) {
-        db.prepare(
-          `INSERT INTO committee_members (committee_id, member_id, person_name, role_title, avatar_url)
-           VALUES (?, ?, ?, ?, ?)`
-        ).run(prefCommitteeId, member.id, String(b.full_name).trim(), 'عضو لجنة', b.avatar_url || '');
-      }
-    } else {
-      memberNumber = member.member_number;
-      if (!member.user_id) {
-        db.prepare('UPDATE members SET user_id = ? WHERE id = ?').run(newUserId, member.id);
-      }
-    }
-
-    let card = db.prepare("SELECT * FROM membership_cards WHERE member_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1").get(member.id) as any;
-    const defaultDesign = db.prepare('SELECT * FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as any;
-
-    if (!card) {
-      cardNumber = generateSafeCode('CARD');
-      const qrToken = crypto.randomBytes(12).toString('hex');
-      const cRes = db
-        .prepare(
-          `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-           VALUES (?, ?, ?, date('now'), ?, 'active', ?, 'auto_apply')`
-        )
-        .run(member.id, cardNumber, defaultDesign?.id || null, expiresAt, qrToken);
-      card = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(cRes.lastInsertRowid);
-    } else {
-      cardNumber = card.card_number;
-    }
-
-    const committeeRow = member.committee_id
-      ? (db.prepare('SELECT name_ar FROM committees WHERE id = ?').get(member.committee_id) as { name_ar: string } | undefined)
-      : undefined;
-    const logos = db.prepare('SELECT * FROM card_logos WHERE is_active = 1 ORDER BY sort_order ASC, id ASC').all();
-    const baseUrl = resolveBaseUrl(req);
-    const verifyUrl = `${baseUrl}/verify?card=${encodeURIComponent(card.card_number)}`;
-    const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 240, margin: 1 });
-
-    cardData = {
-      card: {
-        ...card,
-        full_name: member.full_name,
-        full_name_en: member.full_name_en,
-        member_number: member.member_number,
-        national_id_number: member.national_id_number,
-        avatar_url: member.avatar_url,
-        position_title: member.position_title,
-        governorate: member.governorate,
-        committee_name: committeeRow?.name_ar || 'عضوية عامة',
-        card_status: card.status
-      },
-      design: defaultDesign,
-      logos,
-      qrDataUrl,
-      verifyUrl
-    };
-  }
-
-  db.prepare(
-    `INSERT INTO notifications (target_role, title_ar, message_ar, ref_type, ref_id)
-     VALUES ('membership_manager', 'طلب عضوية جديد', ?, 'application', ?)`
-  ).run(`تقدم ${b.full_name} بطلب انضمام برقم ${appNumber}${cardNumber ? ` (كارنيه: ${cardNumber})` : ''}`, appNumber);
-
-  const session = getFreshUserSession(newUserId);
-  const token = session ? signSession(session) : null;
-  if (token) {
-    res.cookie(SESSION_COOKIE_NAME, token, getCookieOptions(req));
-  }
-
-  res.status(201).json({
-    success: true,
-    id: info.lastInsertRowid,
-    application_number: appNumber,
-    member_number: memberNumber,
-    card_number: cardNumber,
-    cardData,
-    user: session,
-    token,
-    message: autoIssue
-      ? 'تم تسجيل طلبك وإنشاء حسابك وإصدار الكارنيه الإلكتروني الرسمي فورًا!'
-      : 'تم استلام طلب الانضمام وإنشاء حسابك بنجاح! يمكنك متابعة حالة طلبك باستخدام رقم الطلب ورقم الهاتف.'
-  });
+    res.status(201).json({
+      success: true,
+      id: info.lastInsertRowid,
+      application_number: appNumber,
+      status: 'new',
+      message: 'تم استلام طلب الانضمام بنجاح وحفظه بحالة (جديد — قيد المراجعة). سيتم التواصل معك فور مراجعة الطلب من إدارة الموارد البشرية.'
+    });
   } catch (err) {
     console.error('Error in POST /api/public/applications:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الطلب، يرجى المحاولة مرة أخرى' });
@@ -904,8 +1029,11 @@ app.get('/api/member/profile', requireAuth, async (req: AuthedRequest, res) => {
   res.json({ member, cardData, notifications, certificates });
 });
 
-// ==================== ADMIN ROUTES ====================
+// ==================== ADMIN & LMS ROUTES ====================
+app.use('/api/admin', orgRouter);
 app.use('/api/admin', adminRoutes);
+app.use('/api/lms', lmsStudentRouter);
+app.use('/api/lms', lmsAdminRouter);
 
 // ==================== URL, GOOGLE VERIFICATION, MANIFEST, SITEMAP & ROBOTS ====================
 // Explicit Google Search Console HTML Verification endpoint (never redirected to SPA)
@@ -947,8 +1075,8 @@ app.get('/manifest.webmanifest', (req, res) => {
   ];
 
   const manifest = {
-    name: `${settings.site_name_ar || 'جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`,
-    short_name: settings.site_name_ar || 'جيل رقمي آمن',
+    name: `${settings.site_name_ar || 'مبادرة جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`,
+    short_name: settings.site_name_ar || 'مبادرة جيل رقمي آمن',
     description: settings.seo_description || settings.about_summary_ar || 'المنصة الرسمية لمبادرة جيل رقمي آمن',
     start_url: '/',
     scope: '/',
@@ -996,8 +1124,8 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   const baseUrl = resolveBaseUrl(req);
   const rawPathname = (req.originalUrl || req.url || req.path || '/').split('?')[0].split('#')[0] || '/';
   const cleanPath = rawPathname === '/' ? '/' : rawPathname.replace(/\/+$/, '');
-  const siteName = `${settings.site_name_ar || 'جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`;
-  const defaultTitle = settings.seo_title || 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION';
+  const siteName = `${settings.site_name_ar || 'مبادرة جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`;
+  const defaultTitle = settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION';
   const defaultDesc =
     settings.seo_description ||
     'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.';
@@ -1017,69 +1145,87 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   const routeMetaMap: Record<string, { title: string; desc: string; noindex?: boolean }> = {
     '/': { title: defaultTitle, desc: defaultDesc },
     '/about': {
-      title: `من نحن والرؤية | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `من نحن والرؤية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: settings.about_summary_ar || defaultDesc
     },
     '/goals': {
-      title: `أهداف المبادرة | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `أهداف المبادرة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'الأهداف الاستراتيجية لمبادرة جيل رقمي آمن في التوعية بالأمن الرقمي، البرمجة، الذكاء الاصطناعي، والمواطنة الرقمية.'
     },
     '/leadership': {
-      title: `قيادات المبادرة والهيكل التنظيمي | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `قيادات المبادرة والهيكل التنظيمي | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'تعرف على القيادات والهيكل التنظيمي ومجالس اللجان في مبادرة جيل رقمي آمن.'
     },
+    '/org-structure': {
+      title: `الهيكل الإداري والتنظيمي | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
+      desc: 'التسلسل القيادي والهيكل التنظيمي الرسمي لمبادرة جيل رقمي آمن: الإدارة العليا واللجان الـ 13 وفرق العمل.'
+    },
     '/committees': {
-      title: `اللجان المتخصصة | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
-      desc: 'استكشف اللجان التخصصية التسع في مبادرة جيل رقمي آمن ومهامها وفرق العمل.'
+      title: `اللجان وفرق العمل | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
+      desc: 'استكشف اللجان التخصصية وفرق العمل الـ 13 في مبادرة جيل رقمي آمن ومهامها وشروط الانضمام لكل لجنة.'
     },
     '/events': {
-      title: `الأنشطة والفعاليات | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `الأنشطة والفعاليات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'جدول الندوات وورش العمل والمؤتمرات والحملات التوعوية لمبادرة جيل رقمي آمن.'
     },
     '/news-and-events': {
-      title: `الأخبار والأنشطة والفعاليات | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `الأخبار والأنشطة والفعاليات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'تابع أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة القادمة.'
     },
     '/trainings': {
-      title: `البرامج التدريبية المتخصصة | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `البرامج التدريبية المتخصصة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'دورات ومسارات تدريبية مجانية في الأمن السيبراني والبرمجة والذكاء الاصطناعي بشهادات معتمدة.'
     },
+    '/courses': {
+      title: `أكاديمية التدريب والدورات المعتمدة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
+      desc: 'تصفح الدورات التدريبية المعتمدة داخل مبادرة جيل رقمي آمن وسجل إلكترونياً لمتابعة رحلتك التدريبية.'
+    },
+    '/registration-status': {
+      title: `الاستعلام عن حالة طلب التدريب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
+      desc: 'استعلم عن حالة طلب التحاقك بالبرامج التدريبية داخل مبادرة جيل رقمي آمن.'
+    },
+    '/verify-certificate': {
+      title: `التحقق من الشهادات التدريبية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
+      desc: 'بوابة التحقق الرقمي من صحة الشهادات التدريبية الصادرة عن مبادرة جيل رقمي آمن.'
+    },
     '/news': {
-      title: `الأخبار والبيانات الإعلامية | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `الأخبار والبيانات الإعلامية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'المركز الإعلامي والتغطيات الإخبارية والبيانات الرسمية لمبادرة جيل رقمي آمن.'
     },
     '/projects': {
-      title: `المبادرات والمشروعات المجتمعية | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `المبادرات والمشروعات المجتمعية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'المشروعات التنموية والرقمية لمبادرة جيل رقمي آمن في الجامعات والمدارس والمجتمع.'
     },
     '/gallery': {
-      title: `معرض الصور والفيديوهات | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `معرض الصور والفيديوهات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'التوثيق البصري لفعاليات وورش عمل ومشاركات مبادرة جيل رقمي آمن.'
     },
     '/join': {
-      title: `انضم إلى المبادرة (العضوية والتطوع) | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
-      desc: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واحصل على رقم العضوية والكارنيه الإلكتروني.'
+      title: `انضم إلى المبادرة (العضوية والتطوع) | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
+      desc: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واختر لجنتك وتابع حالة اعتمادك إلكترونياً.'
     },
     '/partners': {
-      title: `الشركاء والمظلة الرسمية | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `الشركاء والمظلة الرسمية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'الجهات الرسمية والشركاء والداعمون لمبادرة جيل رقمي آمن تحت مظلة اتحاد حكاية وطن.'
     },
     '/library': {
-      title: `المكتبة الرقمية والأدلة التوعوية | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `المكتبة الرقمية والأدلة التوعوية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'أدلة السلامة الرقمية، مكافحة التنمر الإلكتروني، ومصادر تعلم البرمجة والذكاء الاصطناعي.'
     },
     '/contact': {
-      title: `تواصل معنا | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `تواصل معنا | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'تواصل مع إدارة مبادرة جيل رقمي آمن للاستفسارات والشراكات المؤسسية والتدريب.'
     },
     '/verify': {
-      title: `التحقق من الكارنيه والشهادات | ${settings.site_name_ar || 'جيل رقمي آمن'}`,
+      title: `التحقق من الكارنيه والشهادات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
       desc: 'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية والشهادات الصادرة عن المبادرة.'
     },
-    '/admin': { title: `لوحة الإدارة | ${settings.site_name_ar || 'جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/dashboard': { title: `لوحة التحكم | ${settings.site_name_ar || 'جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/login': { title: `تسجيل الدخول | ${settings.site_name_ar || 'جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/member': { title: `بوابة العضو والكارنيه الإلكتروني | ${settings.site_name_ar || 'جيل رقمي آمن'}`, desc: defaultDesc, noindex: true }
+    '/student-portal': { title: `بوابة المتدرب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/instructor': { title: `بوابة المدرب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/admin': { title: `لوحة الإدارة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/dashboard': { title: `لوحة التحكم | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/login': { title: `تسجيل الدخول | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/member': { title: `بوابة العضو والكارنيه الإلكتروني | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true }
   };
 
   let pageTitle = routeMetaMap[cleanPath]?.title || defaultTitle;
@@ -1087,8 +1233,9 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   let canonicalUrl = `${baseUrl}${cleanPath}`;
   let ogType: 'website' | 'article' = 'website';
   let ogImage = defaultShareImage;
-  let ogImageAlt = settings.site_name_ar || 'جيل رقمي آمن';
-  let robotsContent = routeMetaMap[cleanPath]?.noindex ? 'noindex, nofollow' : 'index, follow';
+  let ogImageAlt = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+  const isPortalSubroute = cleanPath.startsWith('/student-portal') || cleanPath.startsWith('/instructor') || cleanPath.startsWith('/admin');
+  let robotsContent = routeMetaMap[cleanPath]?.noindex || isPortalSubroute ? 'noindex, nofollow' : 'index, follow';
   let extraMeta = '';
 
   const sameAs = [settings.facebook_url, settings.instagram_url, settings.tiktok_url].filter((u) => Boolean(u && u.trim()));
@@ -1154,7 +1301,7 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     if (item) {
       ogType = 'article';
       canonicalUrl = `${baseUrl}/news/${encodeURIComponent(item.slug)}`;
-      pageTitle = `${item.title_ar} | ${settings.site_name_ar || 'جيل رقمي آمن'}`;
+      pageTitle = `${item.title_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
       pageDesc = (item.excerpt_ar || item.content_ar || '').replace(/\s+/g, ' ').trim().slice(0, 165) || defaultDesc;
       const chosenRawImg = item.share_image_url || item.cover_image || item.logo_url || settings.og_image_url || settings.logo_url;
       ogImage = toPublicUrl(chosenRawImg, baseUrl);
@@ -1192,7 +1339,7 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     const com = db.prepare('SELECT * FROM committees WHERE slug = ? AND is_active = 1').get(slug) as any;
     if (com) {
       canonicalUrl = `${baseUrl}/committees/${encodeURIComponent(com.slug)}`;
-      pageTitle = `${com.name_ar} | ${settings.site_name_ar || 'جيل رقمي آمن'}`;
+      pageTitle = `${com.name_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
       pageDesc = (com.description_ar || defaultDesc).slice(0, 165);
       ogImage = toPublicUrl(com.logo_url || settings.og_image_url || settings.logo_url, baseUrl);
       ogImageAlt = com.name_ar;
@@ -1206,7 +1353,7 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(evId) as any;
     if (ev) {
       canonicalUrl = `${baseUrl}/events/${ev.id}`;
-      pageTitle = `${ev.title_ar} | ${settings.site_name_ar || 'جيل رقمي آمن'}`;
+      pageTitle = `${ev.title_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
       pageDesc = (ev.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 165);
       ogImage = toPublicUrl(ev.share_image_url || ev.cover_image || ev.logo_url || settings.og_image_url || settings.logo_url, baseUrl);
       ogImageAlt = ev.cover_alt || ev.title_ar;
@@ -1229,6 +1376,20 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
           url: `${baseUrl}/`
         }
       });
+    }
+  }
+
+  // Dynamic Course Route (/courses/:id)
+  const courseMatch = cleanPath.match(/^\/courses\/(\d+)$/);
+  if (courseMatch) {
+    const cId = Number(courseMatch[1]);
+    const cRow = db.prepare('SELECT * FROM trainings WHERE id = ? AND is_published = 1').get(cId) as any;
+    if (cRow) {
+      canonicalUrl = `${baseUrl}/courses/${cRow.id}`;
+      pageTitle = `${cRow.title_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
+      pageDesc = (cRow.summary_ar || cRow.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 165);
+      ogImage = toPublicUrl(cRow.cover_image || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImageAlt = cRow.title_ar;
     }
   }
 
@@ -1285,7 +1446,7 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   const safeSchemaJson = JSON.stringify({ '@context': 'https://schema.org', '@graph': graphItems }).replace(/</g, '\\u003c');
 
   let pageKeywords =
-    'جيل رقمي آمن, SAFE DIGITAL GENERATION, حكاية وطن, وزارة التضامن الاجتماعي, الأمن السيبراني, التوعية الرقمية, الذكاء الاصطناعي, البرمجة للشباب';
+    'مبادرة جيل رقمي آمن, SAFE DIGITAL GENERATION, حكاية وطن, وزارة التضامن الاجتماعي, الأمن السيبراني, التوعية الرقمية, الذكاء الاصطناعي, البرمجة للشباب';
   if (newsMatch) {
     const slug = safeDecode(newsMatch[1]);
     const kwRow = db.prepare("SELECT keywords FROM news WHERE slug = ? AND status = 'published'").get(slug) as { keywords?: string } | undefined;

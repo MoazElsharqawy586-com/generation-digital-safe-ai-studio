@@ -463,7 +463,7 @@ export const LoginPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setMode('bootstrap');
-                setForm({ name: 'المدير العام — جيل رقمي آمن', email: officialEmail, password: '' });
+                setForm({ name: 'المدير العام — مبادرة جيل رقمي آمن', email: officialEmail, password: '' });
               }}
               className="px-3 py-1.5 bg-blue-700 text-white rounded-lg font-semibold"
             >

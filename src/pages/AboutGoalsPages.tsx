@@ -75,7 +75,7 @@ export const AboutPage: React.FC = () => {
             </div>
           </div>
           <div className="lg:col-span-4 flex items-center justify-center gap-4">
-            <SafeImage src={settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg'} alt="جيل رقمي آمن" className="w-24 h-24 object-contain border border-slate-200 rounded-xl p-1.5 bg-white" />
+            <SafeImage src={settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg'} alt="مبادرة جيل رقمي آمن" className="w-24 h-24 object-contain border border-slate-200 rounded-xl p-1.5 bg-white" />
             {umbrellaWebsite ? (
               <a href={umbrellaWebsite} target="_blank" rel="noopener noreferrer" title="اتحاد حكاية وطن">
                 <SafeImage src={settings.umbrella_logo_url || '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg'} alt="حكاية وطن" className="w-24 h-24 object-contain border border-slate-200 hover:border-blue-400 rounded-xl p-1.5 bg-white" />

@@ -29,7 +29,7 @@ export const Footer: React.FC = () => {
           <div className="md:col-span-5 space-y-4">
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5 shrink-0">
-                <SafeImage src={logoUrl} alt="جيل رقمي آمن" className="w-12 h-12 rounded-xl object-contain bg-white p-1 border border-slate-700" />
+                <SafeImage src={logoUrl} alt="مبادرة جيل رقمي آمن" className="w-12 h-12 rounded-xl object-contain bg-white p-1 border border-slate-700" />
                 {umbrellaWebsite ? (
                   <a href={umbrellaWebsite} target="_blank" rel="noopener noreferrer" title="الموقع الرسمي لاتحاد حكاية وطن" className="hover:opacity-90 transition-opacity">
                     <SafeImage src={umbrellaLogo} alt="اتحاد حكاية وطن" className="w-10 h-10 rounded-xl object-contain bg-white p-1 border border-slate-700 hover:border-cyan-400" />
@@ -49,7 +49,7 @@ export const Footer: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-white font-display">
-                  {t(settings.site_name_ar || 'جيل رقمي آمن', settings.site_name_en || 'SAFE DIGITAL GENERATION')}
+                  {t(settings.site_name_ar || 'مبادرة جيل رقمي آمن', settings.site_name_en || 'SAFE DIGITAL GENERATION')}
                 </h3>
                 <p className="text-xs text-cyan-400">{t(settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن', settings.site_slogan_en || 'Together for a Safe Digital Future')}</p>
               </div>
@@ -106,9 +106,10 @@ export const Footer: React.FC = () => {
               {[
                 ['/about', t('من نحن والرؤية', 'About & Vision')],
                 ['/goals', t('أهداف المبادرة', 'Initiative Goals')],
-                ['/committees', t('اللجان التخصصية', 'Committees')],
+                ['/org-structure', t('الهيكل الإداري والتنظيمي', 'Organizational Structure')],
+                ['/committees', t('اللجان وفرق العمل (13)', 'Committees & Teams (13)')],
                 ['/news-and-events', t('الأخبار والأنشطة والفعاليات', 'News & Events')],
-                ['/trainings', t('البرامج التدريبية', 'Training Programs')],
+                ['/courses', t('أكاديمية التدريب والدورات', 'Training Academy')],
                 ['/projects', t('المبادرات والمشروعات', 'Projects')]
               ].map(([path, label]) => (
                 <li key={path}>
@@ -127,6 +128,11 @@ export const Footer: React.FC = () => {
               <li>
                 <button type="button" onClick={() => navigate('/join')} className="hover:text-cyan-300 transition-colors">
                   {t('نموذج الانضمام والتطوع', 'Membership & Volunteering')}
+                </button>
+              </li>
+              <li>
+                <button type="button" onClick={() => navigate('/student-portal')} className="hover:text-cyan-300 transition-colors">
+                  {t('بوابة المتدرب والمنهج الرقمي', 'Trainee Portal')}
                 </button>
               </li>
               <li>

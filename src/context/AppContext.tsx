@@ -19,6 +19,7 @@ interface AppContextValue {
   stats: SiteStats;
   user: UserSession | null;
   authLoading: boolean;
+  liveVersion: number;
   refreshBootstrap: () => Promise<void>;
   refreshUser: () => Promise<void>;
   applyAuthSession: (nextUser: UserSession | null, token?: string | null) => void;
@@ -28,12 +29,14 @@ interface AppContextValue {
 
 const defaultStats: SiteStats = {
   membersCount: 0,
-  committeesCount: 9,
+  committeesCount: 13,
   trainingsCount: 4,
   eventsCount: 2,
   projectsCount: 2,
   partnersCount: 3,
-  certificatesCount: 0
+  certificatesCount: 0,
+  certifiedTrainersCount: 0,
+  traineesCount: 0
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -49,6 +52,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [stats, setStats] = useState<SiteStats>(defaultStats);
   const [user, setUser] = useState<UserSession | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [liveVersion, setLiveVersion] = useState(0);
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next);
@@ -122,6 +126,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [refreshBootstrap, refreshUser]);
 
   useEffect(() => {
+    let es: EventSource | null = null;
+    let retryTimer: number | null = null;
+    let cancelled = false;
+
+    const connect = () => {
+      if (cancelled) return;
+      try {
+        es = new EventSource('/api/public/live-stream');
+        es.onmessage = (evt) => {
+          try {
+            const payload = JSON.parse(evt.data);
+            if (payload && (payload.type === 'invalidate' || payload.type === 'sync')) {
+              setLiveVersion((v) => v + 1);
+              refreshBootstrap();
+            }
+          } catch {
+            // ignore keepalive parse errors
+          }
+        };
+        es.onerror = () => {
+          es?.close();
+          if (!cancelled) {
+            retryTimer = window.setTimeout(connect, 5000);
+          }
+        };
+      } catch {
+        // ignore in SSR or restricted contexts
+      }
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      es?.close();
+    };
+  }, [refreshBootstrap]);
+
+  useEffect(() => {
     const onPop = () => setCurrentPath(window.location.pathname || '/');
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -141,7 +184,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Update SEO metadata on route change
   useEffect(() => {
     const cleanPath = currentPath.replace(/\/+$/, '') || '/';
-    const baseTitle = settings.seo_title || 'جيل رقمي آمن — معًا لمستقبل رقمي آمن';
+    const baseTitle = settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن';
     const baseDesc =
       settings.seo_description ||
       'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.';
@@ -154,118 +197,156 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         descEn: 'Official platform of Safe Digital Generation initiative for cybersecurity, AI, programming, and youth digital safety.'
       },
       '/about': {
-        titleAr: 'من نحن | جيل رقمي آمن',
+        titleAr: 'من نحن | مبادرة جيل رقمي آمن',
         titleEn: 'About Us | Safe Digital Generation',
         descAr: settings.about_summary_ar || 'تعرف على مبادرة جيل رقمي آمن ورؤيتها ورسالتها تحت مظلة الاتحاد النوعي حكاية وطن المشهر برقم 1279 لسنة 2025.',
         descEn: 'Learn about Safe Digital Generation initiative, its vision, mission, and institutional umbrella.'
       },
       '/goals': {
-        titleAr: 'أهداف المبادرة | جيل رقمي آمن',
+        titleAr: 'أهداف المبادرة | مبادرة جيل رقمي آمن',
         titleEn: 'Initiative Goals | Safe Digital Generation',
         descAr: 'الأهداف الاستراتيجية لمبادرة جيل رقمي آمن في التوعية بالأمن الرقمي، البرمجة، الذكاء الاصطناعي، والمواطنة الرقمية.',
         descEn: 'Strategic goals of Safe Digital Generation in digital safety, coding, AI literacy, and digital citizenship.'
       },
       '/leadership': {
-        titleAr: 'قيادات المبادرة والهيكل التنظيمي | جيل رقمي آمن',
+        titleAr: 'قيادات المبادرة والهيكل التنظيمي | مبادرة جيل رقمي آمن',
         titleEn: 'Leadership | Safe Digital Generation',
         descAr: 'تعرف على القيادات التنفيذية ومجلس الإدارة ورؤساء اللجان التخصصية في مبادرة جيل رقمي آمن.',
         descEn: 'Meet the executive leadership, board members, and specialized committee heads.'
       },
+      '/org-structure': {
+        titleAr: 'الهيكل الإداري والتنظيمي | مبادرة جيل رقمي آمن',
+        titleEn: 'Organizational Structure | Safe Digital Generation',
+        descAr: 'التسلسل القيادي والهيكل التنظيمي الرسمي لمبادرة جيل رقمي آمن: الإدارة العليا واللجان الـ 13 وفرق العمل.',
+        descEn: 'Executive organizational hierarchy across Safe Digital Generation leadership and 13 committees & teams.'
+      },
       '/committees': {
-        titleAr: 'اللجان المتخصصة | جيل رقمي آمن',
-        titleEn: 'Committees | Safe Digital Generation',
-        descAr: 'استكشف اللجان التخصصية التسع في مبادرة جيل رقمي آمن ومهامها وفرق العمل التطوعية.',
-        descEn: 'Explore the 9 specialized committees of Safe Digital Generation and their missions.'
+        titleAr: 'اللجان وفرق العمل | مبادرة جيل رقمي آمن',
+        titleEn: 'Committees & Teams | Safe Digital Generation',
+        descAr: 'استكشف اللجان التخصصية وفرق العمل الـ 13 في مبادرة جيل رقمي آمن ومهامها وشروط الانضمام لكل لجنة.',
+        descEn: 'Explore all 13 specialized committees and teams of Safe Digital Generation.'
       },
       '/events': {
-        titleAr: 'الأنشطة والفعاليات | جيل رقمي آمن',
+        titleAr: 'الأنشطة والفعاليات | مبادرة جيل رقمي آمن',
         titleEn: 'Events & Activities | Safe Digital Generation',
         descAr: 'جدول الندوات وورش العمل والمؤتمرات والحملات التوعوية لمبادرة جيل رقمي آمن وسجل حضورك الآن.',
         descEn: 'Schedule of seminars, workshops, conferences, and awareness campaigns by Safe Digital Generation.'
       },
       '/news-and-events': {
-        titleAr: 'الأخبار والأنشطة والفعاليات | جيل رقمي آمن',
+        titleAr: 'الأخبار والأنشطة والفعاليات | مبادرة جيل رقمي آمن',
         titleEn: 'News & Events | Safe Digital Generation',
         descAr: 'تابع أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة القادمة في مختلف المحافظات.',
         descEn: 'Follow the latest news, announcements, and upcoming events from Safe Digital Generation.'
       },
       '/trainings': {
-        titleAr: 'البرامج التدريبية المتخصصة | جيل رقمي آمن',
+        titleAr: 'البرامج التدريبية المتخصصة | مبادرة جيل رقمي آمن',
         titleEn: 'Training Programs | Safe Digital Generation',
         descAr: 'دورات ومسارات تدريبية مجانية في الأمن السيبراني والبرمجة والذكاء الاصطناعي بشهادات إلكترونية معتمدة.',
         descEn: 'Free specialized training tracks in cybersecurity, programming, and AI with verified certificates.'
       },
+      '/courses': {
+        titleAr: 'أكاديمية التدريب والدورات المعتمدة | مبادرة جيل رقمي آمن',
+        titleEn: 'Training Academy & Courses | Safe Digital Generation',
+        descAr: 'تصفح الدورات التدريبية المعتمدة داخل مبادرة جيل رقمي آمن وسجل إلكترونياً لمتابعة رحلتك التدريبية.',
+        descEn: 'Browse official courses, apply online, and track your learning in the Trainee Portal.'
+      },
+      '/registration-status': {
+        titleAr: 'الاستعلام عن حالة طلب التدريب | مبادرة جيل رقمي آمن',
+        titleEn: 'Course Application Status | Safe Digital Generation',
+        descAr: 'استعلم عن حالة طلب الالتحاق بالدورات التدريبية داخل مبادرة جيل رقمي آمن.',
+        descEn: 'Track your training enrollment status at Safe Digital Generation.'
+      },
+      '/verify-certificate': {
+        titleAr: 'التحقق من الشهادات التدريبية | مبادرة جيل رقمي آمن',
+        titleEn: 'Verify Training Certificate | Safe Digital Generation',
+        descAr: 'تحقق من صحة وموثوقية الشهادات التدريبية الصادرة عن مبادرة جيل رقمي آمن.',
+        descEn: 'Verify official training certificates issued by Safe Digital Generation.'
+      },
       '/news': {
-        titleAr: 'الأخبار والبيانات الإعلامية | جيل رقمي آمن',
+        titleAr: 'الأخبار والبيانات الإعلامية | مبادرة جيل رقمي آمن',
         titleEn: 'News & Updates | Safe Digital Generation',
         descAr: 'المركز الإعلامي والتغطيات الإخبارية والبيانات الرسمية لمبادرة جيل رقمي آمن.',
         descEn: 'Official media center, news coverage, and press statements from Safe Digital Generation.'
       },
       '/projects': {
-        titleAr: 'المبادرات والمشروعات المجتمعية | جيل رقمي آمن',
+        titleAr: 'المبادرات والمشروعات المجتمعية | مبادرة جيل رقمي آمن',
         titleEn: 'Projects | Safe Digital Generation',
         descAr: 'المشروعات التنموية والرقمية لمبادرة جيل رقمي آمن في الجامعات والمدارس والمجتمع المدني.',
         descEn: 'Community and technological projects led by Safe Digital Generation across Egypt.'
       },
       '/gallery': {
-        titleAr: 'معرض الصور والفيديوهات | جيل رقمي آمن',
+        titleAr: 'معرض الصور والفيديوهات | مبادرة جيل رقمي آمن',
         titleEn: 'Media Gallery | Safe Digital Generation',
         descAr: 'التوثيق البصري والصور والفيديوهات لفعاليات وورش عمل ومشاركات مبادرة جيل رقمي آمن.',
         descEn: 'Photo and video documentation of Safe Digital Generation events and workshops.'
       },
       '/join': {
-        titleAr: 'العضوية والتطوع | جيل رقمي آمن',
+        titleAr: 'العضوية والتطوع | مبادرة جيل رقمي آمن',
         titleEn: 'Join & Volunteer | Safe Digital Generation',
-        descAr: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واحصل على رقم العضوية والكارنيه الإلكتروني.',
+        descAr: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن وتابع حالة طلبك واعتماد عضويتك إلكترونيًا.',
         descEn: 'Apply for membership and volunteering at Safe Digital Generation.'
       },
       '/partners': {
-        titleAr: 'شركاؤنا والمظلة الرسمية | جيل رقمي آمن',
+        titleAr: 'شركاؤنا والمظلة الرسمية | مبادرة جيل رقمي آمن',
         titleEn: 'Partners | Safe Digital Generation',
         descAr: 'الجهات الرسمية والشركاء والداعمون لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن.',
         descEn: 'Official partners, institutions, and supporters of Safe Digital Generation.'
       },
       '/library': {
-        titleAr: 'المكتبة الرقمية والأدلة التوعوية | جيل رقمي آمن',
+        titleAr: 'المكتبة الرقمية والأدلة التوعوية | مبادرة جيل رقمي آمن',
         titleEn: 'Digital Library | Safe Digital Generation',
         descAr: 'أدلة السلامة الرقمية، مكافحة التنمر الإلكتروني، ومصادر تعلم البرمجة والذكاء الاصطناعي للشباب.',
         descEn: 'Digital safety guides, anti-cyberbullying toolkits, and tech learning resources.'
       },
       '/contact': {
-        titleAr: 'تواصل معنا | جيل رقمي آمن',
+        titleAr: 'تواصل معنا | مبادرة جيل رقمي آمن',
         titleEn: 'Contact Us | Safe Digital Generation',
         descAr: 'تواصل مع إدارة مبادرة جيل رقمي آمن للاستفسارات والشراكات المؤسسية والتعاون التدريبي.',
         descEn: 'Contact Safe Digital Generation for inquiries, partnerships, and training collaborations.'
       },
       '/verify': {
-        titleAr: 'التحقق من العضوية والشهادات | جيل رقمي آمن',
+        titleAr: 'التحقق من العضوية والشهادات | مبادرة جيل رقمي آمن',
         titleEn: 'Verify Card & Certificate | Safe Digital Generation',
         descAr: 'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية والشهادات الصادرة عن مبادرة جيل رقمي آمن.',
         descEn: 'Instant digital verification portal for membership cards and training certificates.'
       },
+      '/student-portal': {
+        titleAr: 'بوابة المتدرب | مبادرة جيل رقمي آمن',
+        titleEn: 'Trainee Portal | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
+      '/instructor': {
+        titleAr: 'بوابة المدرب | مبادرة جيل رقمي آمن',
+        titleEn: 'Instructor Portal | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
       '/member': {
-        titleAr: 'بوابة العضو والكارنيه الإلكتروني | جيل رقمي آمن',
+        titleAr: 'بوابة العضو والكارنيه الإلكتروني | مبادرة جيل رقمي آمن',
         titleEn: 'Member Portal | Safe Digital Generation',
         descAr: baseDesc,
         descEn: baseDesc,
         noindex: true
       },
       '/admin': {
-        titleAr: 'لوحة الإدارة | جيل رقمي آمن',
+        titleAr: 'لوحة الإدارة | مبادرة جيل رقمي آمن',
         titleEn: 'Admin Dashboard | Safe Digital Generation',
         descAr: baseDesc,
         descEn: baseDesc,
         noindex: true
       },
       '/dashboard': {
-        titleAr: 'لوحة التحكم | جيل رقمي آمن',
+        titleAr: 'لوحة التحكم | مبادرة جيل رقمي آمن',
         titleEn: 'Dashboard | Safe Digital Generation',
         descAr: baseDesc,
         descEn: baseDesc,
         noindex: true
       },
       '/login': {
-        titleAr: 'تسجيل الدخول | جيل رقمي آمن',
+        titleAr: 'تسجيل الدخول | مبادرة جيل رقمي آمن',
         titleEn: 'Login | Safe Digital Generation',
         descAr: baseDesc,
         descEn: baseDesc,
@@ -273,10 +354,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    const match = routeMeta[cleanPath];
+    const isPortalRoute =
+      cleanPath.startsWith('/student-portal') ||
+      cleanPath.startsWith('/instructor') ||
+      cleanPath.startsWith('/admin');
+    const match = routeMeta[cleanPath] || (isPortalRoute ? { titleAr: 'بوابة التدريب | مبادرة جيل رقمي آمن', titleEn: 'Training Portal | Safe Digital Generation', descAr: baseDesc, descEn: baseDesc, noindex: true } : undefined);
     const resolvedTitle = match ? (lang === 'ar' ? match.titleAr : match.titleEn) : baseTitle;
     const resolvedDesc = match ? (lang === 'ar' ? match.descAr : match.descEn) : baseDesc;
-    const isDetailRoute = cleanPath.startsWith('/news/') || cleanPath.startsWith('/committees/') || /^\/events\/\d+$/.test(cleanPath);
+    const isDetailRoute = cleanPath.startsWith('/news/') || cleanPath.startsWith('/committees/') || /^\/events\/\d+$/.test(cleanPath) || /^\/courses\/\d+$/.test(cleanPath);
 
     if (!isDetailRoute) {
       document.title = resolvedTitle;
@@ -372,6 +457,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stats,
         user,
         authLoading,
+        liveVersion,
         refreshBootstrap,
         refreshUser,
         applyAuthSession,

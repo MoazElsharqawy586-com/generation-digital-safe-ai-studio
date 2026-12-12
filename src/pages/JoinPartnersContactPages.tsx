@@ -1,25 +1,44 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CreditCard, ExternalLink, Eye, EyeOff, Mail, MapPin, Phone, Search, ShieldCheck, Upload } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ClipboardCheck,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
+  GraduationCap,
+  Lock,
+  Mail,
+  MapPin,
+  Phone,
+  Search,
+  ShieldCheck,
+  Upload
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
-import { ElectronicCardView } from '../components/ElectronicCardView';
 import { normalizeExternalUrl } from '../lib/url';
 import { apiFetch } from '../lib/authFetch';
 import type { PartnerItem } from '../types';
-import { parseEgyptianNationalId } from '../lib/egyptianNationalId';
+import { EGYPTIAN_GOVERNORATES, parseEgyptianNationalId } from '../lib/egyptianNationalId';
 import { trackEvent } from '../lib/analytics';
 
 export const JoinPage: React.FC = () => {
-  const { committees, joinQuestions, t, navigate, applyAuthSession } = useApp();
-  const [tab, setTab] = useState<'apply' | 'track'>('apply');
+  const { committees, joinQuestions, currentPath, t, navigate } = useApp();
+  const [tab, setTab] = useState<'apply' | 'track'>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('tab') === 'track') return 'track';
+    }
+    return 'apply';
+  });
   const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{
     application_number: string;
+    status: string;
     message: string;
-    member_number?: string;
-    card_number?: string;
-    cardData?: any;
   } | null>(null);
   const [error, setError] = useState('');
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
@@ -33,6 +52,7 @@ export const JoinPage: React.FC = () => {
     national_id_back_url: '',
     birth_date: '',
     gender: 'ذكر',
+    age: '',
     governorate: '',
     area: '',
     phone: '',
@@ -41,18 +61,71 @@ export const JoinPage: React.FC = () => {
     password: '',
     qualification: 'طالب جامعي',
     university_school: '',
+    academic_year: '',
     major: '',
     graduation_year: '',
+    preferred_committee_id: '',
+    desired_admin_role: '',
+    self_intro: '',
+    join_motivation: '',
+    initiative_impression: '',
+    learning_goals: '',
+    committee_experience: '',
     experiences: '',
     skills: '',
     interests: '',
-    preferred_committee_id: '',
+    can_commit: 'نعم، ألتزم بالكامل',
+    weekly_hours: '5 - 10 ساعات أسبوعيًا',
+    prev_entity_experience: '',
+    conflict_handling: '',
+    unique_strength: '',
+    inquiries: '',
     reason: '',
     availability: '5 - 10 ساعات أسبوعيًا',
-    cv_url: ''
+    cv_url: '',
+    is_certified_trainer: false,
+    trainer_certificate_url: '',
+    cert_issuer: '',
+    cert_number: '',
+    training_specialization: ''
   });
 
+  // Sync URL ?committee= and ?tab=track
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'track') {
+      setTab('track');
+    }
+    const cParam = (params.get('committee') || '').trim();
+    if (cParam && committees.length > 0) {
+      const matched = committees.find(
+        (c) => String(c.id) === cParam || c.slug.toLowerCase() === cParam.toLowerCase()
+      );
+      if (matched) {
+        setForm((prev) => ({
+          ...prev,
+          preferred_committee_id: String(matched.id),
+          is_certified_trainer:
+            matched.slug === 'training-education' || matched.requires_trainer_cert === 1
+              ? true
+              : prev.is_certified_trainer
+        }));
+      }
+    }
+  }, [currentPath, committees]);
+
   const parsedNationalId = parseEgyptianNationalId(form.national_id_number);
+  const selectedCommittee = committees.find((c) => String(c.id) === String(form.preferred_committee_id));
+  const isPhotographyCommittee = Boolean(
+    selectedCommittee && (selectedCommittee.slug === 'photography' || selectedCommittee.requires_governorate === 'الجيزة')
+  );
+  const isTrainingCommittee = Boolean(
+    selectedCommittee && (selectedCommittee.slug === 'training-education' || selectedCommittee.requires_trainer_cert === 1)
+  );
+  const isAdminStructureCommittee = Boolean(
+    selectedCommittee && (selectedCommittee.slug === 'administrative-structure' || selectedCommittee.is_admin_structure === 1)
+  );
 
   // Tracker state
   const [trackCode, setTrackCode] = useState('');
@@ -63,10 +136,13 @@ export const JoinPage: React.FC = () => {
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
   const [zoomImage, setZoomImage] = useState<string | null>(null);
 
-  const uploadFile = async (file: File, field: 'avatar_url' | 'cv_url' | 'national_id_front_url' | 'national_id_back_url') => {
+  const uploadFile = async (
+    file: File,
+    field: 'avatar_url' | 'cv_url' | 'national_id_front_url' | 'national_id_back_url' | 'trainer_certificate_url'
+  ) => {
     setUploadingField(field);
     setError('');
-    if (field !== 'cv_url') {
+    if (file.type.startsWith('image/')) {
       const localUrl = URL.createObjectURL(file);
       setPreviewUrls((prev) => ({ ...prev, [field]: localUrl }));
     }
@@ -98,9 +174,20 @@ export const JoinPage: React.FC = () => {
         ? {
             birth_date: parsed.birthDateISO,
             gender: parsed.gender,
+            age: parsed.age !== null ? String(parsed.age) : prev.age,
             governorate: prev.governorate || parsed.governorate
           }
         : {})
+    }));
+  };
+
+  const handleCommitteeSelect = (committeeId: string) => {
+    const cObj = committees.find((c) => String(c.id) === committeeId);
+    const isTrainerComm = Boolean(cObj && (cObj.slug === 'training-education' || cObj.requires_trainer_cert === 1));
+    setForm((prev) => ({
+      ...prev,
+      preferred_committee_id: committeeId,
+      is_certified_trainer: isTrainerComm ? true : prev.is_certified_trainer
     }));
   };
 
@@ -108,25 +195,52 @@ export const JoinPage: React.FC = () => {
     e.preventDefault();
     setError('');
 
-    if (!parsedNationalId.isValid) {
-      setError(t('يرجى إدخال رقم قومي مصري صحيح مكون من 14 رقمًا.', 'Please enter a valid 14-digit Egyptian National ID.'));
+    if (form.national_id_number.trim() && !parsedNationalId.isValid) {
+      setError(
+        t(
+          'الرقم القومي المدخل غير صحيح، تأكد من كتابة 14 رقمًا صحيحًا أو اتركه فارغًا إن كنت لا ترغب في إدخاله الآن.',
+          'Invalid 14-digit National ID. Fix it or leave empty if optional.'
+        )
+      );
       return;
     }
 
-    if (form.password.length < 8) {
-      setError(t('كلمة المرور إلزامية ويجب أن تتكون من 8 أحرف على الأقل.', 'Password must be at least 8 characters long.'));
+    if (form.password.trim() && form.password.length < 8) {
+      setError(
+        t('كلمة المرور اختيارية، ولكن عند إدخالها يجب أن تكون 8 أحرف على الأقل.', 'Password must be at least 8 characters if entered.')
+      );
       return;
     }
 
-    if (!form.national_id_front_url || !form.national_id_back_url) {
-      setError(t('يرجى رفع صورة الوجه الأمامي والوجه الخلفي للبطاقة الشخصية.', 'Please upload both front and back photos of your National ID.'));
+    if (isPhotographyCommittee) {
+      const govNorm = form.governorate.trim().toLowerCase();
+      if (!govNorm.includes('الجيزة') && !govNorm.includes('الجيزه') && !govNorm.includes('جيزة') && !govNorm.includes('جيزه') && !govNorm.includes('giza')) {
+        setError(
+          t(
+            'شرط الانضمام إلى لجنة التصوير أن تكون المحافظة المختارة هي (محافظة الجيزة فقط).',
+            'Photography Committee requires governorate to be Giza only.'
+          )
+        );
+        return;
+      }
+    }
+
+    if (isTrainingCommittee && !form.trainer_certificate_url && !form.cert_issuer.trim()) {
+      setError(
+        t(
+          'للانضمام إلى لجنة التدريب والتأهيل، يُشترط أن تكون مدربًا معتمدًا وإرفاق شهادة الاعتماد أو اسم الجهة المانحة للمراجعة.',
+          'Training Committee requires attaching your trainer certificate or issuer details.'
+        )
+      );
       return;
     }
 
     // Validate required dynamic custom questions cleanly before sending
     for (const q of joinQuestions) {
       if (q.is_required && !String(customAnswers[String(q.id)] || '').trim()) {
-        setError(t(`يرجى الإجابة على السؤال المطلوب: ${q.question_ar}`, `Please answer required question: ${q.question_en || q.question_ar}`));
+        setError(
+          t(`يرجى الإجابة على السؤال المطلوب: ${q.question_ar}`, `Please answer required question: ${q.question_en || q.question_ar}`)
+        );
         return;
       }
     }
@@ -143,8 +257,15 @@ export const JoinPage: React.FC = () => {
     try {
       const payload = {
         ...form,
+        phone: form.phone.trim() || form.whatsapp.trim(),
+        whatsapp: form.whatsapp.trim() || form.phone.trim(),
+        reason: form.join_motivation || form.reason,
+        experiences: form.prev_entity_experience || form.experiences,
+        availability: form.weekly_hours || form.availability,
         birth_date: parsedNationalId.birthDateISO || form.birth_date,
         gender: parsedNationalId.gender || form.gender,
+        age: form.age || (parsedNationalId.age !== null ? String(parsedNationalId.age) : ''),
+        is_certified_trainer: isTrainingCommittee || form.is_certified_trainer,
         custom_answers: structuredCustomAnswers
       };
       const res = await fetch('/api/public/applications', {
@@ -154,15 +275,14 @@ export const JoinPage: React.FC = () => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'تعذر إرسال الطلب');
-      if (data.user && data.token) {
-        applyAuthSession(data.user, data.token);
-      }
+
       trackEvent('sign_up', {
         method: 'membership_form',
         committee_id: form.preferred_committee_id,
         application_number: data.application_number
       });
       setResult(data);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -174,7 +294,9 @@ export const JoinPage: React.FC = () => {
     e.preventDefault();
     setTrackError('');
     setTrackResult(null);
-    const res = await fetch(`/api/public/applications/status?code=${encodeURIComponent(trackCode)}&phone=${encodeURIComponent(trackPhone)}`);
+    const res = await fetch(
+      `/api/public/applications/status?code=${encodeURIComponent(trackCode)}&phone=${encodeURIComponent(trackPhone)}`
+    );
     const data = await res.json();
     if (!res.ok) {
       trackEvent('application_track', { found: false });
@@ -185,39 +307,82 @@ export const JoinPage: React.FC = () => {
     }
   };
 
+  const statusText = (s?: string) => {
+    if (s === 'accepted') return t('مقبول ومعتمد', 'Accepted');
+    if (s === 'rejected') return t('مرفوض', 'Rejected');
+    if (s === 'needs_info') return t('مطلوب استكمال بيانات', 'More Info Needed');
+    if (s === 'under_review') return t('قيد المراجعة من الإدارة', 'Under Review');
+    return t('جديد — في انتظار المراجعة', 'New — Pending Review');
+  };
+
+  const statusColor = (s?: string) => {
+    if (s === 'accepted') return 'text-emerald-700';
+    if (s === 'rejected') return 'text-rose-700';
+    if (s === 'needs_info') return 'text-amber-700';
+    return 'text-blue-700';
+  };
+
+  const inputCls =
+    'w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600';
+
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+      <section className="text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <p className="text-xs font-semibold text-cyan-400">{t('بوابة الانضمام والتطوع', 'Membership & Volunteer Portal')}</p>
-          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('انضم إلى مبادرة جيل رقمي آمن', 'Join Safe Digital Generation')}</h1>
-          <p className="text-slate-300 max-w-2xl">
-            {t('املأ استمارة العضوية والتطوع الإلكترونية، وأرفق صورة البطاقة الشخصية واختر اللجنة المناسبة ليصدر لك رقم العضوية والكارنيه الإلكتروني فور التقديم.', 'Complete the electronic membership form, attach your ID photos, and receive your official digital card right after submission.')}
+          <p className="text-xs font-semibold text-sky-300">{t('بوابة الانضمام والتطوع المعتمدة', 'Official Membership & Volunteering Portal')}</p>
+          <h1 className="text-3xl sm:text-4xl font-bold font-display">
+            {t('استمارة الانضمام إلى مبادرة جيل رقمي آمن', 'Join Safe Digital Generation Initiative')}
+          </h1>
+          <p className="text-slate-300 max-w-2xl leading-relaxed text-sm sm:text-base">
+            {t(
+              'املأ استمارة الانضمام الرسمية واختر اللجنة أو الفريق المناسب لمهاراتك. تخضع جميع الطلبات للمراجعة والاعتماد المؤسسي قبل إصدار العضوية والكارنيه الإلكتروني.',
+              'Complete the official membership application and choose your preferred committee. All applications undergo institutional review prior to official approval and ID issuance.'
+            )}
           </p>
         </div>
       </section>
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-        <div className="flex gap-2 p-1 bg-white border border-slate-200 rounded-xl w-fit">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex gap-2 p-1 bg-white border border-slate-200 rounded-xl w-fit">
+            <button
+              type="button"
+              onClick={() => setTab('apply')}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                tab === 'apply' ? 'bg-[#0a192f] text-white' : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              {t('تقديم طلب انضمام جديد', 'New Application')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('track')}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                tab === 'track' ? 'bg-[#0a192f] text-white' : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              {t('متابعة حالة طلب سابق', 'Track Application')}
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setTab('apply')}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg ${tab === 'apply' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+            onClick={() => navigate('/committees')}
+            className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1.5"
           >
-            {t('تقديم طلب جديد', 'New Application')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('track')}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg ${tab === 'track' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
-          >
-            {t('متابعة حالة طلب سابق', 'Track Application')}
+            <FileText className="w-4 h-4" />
+            <span>{t('استعراض مهام وشروط اللجان الـ 13', 'View all 13 Committees & Conditions')}</span>
           </button>
         </div>
 
         {tab === 'track' ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 max-w-2xl">
-            <h2 className="text-xl font-bold text-slate-950 font-display">{t('الاستعلام عن حالة الطلب', 'Check Application Status')}</h2>
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-slate-950 font-display">{t('الاستعلام عن حالة طلب الانضمام', 'Check Application Status')}</h2>
+              <p className="text-xs text-slate-500">
+                {t('أدخل رقم الطلب المرجعي ورقم الهاتف أو الواتساب المسجل به.', 'Enter your application number and registered phone/WhatsApp.')}
+              </p>
+            </div>
             <form onSubmit={handleTrack} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <input
                 required
@@ -228,50 +393,56 @@ export const JoinPage: React.FC = () => {
               />
               <input
                 required
-                placeholder={t('رقم الهاتف المسجل بالطلب', 'Registered Phone')}
+                placeholder={t('رقم الهاتف / الواتساب المسجل بالطلب', 'Registered Phone')}
                 value={trackPhone}
                 onChange={(e) => setTrackPhone(e.target.value)}
                 className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl font-mono-num"
               />
-              <button type="submit" className="sm:col-span-2 py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl inline-flex items-center justify-center gap-2">
+              <button
+                type="submit"
+                className="sm:col-span-2 py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl inline-flex items-center justify-center gap-2"
+              >
                 <Search className="w-4 h-4" />
-                <span>{t('استعلام', 'Search')}</span>
+                <span>{t('استعلام عن الحالة', 'Search')}</span>
               </button>
             </form>
 
-            {trackError && <p className="text-sm text-red-600">{trackError}</p>}
+            {trackError && <p className="text-sm text-rose-700 font-medium">{trackError}</p>}
             {trackResult && (
               <div className="border border-slate-200 rounded-xl p-5 bg-slate-50 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <span className="font-bold text-slate-950">{trackResult.application.full_name}</span>
                   <span className="font-mono-num text-xs font-semibold text-blue-700">{trackResult.application.application_number}</span>
                 </div>
                 <p className="text-sm">
-                  {t('الحالة:', 'Status:')}{' '}
-                  <strong className={trackResult.application.status === 'accepted' ? 'text-emerald-700' : trackResult.application.status === 'rejected' ? 'text-red-700' : 'text-amber-700'}>
-                    {trackResult.application.status === 'accepted'
-                      ? t('مقبول', 'Accepted')
-                      : trackResult.application.status === 'rejected'
-                        ? t('مرفوض', 'Rejected')
-                        : trackResult.application.status === 'needs_info'
-                          ? t('مطلوب استكمال بيانات', 'More Info Needed')
-                          : t('قيد المراجعة', 'Pending Review')}
-                  </strong>
+                  {t('الحالة الحالية:', 'Status:')}{' '}
+                  <strong className={statusColor(trackResult.application.status)}>{statusText(trackResult.application.status)}</strong>
                 </p>
                 {trackResult.application.assigned_committee_name && (
-                  <p className="text-sm text-slate-600">{t('اللجنة:', 'Committee:')} {trackResult.application.assigned_committee_name}</p>
+                  <p className="text-sm text-slate-600">
+                    {t('اللجنة المعتمدة:', 'Assigned Committee:')} <strong>{trackResult.application.assigned_committee_name}</strong>
+                  </p>
                 )}
                 {trackResult.application.admin_notes && (
-                  <p className="text-sm text-slate-700 bg-white border border-slate-200 p-3 rounded-lg">{trackResult.application.admin_notes}</p>
+                  <p className="text-sm text-slate-700 bg-white border border-slate-200 p-3 rounded-lg">
+                    {trackResult.application.admin_notes}
+                  </p>
                 )}
-                {trackResult.memberCard?.card_number && (
-                  <div className="pt-2">
+                {trackResult.application.status === 'accepted' && trackResult.memberCard?.card_number && (
+                  <div className="pt-2 flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => navigate(`/verify?card=${trackResult.memberCard.card_number}`)}
-                      className="px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg"
+                      className="px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg"
                     >
-                      {t('عرض وتحميل الكارنيه الإلكتروني', 'View & Download Electronic Card')}
+                      {t('عرض وتحميل الكارنيه الإلكتروني الرسمي', 'View & Download Electronic Card')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/member')}
+                      className="px-4 py-2 text-xs font-semibold border border-slate-300 bg-white text-slate-800 rounded-lg"
+                    >
+                      {t('الدخول لبوابة العضو', 'Member Portal')}
                     </button>
                   </div>
                 )}
@@ -279,328 +450,740 @@ export const JoinPage: React.FC = () => {
             )}
           </div>
         ) : result ? (
-          <div className="space-y-8">
-            <div className="bg-white border border-emerald-200 rounded-2xl p-6 sm:p-8 text-center space-y-4">
-              <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-              <h2 className="text-2xl font-bold text-slate-950 font-display">
-                {result.cardData ? t('تم تسجيل طلبك وإصدار الكارنيه الإلكتروني بنجاح!', 'Application Approved & Electronic Card Issued!') : t('تم تسجيل طلبك بنجاح!', 'Application Submitted!')}
-              </h2>
-              <p className="text-sm text-slate-600 max-w-xl mx-auto">{result.message}</p>
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-10 text-center space-y-5 max-w-2xl mx-auto">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+              <ClipboardCheck className="w-8 h-8" />
+            </div>
+            <h2 className="text-2xl font-bold text-slate-950 font-display">
+              {t('تم استلام طلب الانضمام بنجاح', 'Application Received Successfully')}
+            </h2>
+            <p className="text-sm text-slate-600 leading-relaxed max-w-xl mx-auto">{result.message}</p>
 
-              <div className="flex flex-wrap justify-center gap-4 pt-2">
-                <div className="bg-slate-50 border border-slate-200 rounded-xl px-5 py-3">
-                  <p className="text-[11px] text-slate-500">{t('رقم الطلب', 'Application No.')}</p>
-                  <p className="text-lg font-extrabold font-mono-num text-slate-900">{result.application_number}</p>
-                </div>
-                {result.member_number && (
-                  <div className="bg-blue-50 border border-blue-200 rounded-xl px-5 py-3">
-                    <p className="text-[11px] text-blue-700">{t('رقم العضوية الرسمي', 'Member Number')}</p>
-                    <p className="text-lg font-extrabold font-mono-num text-blue-800">{result.member_number}</p>
-                  </div>
-                )}
-                {result.card_number && (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3">
-                    <p className="text-[11px] text-emerald-700">{t('رقم الكارنيه الإلكتروني', 'Card Number')}</p>
-                    <p className="text-lg font-extrabold font-mono-num text-emerald-800">{result.card_number}</p>
-                  </div>
-                )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 max-w-lg mx-auto">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-5 py-3">
+                <p className="text-[11px] text-slate-500">{t('الرقم المرجعي للطلب', 'Application Reference')}</p>
+                <p className="text-lg font-extrabold font-mono-num text-[#0a192f] select-all">{result.application_number}</p>
+              </div>
+              <div className="bg-blue-50 border border-blue-200 rounded-xl px-5 py-3">
+                <p className="text-[11px] text-blue-700">{t('حالة الاعتماد الحالية', 'Approval Status')}</p>
+                <p className="text-sm font-bold text-blue-900 mt-1">{t('بانتظار مراجعة واعتماد الإدارة', 'Pending Admin Review')}</p>
               </div>
             </div>
 
-            {/* Immediate Electronic Membership Card */}
-            {result.cardData && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <CreditCard className="w-5 h-5 text-blue-700" />
-                    <h3 className="text-lg font-bold text-slate-950 font-display">{t('الكارنيه الإلكتروني الرسمي الخاص بك', 'Your Official Electronic Card')}</h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/verify?card=${result.cardData.card.card_number}`)}
-                    className="text-xs font-semibold text-blue-700 hover:underline"
-                  >
-                    {t('فتح رابط التحقق العام', 'Public Verify Link')}
-                  </button>
-                </div>
+            <p className="text-xs text-slate-500 max-w-lg mx-auto">
+              {t(
+                'ملاحظة مؤسسية: لا يتم تفعيل العضوية أو إصدار الكارنيه الإلكتروني إلا بعد مراجعة البيانات والبت فيها من إدارة المبادرة، ويمكنك المتابعة بالرقم المرجعي أعلاه.',
+                'Institutional note: Official membership and electronic ID cards are issued strictly after admin review and approval.'
+              )}
+            </p>
 
-                <ElectronicCardView
-                  member={{
-                    ...result.cardData.card,
-                    ...(result.cardData.member || {}),
-                    card_number: result.cardData.card.card_number,
-                    issue_date: result.cardData.card.issue_date,
-                    expiry_date: result.cardData.card.expiry_date,
-                    card_status: result.cardData.card.status
-                  }}
-                  design={result.cardData.design}
-                  logos={result.cardData.logos}
-                  qrDataUrl={result.cardData.qrDataUrl}
-                  allowDownload={true}
-                />
-              </div>
-            )}
-
-            <div className="flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/member')}
-                className="px-6 py-2.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl"
-              >
-                {t('الدخول إلى بوابة العضو الآن', 'Go to Member Portal')}
-              </button>
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => {
                   setTrackCode(result.application_number);
-                  setTrackPhone(form.phone);
+                  setTrackPhone(form.whatsapp || form.phone);
                   setTab('track');
                 }}
-                className="px-5 py-2.5 text-xs font-semibold bg-slate-900 text-white rounded-xl"
+                className="px-6 py-2.5 text-xs font-semibold bg-[#0a192f] hover:bg-slate-800 text-white rounded-xl"
               >
-                {t('متابعة حالة الطلب', 'Track Status')}
+                {t('متابعة حالة الطلب الآن', 'Track Application Status')}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="px-5 py-2.5 text-xs font-semibold border border-slate-300 bg-white text-slate-700 rounded-xl"
+              >
+                {t('العودة للرئيسية', 'Return Home')}
               </button>
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-8">
-            {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl">{error}</div>}
+          <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-9">
+            {error && (
+              <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-xl flex items-start gap-2.5">
+                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
 
-            {/* Section 1: Personal */}
+            {/* Section 1: Basic Personal & Contact Data */}
             <div className="space-y-5">
               <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
-                {t('1. البيانات الشخصية', '1. Personal Information')}
+                {t('1. البيانات الشخصية والتواصل', '1. Personal & Contact Information')}
               </h2>
 
-              {/* Full Name */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {t('الاسم بالكامل', 'Full Name')} <span className="text-red-500">*</span>
-                </label>
-                <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
-              </div>
-
-              {/* Egyptian National ID Directly Below Name + Auto-Extracted Summary Box */}
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-sm font-bold text-slate-900 mb-1.5">
-                    {t('الرقم القومي', 'National ID')} <span className="text-red-500">*</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="sm:col-span-2 lg:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('الاسم الرباعي بالكامل', 'Full Name')} <span className="text-rose-600">*</span>
                   </label>
                   <input
                     required
-                    inputMode="numeric"
-                    maxLength={14}
-                    value={form.national_id_number}
-                    onChange={(e) => handleNationalIdChange(e.target.value)}
-                    placeholder={t('أدخل الرقم القومي المكون من 14 رقمًا', 'Enter your 14-digit National ID')}
-                    className="w-full px-4 py-3 text-base border border-slate-300 rounded-xl font-mono-num bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                    value={form.full_name}
+                    onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                    placeholder={t('اكتب اسمك الرباعي باللغة العربية', 'Full legal name')}
+                    className={inputCls}
                   />
-                  <div className="mt-1.5 flex items-center justify-between text-xs">
-                    <span className="text-slate-500 font-medium">
-                      {parsedNationalId.clean.length === 14
-                        ? t('14 رقمًا', '14 digits')
-                        : `${parsedNationalId.clean.length} / 14 ${t('رقمًا', 'digits')}`}
-                    </span>
-                    {parsedNationalId.clean.length === 14 && !parsedNationalId.isValid && (
-                      <span className="text-red-600 font-semibold">
-                        {parsedNationalId.errorAr || t('الرقم القومي غير صالح، تأكد من كتابة 14 رقمًا صحيحًا', 'Invalid Egyptian National ID')}
-                      </span>
-                    )}
-                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('السن', 'Age')}
+                  </label>
+                  <input
+                    type="number"
+                    min={12}
+                    max={80}
+                    value={form.age}
+                    onChange={(e) => setForm({ ...form, age: e.target.value })}
+                    placeholder="21"
+                    className={`${inputCls} font-mono-num`}
+                  />
                 </div>
 
-                <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50/50 p-4 sm:p-5 space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('تاريخ الميلاد', 'Birth Date')}</p>
-                      <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                        {parsedNationalId.isValid ? parsedNationalId.birthDateAr : '—'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('النوع', 'Gender')}</p>
-                      <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                        {parsedNationalId.isValid ? parsedNationalId.gender : '—'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('السن', 'Age')}</p>
-                      <p className="text-sm sm:text-base font-bold text-slate-900 font-mono-num leading-snug">
-                        {parsedNationalId.isValid && parsedNationalId.age !== null ? parsedNationalId.age : '—'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500 mb-1">{t('محافظة الميلاد', 'Birth Governorate')}</p>
-                      <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                        {parsedNationalId.isValid && parsedNationalId.governorate ? parsedNationalId.governorate : '—'}
-                      </p>
-                    </div>
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    {t('يتم استخراج تاريخ الميلاد والنوع والسن ومحافظة الميلاد تلقائيًا من الرقم القومي.', 'Birth date, gender, age, and governorate are automatically extracted from the National ID.')}
-                  </p>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('رقم الواتساب', 'WhatsApp Number')} <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    inputMode="tel"
+                    value={form.whatsapp}
+                    onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                    placeholder="01XXXXXXXXX"
+                    className={`${inputCls} font-mono-num`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('رقم الهاتف (إن اختلف عن الواتساب)', 'Phone Number')}
+                  </label>
+                  <input
+                    inputMode="tel"
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    placeholder="01XXXXXXXXX"
+                    className={`${inputCls} font-mono-num`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('البريد الإلكتروني', 'Email Address')} <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    placeholder="name@example.com"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('المحافظة', 'Governorate')} <span className="text-rose-600">*</span>
+                  </label>
+                  <select
+                    required
+                    value={form.governorate}
+                    onChange={(e) => setForm({ ...form, governorate: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="">{t('-- اختر المحافظة --', '-- Select Governorate --')}</option>
+                    {Object.values(EGYPTIAN_GOVERNORATES).map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('المركز / المدينة', 'District / City')}
+                  </label>
+                  <input
+                    value={form.area}
+                    onChange={(e) => setForm({ ...form, area: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('النوع', 'Gender')}
+                  </label>
+                  <select
+                    value={form.gender}
+                    onChange={(e) => setForm({ ...form, gender: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="ذكر">{t('ذكر', 'Male')}</option>
+                    <option value="أنثى">{t('أنثى', 'Female')}</option>
+                  </select>
                 </div>
               </div>
 
-              {/* Account Credentials, Contact, Location & Photo */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t('رقم الهاتف', 'Phone')} <span className="text-red-500">*</span>
-                  </label>
-                  <input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl font-mono-num" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t('البريد الإلكتروني', 'Email')} <span className="text-red-500">*</span>
-                  </label>
-                  <input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="name@example.com" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t('كلمة المرور (للدخول لحسابك)', 'Account Password')} <span className="text-red-500">*</span>
-                  </label>
-                  <div className="relative">
+              {/* Optional National ID + Auto extraction */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('الرقم القومي (اختياري — 14 رقمًا)', 'National ID (Optional — 14 digits)')}
+                    </label>
                     <input
-                      required
-                      type={showPassword ? 'text' : 'password'}
-                      minLength={8}
-                      value={form.password}
-                      onChange={(e) => setForm({ ...form, password: e.target.value })}
-                      placeholder={t('8 أحرف على الأقل', 'At least 8 characters')}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl pe-10"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={form.national_id_number}
+                      onChange={(e) => handleNationalIdChange(e.target.value)}
+                      placeholder="14-digit National ID"
+                      className={`${inputCls} font-mono-num`}
+                    />
+                    {parsedNationalId.clean.length > 0 && parsedNationalId.clean.length === 14 && !parsedNationalId.isValid && (
+                      <p className="text-xs text-rose-600 mt-1">{parsedNationalId.errorAr || t('الرقم القومي غير صالح', 'Invalid National ID')}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('كلمة مرور لحسابك (اختياري 8+ أحرف)', 'Account Password (Optional 8+ chars)')}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        minLength={8}
+                        value={form.password}
+                        onChange={(e) => setForm({ ...form, password: e.target.value })}
+                        placeholder={t('للدخول لبوابة العضو عند الاعتماد', 'For Member Portal access after approval')}
+                        className={`${inputCls} pe-10`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? t('إخفاء كلمة المرور', 'Hide') : t('إظهار كلمة المرور', 'Show')}
+                        className="absolute inset-y-0 end-0 px-3 flex items-center text-slate-400 hover:text-slate-700"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('الصورة الشخصية (للكارنيه عند الاعتماد)', 'Personal Photo (Optional)')}
+                    </label>
+                    <label className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium border border-dashed border-slate-300 bg-white rounded-xl cursor-pointer hover:bg-slate-50">
+                      <Upload className="w-4 h-4 text-blue-700" />
+                      <span>
+                        {form.avatar_url
+                          ? t('تم رفع الصورة ✓', 'Uploaded ✓')
+                          : uploadingField === 'avatar_url'
+                            ? t('جارٍ الرفع...', 'Uploading...')
+                            : t('اختيار صورة شخصية', 'Choose Photo')}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'avatar_url')}
+                      />
+                    </label>
+                  </div>
+                </div>
+                {(form.avatar_url || previewUrls.avatar_url) && (
+                  <div className="flex items-center gap-3 pt-1">
+                    <img
+                      src={form.avatar_url || previewUrls.avatar_url}
+                      alt="معاينة الصورة"
+                      onClick={() => setZoomImage(form.avatar_url || previewUrls.avatar_url)}
+                      className="w-12 h-12 rounded-xl object-cover border border-slate-200 cursor-zoom-in"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? t('إخفاء كلمة المرور', 'Hide password') : t('إظهار كلمة المرور', 'Show password')}
-                      className="absolute inset-y-0 end-0 px-3 flex items-center text-slate-400 hover:text-slate-700"
+                      onClick={() => setForm((f) => ({ ...f, avatar_url: '' }))}
+                      className="text-xs text-rose-600 hover:underline"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {t('إزالة الصورة', 'Remove')}
                     </button>
                   </div>
-                </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section 2: Educational Data */}
+            <div className="space-y-4">
+              <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
+                {t('2. البيانات التعليمية والأكاديمية', '2. Educational Details')}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('رقم WhatsApp', 'WhatsApp')}</label>
-                  <input value={form.whatsapp} onChange={(e) => setForm({ ...form, whatsapp: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl font-mono-num" />
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('الجامعة / المدرسة / المعهد', 'University / School')}
+                  </label>
+                  <input
+                    value={form.university_school}
+                    onChange={(e) => setForm({ ...form, university_school: e.target.value })}
+                    placeholder={t('مثال: جامعة أسيوط / جامعة القاهرة', 'University or School name')}
+                    className={inputCls}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t('المحافظة', 'Governorate')} <span className="text-red-500">*</span>
+                    {t('السنة الدراسية / المرحلة', 'Academic Year / Stage')}
                   </label>
-                  <input required value={form.governorate} onChange={(e) => setForm({ ...form, governorate: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" placeholder={t('القاهرة، الجيزة، الإسكندرية...', 'Cairo, Giza...')} />
+                  <input
+                    value={form.academic_year}
+                    onChange={(e) => setForm({ ...form, academic_year: e.target.value })}
+                    placeholder={t('مثال: الفرقة الثالثة / خريج', 'e.g. Year 3 / Graduate')}
+                    className={inputCls}
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('المركز / المنطقة', 'District / Area')}</label>
-                  <input value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('المؤهل', 'Qualification')}</label>
+                  <select
+                    value={form.qualification}
+                    onChange={(e) => setForm({ ...form, qualification: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="طالب ثانوي / ما قبل جامعي">{t('طالب ثانوي / ما قبل جامعي', 'High School Student')}</option>
+                    <option value="طالب جامعي">{t('طالب جامعي', 'University Student')}</option>
+                    <option value="خريج / بكالوريوس أو ليسانس">{t('خريج / بكالوريوس أو ليسانس', 'Graduate / Bachelor')}</option>
+                    <option value="دراسات عليا (ماجستير / دكتوراه)">{t('دراسات عليا (ماجستير / دكتوراه)', 'Postgraduate')}</option>
+                    <option value="أخرى">{t('أخرى', 'Other')}</option>
+                  </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('الصورة الشخصية (للكارنيه)', 'Personal Photo')}</label>
-                  <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
-                    <Upload className="w-4 h-4 text-blue-700" />
-                    <span>{form.avatar_url ? t('تم رفع الصورة ✓', 'Uploaded ✓') : uploadingField === 'avatar_url' ? t('جارٍ الرفع...', 'Uploading...') : t('اختيار صورة', 'Choose Image')}</span>
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'avatar_url')} />
-                  </label>
-                  {(form.avatar_url || previewUrls.avatar_url) && (
-                    <div className="mt-2 flex items-center gap-2.5 p-2 rounded-lg bg-slate-50 border border-slate-200">
-                      <img
-                        src={form.avatar_url || previewUrls.avatar_url}
-                        alt="معاينة الصورة الشخصية"
-                        onClick={() => setZoomImage(form.avatar_url || previewUrls.avatar_url)}
-                        className="w-11 h-11 rounded-lg object-cover border border-slate-200 cursor-zoom-in"
-                      />
-                      <div className="text-[11px] flex-1 min-w-0">
-                        <p className="font-semibold text-emerald-700">{t('جاهزة للكارنيه', 'Ready for Card')}</p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setForm((f) => ({ ...f, avatar_url: '' }));
-                            setPreviewUrls((p) => { const n = { ...p }; delete n.avatar_url; return n; });
-                          }}
-                          className="text-red-600 hover:underline"
-                        >
-                          {t('إزالة الصورة', 'Remove')}
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('التخصص / الكلية', 'Major / Faculty')}</label>
+                  <input
+                    value={form.major}
+                    onChange={(e) => setForm({ ...form, major: e.target.value })}
+                    className={inputCls}
+                  />
                 </div>
               </div>
             </div>
 
-            {/* Section 2: National ID Photos */}
+            {/* Section 3: Committee Selection & Conditional Rules */}
             <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
+                {t('3. اختيار اللجنة أو الفريق التطوعي', '3. Committee or Team Selection')}
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('اللجنة أو الفريق الذي ترغب بالانضمام إليه', 'Preferred Committee / Team')} <span className="text-rose-600">*</span>
+                  </label>
+                  <select
+                    required
+                    value={form.preferred_committee_id}
+                    onChange={(e) => handleCommitteeSelect(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">{t('-- اختر اللجنة أو الفريق --', '-- Select Committee or Team --')}</option>
+                    {committees.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {t(c.name_ar, c.name_en)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('المجالات التقنية والتوعوية المهتم بها', 'Areas of Interest')}
+                  </label>
+                  <input
+                    value={form.interests}
+                    onChange={(e) => setForm({ ...form, interests: e.target.value })}
+                    placeholder={t('الأمن السيبراني، الذكاء الاصطناعي، الميديا، التنظيم...', 'Cybersecurity, AI, Media...')}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              {selectedCommittee && (
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs text-slate-700">
+                  <p className="font-bold text-slate-950">{t(selectedCommittee.name_ar, selectedCommittee.name_en)}</p>
+                  {selectedCommittee.description_ar && <p className="leading-relaxed">{t(selectedCommittee.description_ar, selectedCommittee.description_en)}</p>}
+                </div>
+              )}
+
+              {/* Condition A: Photography Committee (Giza) */}
+              {isPhotographyCommittee && (
+                <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/70 text-xs text-amber-950 flex items-start gap-2.5">
+                  <MapPin className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">{t('شرط الانضمام: محافظة الجيزة فقط', 'Photography Committee Location Requirement: Giza Only')}</p>
+                    <p className="mt-0.5">
+                      {t(
+                        'يُشترط للانضمام إلى لجنة التصوير والتوثيق الفوتوغرافي أن يكون المتقدم من محافظة الجيزة فقط لتغطية الفعاليات الميدانية.',
+                        'Applicants for the Photography Committee must reside in Giza Governorate only.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Condition B: Administrative Structure Notice */}
+              {isAdminStructureCommittee && (
+                <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/70 space-y-3 text-xs text-slate-800">
+                  <div className="flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-slate-950">{t('ضوابط التقديم على الهيكل الإداري', 'Administrative Structure Governance')}</p>
+                      <p className="text-slate-600 mt-0.5">
+                        {t(
+                          'التقديم على الهيكل الإداري لا يمنح صلاحيات إدارة أو لوحة تحكم تلقائيًا؛ بل يخضع لمقابلة ومراجعة قيادية واعتماد رسمي.',
+                          'Applying to the administrative structure does not grant automatic dashboard access; roles require leadership review and formal approval.'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      {t('الدور الإداري / التنسيقي المقترح', 'Desired Administrative Role')}
+                    </label>
+                    <input
+                      value={form.desired_admin_role}
+                      onChange={(e) => setForm({ ...form, desired_admin_role: e.target.value })}
+                      placeholder={t('مثال: منسق عمليات، مسؤول متابعة لجان، تنسيق محافظات...', 'e.g. Operations Coordinator...')}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Condition C: Training & Education Committee — Certified Trainer Proof */}
+              <div className="p-5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <GraduationCap className="w-5 h-5 text-blue-700" />
+                    <div>
+                      <p className="text-sm font-bold text-slate-950">
+                        {isTrainingCommittee
+                          ? t('شروط لجنة التدريب والتأهيل (إثبات مدرب معتمد) *', 'Training Committee: Certified Trainer Verification *')
+                          : t('هل أنت مدرب معتمد؟ (اختياري)', 'Are you a Certified Trainer? (Optional)')}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {isTrainingCommittee
+                          ? t(
+                              'يُشترط إرفاق شهادة اعتماد المدرب أو بيانات الجهة المانحة لاعتمادك ضمن هيئة التدريب.',
+                              'Attach your trainer certificate or accrediting body details for review.'
+                            )
+                          : t('إذا كانت لديك شهادة تدريب TOT أو اعتماد تدريبي، يمكنك إضافتها هنا.', 'If you hold a trainer certification, add it here.')}
+                      </p>
+                    </div>
+                  </div>
+                  {!isTrainingCommittee && (
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-blue-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.is_certified_trainer}
+                        onChange={(e) => setForm({ ...form, is_certified_trainer: e.target.checked })}
+                      />
+                      <span>{t('نعم، أنا مدرب معتمد', 'Yes, Certified Trainer')}</span>
+                    </label>
+                  )}
+                </div>
+
+                {(isTrainingCommittee || form.is_certified_trainer) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {t('الجهة المانحة للاعتماد', 'Certifying Body')} {isTrainingCommittee && <span className="text-rose-600">*</span>}
+                      </label>
+                      <input
+                        value={form.cert_issuer}
+                        onChange={(e) => setForm({ ...form, cert_issuer: e.target.value })}
+                        placeholder={t('مثال: الأكاديمية الوطنية / هيئة حكومية / TOT', 'Issuer Name')}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {t('رقم شهادة الاعتماد', 'Certificate Number')}
+                      </label>
+                      <input
+                        value={form.cert_number}
+                        onChange={(e) => setForm({ ...form, cert_number: e.target.value })}
+                        className={`${inputCls} font-mono-num`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {t('التخصص التدريبي', 'Training Specialization')}
+                      </label>
+                      <input
+                        value={form.training_specialization}
+                        onChange={(e) => setForm({ ...form, training_specialization: e.target.value })}
+                        placeholder={t('أمن سيبراني، ذكاء اصطناعي، برمجة...', 'Cybersecurity, AI...')}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {t('إرفاق شهادة الاعتماد (صورة أو PDF)', 'Trainer Certificate File')}
+                      </label>
+                      <label className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium border border-dashed border-blue-300 bg-white rounded-xl cursor-pointer hover:bg-blue-50/50">
+                        <Upload className="w-4 h-4 text-blue-700" />
+                        <span>
+                          {form.trainer_certificate_url
+                            ? t('تم رفع الشهادة ✓', 'Certificate Uploaded ✓')
+                            : uploadingField === 'trainer_certificate_url'
+                              ? t('جارٍ الرفع...', 'Uploading...')
+                              : t('رفع الشهادة', 'Upload Certificate')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*,.pdf"
+                          className="hidden"
+                          onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'trainer_certificate_url')}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section 4: Original Google Form Evaluation Questions */}
+            <div className="space-y-4">
+              <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
+                {t('4. أسئلة التعريف والدافع والتقييم', '4. Introduction, Motivation & Fit')}
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('عرّفنا بنفسك وبأبرز نقاط قوتك بإيجاز *', 'Tell us briefly about yourself *')}
+                  </label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={form.self_intro}
+                    onChange={(e) => setForm({ ...form, self_intro: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('لماذا ترغب في الانضمام إلى مبادرة جيل رقمي آمن؟ *', 'Why do you want to join Safe Digital Generation? *')}
+                  </label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={form.join_motivation}
+                    onChange={(e) => setForm({ ...form, join_motivation: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('ما رأيك في المبادرة وأنشطتها؟', 'What is your impression of the initiative?')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.initiative_impression}
+                    onChange={(e) => setForm({ ...form, initiative_impression: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('ما الذي تتوقع تعلمه واكتسابه من تجربتك معنا؟', 'What do you expect to learn?')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.learning_goals}
+                    onChange={(e) => setForm({ ...form, learning_goals: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('ما خبرتك أو معرفتك باللجنة التي اخترتها؟', 'Your experience in the selected committee')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.committee_experience}
+                    onChange={(e) => setForm({ ...form, committee_experience: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('المهارات التقنية والشخصية', 'Technical & Soft Skills')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.skills}
+                    onChange={(e) => setForm({ ...form, skills: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 5: Commitment, Teamwork & Previous Experience */}
+            <div className="space-y-4">
+              <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
+                {t('5. الالتزام والعمل الجماعي والخبرات السابقة', '5. Commitment, Teamwork & Experience')}
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('هل تستطيع الالتزام بالعمل التطوعي ومواعيد المهام؟', 'Can you commit to volunteering responsibilities?')}
+                  </label>
+                  <select
+                    value={form.can_commit}
+                    onChange={(e) => setForm({ ...form, can_commit: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="نعم، ألتزم بالكامل">{t('نعم، ألتزم بالكامل', 'Yes, fully committed')}</option>
+                    <option value="نعم، مع مراعاة أوقات الدراسة/العمل">{t('نعم، مع مراعاة أوقات الدراسة/العمل', 'Yes, around study/work hours')}</option>
+                    <option value="تطوع مرن بالمهام المحددة">{t('تطوع مرن بالمهام المحددة', 'Flexible task-based volunteering')}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('عدد الساعات المتاحة أسبوعيًا للعمل بالمبادرة', 'Weekly available hours')}
+                  </label>
+                  <select
+                    value={form.weekly_hours}
+                    onChange={(e) => setForm({ ...form, weekly_hours: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="2 - 4 ساعات أسبوعيًا">{t('2 - 4 ساعات أسبوعيًا', '2 - 4 hrs/week')}</option>
+                    <option value="5 - 10 ساعات أسبوعيًا">{t('5 - 10 ساعات أسبوعيًا', '5 - 10 hrs/week')}</option>
+                    <option value="10 - 15 ساعة أسبوعيًا">{t('10 - 15 ساعة أسبوعيًا', '10 - 15 hrs/week')}</option>
+                    <option value="أكثر من 15 ساعة أسبوعيًا">{t('أكثر من 15 ساعة أسبوعيًا', '15+ hrs/week')}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('خبراتك السابقة في كيانات أو أنشطة شبابية/تطوعية', 'Previous volunteer or student entity experience')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.prev_entity_experience}
+                    onChange={(e) => setForm({ ...form, prev_entity_experience: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('كيف تتعامل مع الخلافات أو ضغط العمل داخل الفريق؟', 'How do you handle team conflicts or work pressure?')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={form.conflict_handling}
+                    onChange={(e) => setForm({ ...form, conflict_handling: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('ما الذي يميزك عن غيرك ويجعلك إضافة حقيقية؟', 'What distinguishes you as a candidate?')}
+                  </label>
+                  <input
+                    value={form.unique_strength}
+                    onChange={(e) => setForm({ ...form, unique_strength: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('استفسارات أو ملاحظات إضافية (اختياري)', 'Inquiries or Notes (Optional)')}
+                  </label>
+                  <input
+                    value={form.inquiries}
+                    onChange={(e) => setForm({ ...form, inquiries: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 6: Optional ID & CV */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                 <h2 className="text-lg font-bold text-slate-950 font-display">
-                  {t('2. صور البطاقة الشخصية (معاينة قبل الإرسال)', '2. National ID Photos (Preview Before Submit)')}
+                  {t('6. المرفقات والمستندات (اختياري عند التقديم)', '6. Attachments & ID Verification (Optional)')}
                 </h2>
                 <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>{t('محمية ومشفرة للإدارة فقط', 'Protected')}</span>
+                  <span>{t('محمية للإدارة فقط', 'Admin protected')}</span>
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('صورة البطاقة — الوجه الأمامي *', 'National ID — Front Side *')}</label>
-                  <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('صورة البطاقة — الوجه الأمامي (اختياري)', 'National ID — Front (Optional)')}
+                  </label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
                     <Upload className="w-4 h-4 text-blue-700" />
-                    <span>{form.national_id_front_url ? t('تم رفع الوجه الأمامي ✓', 'Front Uploaded ✓') : uploadingField === 'national_id_front_url' ? t('جارٍ الرفع...', 'Uploading...') : t('رفع الوجه الأمامي', 'Upload Front')}</span>
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'national_id_front_url')} />
+                    <span>
+                      {form.national_id_front_url
+                        ? t('تم رفع الوجه الأمامي ✓', 'Uploaded ✓')
+                        : uploadingField === 'national_id_front_url'
+                          ? t('جارٍ الرفع...', 'Uploading...')
+                          : t('رفع الوجه الأمامي', 'Upload Front')}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'national_id_front_url')}
+                    />
                   </label>
                   {(form.national_id_front_url || previewUrls.national_id_front_url) && (
-                    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2 space-y-1.5">
-                      <img
-                        src={form.national_id_front_url || previewUrls.national_id_front_url}
-                        alt="معاينة الوجه الأمامي للبطاقة"
-                        onClick={() => setZoomImage(form.national_id_front_url || previewUrls.national_id_front_url)}
-                        className="h-28 w-full object-cover rounded-lg border border-slate-200 cursor-zoom-in"
-                      />
-                      <div className="flex items-center justify-between text-[11px] px-1">
-                        <span className="text-emerald-700 font-semibold">{t('اضغط للتكبير والمعاينة', 'Click to inspect')}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setForm((f) => ({ ...f, national_id_front_url: '' }));
-                            setPreviewUrls((p) => { const n = { ...p }; delete n.national_id_front_url; return n; });
-                          }}
-                          className="text-red-600 hover:underline"
-                        >
-                          {t('حذف', 'Remove')}
-                        </button>
-                      </div>
-                    </div>
+                    <img
+                      src={form.national_id_front_url || previewUrls.national_id_front_url}
+                      alt="معاينة الوجه الأمامي"
+                      onClick={() => setZoomImage(form.national_id_front_url || previewUrls.national_id_front_url)}
+                      className="mt-2 h-24 w-full object-cover rounded-lg border border-slate-200 cursor-zoom-in"
+                    />
                   )}
                 </div>
+
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('صورة البطاقة — الوجه الخلفي *', 'National ID — Back Side *')}</label>
-                  <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('صورة البطاقة — الوجه الخلفي (اختياري)', 'National ID — Back (Optional)')}
+                  </label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
                     <Upload className="w-4 h-4 text-blue-700" />
-                    <span>{form.national_id_back_url ? t('تم رفع الوجه الخلفي ✓', 'Back Uploaded ✓') : uploadingField === 'national_id_back_url' ? t('جارٍ الرفع...', 'Uploading...') : t('رفع الوجه الخلفي', 'Upload Back')}</span>
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'national_id_back_url')} />
+                    <span>
+                      {form.national_id_back_url
+                        ? t('تم رفع الوجه الخلفي ✓', 'Uploaded ✓')
+                        : uploadingField === 'national_id_back_url'
+                          ? t('جارٍ الرفع...', 'Uploading...')
+                          : t('رفع الوجه الخلفي', 'Upload Back')}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'national_id_back_url')}
+                    />
                   </label>
                   {(form.national_id_back_url || previewUrls.national_id_back_url) && (
-                    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2 space-y-1.5">
-                      <img
-                        src={form.national_id_back_url || previewUrls.national_id_back_url}
-                        alt="معاينة الوجه الخلفي للبطاقة"
-                        onClick={() => setZoomImage(form.national_id_back_url || previewUrls.national_id_back_url)}
-                        className="h-28 w-full object-cover rounded-lg border border-slate-200 cursor-zoom-in"
-                      />
-                      <div className="flex items-center justify-between text-[11px] px-1">
-                        <span className="text-emerald-700 font-semibold">{t('اضغط للتكبير والمعاينة', 'Click to inspect')}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setForm((f) => ({ ...f, national_id_back_url: '' }));
-                            setPreviewUrls((p) => { const n = { ...p }; delete n.national_id_back_url; return n; });
-                          }}
-                          className="text-red-600 hover:underline"
-                        >
-                          {t('حذف', 'Remove')}
-                        </button>
-                      </div>
-                    </div>
+                    <img
+                      src={form.national_id_back_url || previewUrls.national_id_back_url}
+                      alt="معاينة الوجه الخلفي"
+                      onClick={() => setZoomImage(form.national_id_back_url || previewUrls.national_id_back_url)}
+                      className="mt-2 h-24 w-full object-cover rounded-lg border border-slate-200 cursor-zoom-in"
+                    />
                   )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('السيرة الذاتية (PDF اختياري)', 'CV / Resume (Optional PDF)')}
+                  </label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
+                    <Upload className="w-4 h-4 text-blue-700" />
+                    <span>{form.cv_url ? t('تم إرفاق السيرة الذاتية ✓', 'CV Attached ✓') : t('رفع ملف PDF', 'Upload PDF')}</span>
+                    <input type="file" accept=".pdf" className="hidden" onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'cv_url')} />
+                  </label>
                 </div>
               </div>
             </div>
@@ -614,87 +1197,11 @@ export const JoinPage: React.FC = () => {
               </div>
             )}
 
-            {/* Section 3: Education */}
-            <div className="space-y-4">
-              <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
-                {t('3. البيانات التعليمية', '3. Educational Details')}
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('المؤهل', 'Qualification')}</label>
-                  <input value={form.qualification} onChange={(e) => setForm({ ...form, qualification: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('جهة الدراسة (الجامعة / المدرسة)', 'University / School')}</label>
-                  <input value={form.university_school} onChange={(e) => setForm({ ...form, university_school: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('التخصص', 'Major')}</label>
-                  <input value={form.major} onChange={(e) => setForm({ ...form, major: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('سنة الدراسة أو التخرج', 'Study / Graduation Year')}</label>
-                  <input value={form.graduation_year} onChange={(e) => setForm({ ...form, graduation_year: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-              </div>
-            </div>
-
-            {/* Section 4: Volunteering */}
-            <div className="space-y-4">
-              <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
-                {t('4. بيانات التطوع واللجنة المرغوبة', '4. Volunteering & Committee')}
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('اللجنة المرغوبة *', 'Preferred Committee *')}</label>
-                  <select
-                    required
-                    value={form.preferred_committee_id}
-                    onChange={(e) => setForm({ ...form, preferred_committee_id: e.target.value })}
-                    className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl"
-                  >
-                    <option value="">{t('-- اختر اللجنة --', '-- Select Committee --')}</option>
-                    {committees.map((c) => (
-                      <option key={c.id} value={c.id}>{t(c.name_ar, c.name_en)}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('أوقات التفرغ', 'Availability')}</label>
-                  <input value={form.availability} onChange={(e) => setForm({ ...form, availability: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('المهارات', 'Skills')}</label>
-                  <textarea rows={2} value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('الخبرات السابقة', 'Previous Experience')}</label>
-                  <textarea rows={2} value={form.experiences} onChange={(e) => setForm({ ...form, experiences: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('المجالات المهتم بها', 'Areas of Interest')}</label>
-                  <input value={form.interests} onChange={(e) => setForm({ ...form, interests: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" placeholder={t('الأمن السيبراني، البرمجة، الميديا...', 'Cybersecurity, Coding...')} />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('السيرة الذاتية (PDF اختياري)', 'CV / Resume (Optional PDF)')}</label>
-                  <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium border border-dashed border-slate-300 rounded-xl cursor-pointer hover:bg-slate-50">
-                    <Upload className="w-4 h-4 text-blue-700" />
-                    <span>{form.cv_url ? t('تم إرفاق السيرة الذاتية ✓', 'CV Attached ✓') : t('رفع ملف PDF', 'Upload PDF')}</span>
-                    <input type="file" accept=".pdf" className="hidden" onChange={(e) => e.target.files?.[0] && uploadFile(e.target.files[0], 'cv_url')} />
-                  </label>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t('سبب الرغبة في الانضمام للمبادرة *', 'Why do you want to join? *')}</label>
-                  <textarea rows={3} required value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
-                </div>
-              </div>
-            </div>
-
-            {/* Section 5: Admin-Managed Dynamic Join Questions */}
+            {/* Section 7: Dynamic Join Questions */}
             {joinQuestions.length > 0 && (
               <div className="space-y-4">
                 <h2 className="text-lg font-bold text-slate-950 font-display border-b border-slate-200 pb-2">
-                  {t('5. أسئلة التقييم الإضافية', '5. Additional Evaluation Questions')}
+                  {t('7. أسئلة التقييم الإضافية من الإدارة', '7. Additional Evaluation Questions')}
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {joinQuestions.map((q) => {
@@ -718,18 +1225,20 @@ export const JoinPage: React.FC = () => {
                             required={Boolean(q.is_required)}
                             value={val}
                             onChange={(e) => setCustomAnswers({ ...customAnswers, [qKey]: e.target.value })}
-                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                            className={inputCls}
                           />
                         ) : q.field_type === 'select' ? (
                           <select
                             required={Boolean(q.is_required)}
                             value={val}
                             onChange={(e) => setCustomAnswers({ ...customAnswers, [qKey]: e.target.value })}
-                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                            className={inputCls}
                           >
                             <option value="">{t('-- اختر إجابة --', '-- Select --')}</option>
                             {opts.map((opt, idx) => (
-                              <option key={idx} value={opt}>{opt}</option>
+                              <option key={idx} value={opt}>
+                                {opt}
+                              </option>
                             ))}
                           </select>
                         ) : q.field_type === 'yes_no' ? (
@@ -737,7 +1246,7 @@ export const JoinPage: React.FC = () => {
                             required={Boolean(q.is_required)}
                             value={val}
                             onChange={(e) => setCustomAnswers({ ...customAnswers, [qKey]: e.target.value })}
-                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                            className={inputCls}
                           >
                             <option value="">{t('-- اختر --', '-- Choose --')}</option>
                             <option value="نعم">{t('نعم', 'Yes')}</option>
@@ -764,7 +1273,7 @@ export const JoinPage: React.FC = () => {
                             required={Boolean(q.is_required)}
                             value={val}
                             onChange={(e) => setCustomAnswers({ ...customAnswers, [qKey]: e.target.value })}
-                            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                            className={inputCls}
                           />
                         )}
                       </div>
@@ -774,14 +1283,22 @@ export const JoinPage: React.FC = () => {
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting || Boolean(uploadingField)}
-              className="w-full sm:w-auto px-8 py-3 text-sm font-semibold text-white rounded-xl transition-colors disabled:opacity-50"
-              style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
-            >
-              {submitting ? t('جارٍ إرسال الطلب وإصدار الكارنيه...', 'Submitting...') : t('إرسال طلب العضوية وإصدار الكارنيه', 'Submit Application & Get Card')}
-            </button>
+            <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-xs text-slate-500">
+                {t(
+                  'بإرسال الطلب، أنت تقرّ بصحة البيانات وتخضع طلبات الانضمام لاعتماد الإدارة المختصة قبل إصدار العضوية.',
+                  'By submitting, you confirm all details are accurate and understand admission requires official review.'
+                )}
+              </p>
+              <button
+                type="submit"
+                disabled={submitting || Boolean(uploadingField)}
+                className="px-8 py-3 text-sm font-semibold text-white rounded-xl transition-colors disabled:opacity-50 shrink-0"
+                style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
+              >
+                {submitting ? t('جارٍ إرسال الطلب...', 'Submitting...') : t('إرسال طلب الانضمام للمراجعة', 'Submit Application for Review')}
+              </button>
+            </div>
           </form>
         )}
       </div>
@@ -956,7 +1473,7 @@ export const ContactPage: React.FC = () => {
                 onClick={() => trackEvent('outbound_click', { label: 'contact_facebook' })}
                 className="flex items-center justify-between p-3 rounded-xl border border-slate-200 hover:border-blue-400"
               >
-                <span>Facebook — جيل رقمي آمن</span>
+                <span>Facebook — مبادرة جيل رقمي آمن</span>
                 <ExternalLink className="w-4 h-4 text-blue-700" />
               </a>
               <a

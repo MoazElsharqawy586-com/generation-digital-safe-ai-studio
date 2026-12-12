@@ -735,7 +735,7 @@ router.post('/auth/register', rateLimit('lms_register', 10, 15 * 60 * 1000), asy
     actionUrl: '/training'
   });
 
-  logSystemAudit(email, 'lms_student_register', 'lms_trainee', created.traineeId, {
+  logSystemAudit('lms_student_register', 'lms_trainee', created.traineeId, email, {
     linkedMemberNumber: linkedMember?.member_number || null
   });
 
@@ -1880,4 +1880,74 @@ router.post('/student/profile/link-member', requireAuth, (req: AuthedRequest, re
   res.json({ success: true, trainee: getEnrichedTrainee(req.user!.userId), message: `تم ربط حسابك بعضوية المبادرة رقم ${member.member_number} بنجاح ✓` });
 });
 
+// ============================================================================
+// 8. COURSE EVALUATIONS (PUBLIC SUMMARY + ENROLLED TRAINEE RATING)
+// ============================================================================
+
+router.get('/public/courses/:id/evaluations', (req: Request, res: Response) => {
+  const courseId = Number(req.params.id);
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    res.status(400).json({ error: 'معرف الدورة غير صالح' });
+    return;
+  }
+  const summary = db
+    .prepare(
+      `SELECT COUNT(*) as total_count,
+              ROUND(COALESCE(AVG(rating), 0), 1) as avg_rating,
+              ROUND(COALESCE(AVG(instructor_rating), 0), 1) as avg_instructor_rating,
+              ROUND(COALESCE(AVG(content_rating), 0), 1) as avg_content_rating
+       FROM lms_course_evaluations
+       WHERE course_id = ?`
+    )
+    .get(courseId) as any;
+
+  const reviews = db
+    .prepare(
+      `SELECT e.id, e.rating, e.instructor_rating, e.content_rating, e.feedback_ar, e.created_at,
+              t.full_name as trainee_name, t.avatar_url
+       FROM lms_course_evaluations e
+       JOIN lms_trainees t ON t.id = e.trainee_id
+       WHERE e.course_id = ?
+       ORDER BY e.created_at DESC
+       LIMIT 30`
+    )
+    .all(courseId);
+
+  res.json({ summary, reviews });
+});
+
+router.post('/student/courses/:id/evaluate', requireAuth, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.id);
+  const trainee = ensureTraineeForUser(req.user!.userId);
+  if (!trainee) {
+    res.status(404).json({ error: 'ملف المتدرب غير موجود' });
+    return;
+  }
+  const enrolled = db
+    .prepare(`SELECT id FROM lms_enrollments WHERE course_id = ? AND trainee_id = ? LIMIT 1`)
+    .get(courseId, trainee.id);
+  if (!enrolled) {
+    res.status(403).json({ error: 'يمكن فقط للمتدربين المسجلين في الدورة إرسال التقييم' });
+    return;
+  }
+  const rating = Math.min(5, Math.max(1, Number(req.body?.rating || 5)));
+  const instructorRating = Math.min(5, Math.max(1, Number(req.body?.instructor_rating || rating)));
+  const contentRating = Math.min(5, Math.max(1, Number(req.body?.content_rating || rating)));
+  const feedbackAr = String(req.body?.feedback_ar || '').trim().slice(0, 1000);
+
+  db.prepare(
+    `INSERT INTO lms_course_evaluations (course_id, trainee_id, user_id, rating, instructor_rating, content_rating, feedback_ar)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(course_id, trainee_id) DO UPDATE SET
+       rating = excluded.rating,
+       instructor_rating = excluded.instructor_rating,
+       content_rating = excluded.content_rating,
+       feedback_ar = excluded.feedback_ar,
+       created_at = datetime('now')`
+  ).run(courseId, trainee.id, req.user!.userId, rating, instructorRating, contentRating, feedbackAr);
+
+  res.json({ success: true, message: 'تم حفظ تقييمك للدورة التدريبية بنجاح ✓' });
+});
+
 export default router;
+

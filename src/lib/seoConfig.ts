@@ -17,13 +17,15 @@ export const DEFAULT_HOME_SEO_DESC =
   'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع.';
 
 export const DEFAULT_KEYWORDS_AR =
-  'مبادرة جيل رقمي آمن, جيل رقمي آمن, SAFE DIGITAL GENERATION, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي, السلامة الرقمية, الثقافة الرقمية, تمكين الشباب رقمياً, التدريب على التكنولوجيا والذكاء الاصطناعي, مبادرات التوعية الرقمية في مصر';
+  'مبادرة جيل رقمي آمن, SAFE DIGITAL GENERATION, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي, السلامة الرقمية, الثقافة الرقمية, تمكين الشباب رقمياً, التدريب على التكنولوجيا والذكاء الاصطناعي, مبادرات التوعية الرقمية في مصر';
 
 export function buildRouteSeoMap(settings: Record<string, string>): Record<string, RouteSeoMeta> {
-  const siteShort = settings.site_name_ar || 'جيل رقمي آمن';
+  const siteShort = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+  const siteBrand = siteShort.startsWith('مبادرة') ? siteShort : `مبادرة ${siteShort}`;
   const baseTitle =
     settings.seo_title &&
-    settings.seo_title !== 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION'
+    settings.seo_title !== 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION' &&
+    settings.seo_title !== 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION'
       ? settings.seo_title
       : DEFAULT_HOME_SEO_TITLE;
 
@@ -47,20 +49,20 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Home'
     },
     '/about': {
-      titleAr: `من نحن والرؤية والمظلة الرسمية | مبادرة ${siteShort}`,
+      titleAr: `من نحن والرؤية والمظلة الرسمية | ${siteBrand}`,
       titleEn: 'About Us, Vision & Official Umbrella | Safe Digital Generation',
       descAr:
         'تعرف على مبادرة جيل رقمي آمن في مصر، رؤيتها ورسالتها نحو فضاء رقمي آمن للجميع، ومظلتها الرسمية تحت الاتحاد النوعي حكاية وطن المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.',
       descEn:
         'Learn about Safe Digital Generation initiative in Egypt, its vision, mission, and official umbrella under Hikayat Watan Union (Reg. 1279/2025, Ministry of Social Solidarity).',
       keywordsAr:
-        'من نحن جيل رقمي آمن, مبادرة جيل رقمي آمن مصر, الاتحاد النوعي حكاية وطن 1279 لسنة 2025, وزارة التضامن الاجتماعي, نحو فضاء رقمي آمن للجميع',
+        'من نحن مبادرة جيل رقمي آمن, مبادرة جيل رقمي آمن مصر, الاتحاد النوعي حكاية وطن 1279 لسنة 2025, وزارة التضامن الاجتماعي, نحو فضاء رقمي آمن للجميع',
       schemaType: 'AboutPage',
       breadcrumbLabelAr: 'من نحن والرؤية',
       breadcrumbLabelEn: 'About Us'
     },
     '/goals': {
-      titleAr: `أهداف مبادرة ${siteShort} الاستراتيجية | 12 هدفاً للتمكين والأمن الرقمي`,
+      titleAr: `أهداف ${siteBrand} الاستراتيجية | 12 هدفاً للتمكين والأمن الرقمي`,
       titleEn: 'Strategic Goals | Safe Digital Generation Initiative',
       descAr:
         'استعرض الأهداف الاثني عشر لمبادرة جيل رقمي آمن في مصر لنشر الثقافة الرقمية والأمن السيبراني ومكافحة العنف الرقمي وتأهيل الشباب في البرمجة والذكاء الاصطناعي.',
@@ -73,20 +75,20 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Initiative Goals'
     },
     '/leadership': {
-      titleAr: `القيادات والهيكل التنظيمي | مبادرة ${siteShort}`,
+      titleAr: `القيادات والهيكل التنظيمي | ${siteBrand}`,
       titleEn: 'Leadership & Organizational Structure | Safe Digital Generation',
       descAr:
         'تعرف على رئيس وقيادات مبادرة جيل رقمي آمن، مجلس الإدارة، منسقي المحافظات، ورؤساء اللجان التخصصية المسؤولة عن تنفيذ أنشطة التوعية والتدريب في مصر.',
       descEn:
         'Meet the president, vice presidents, board members, and specialized committee heads of Safe Digital Generation initiative.',
       keywordsAr:
-        'قيادات مبادرة جيل رقمي آمن, الهيكل التنظيمي جيل رقمي آمن, قيادات التوعية الرقمية في مصر, رؤساء اللجان',
+        'قيادات مبادرة جيل رقمي آمن, الهيكل التنظيمي مبادرة جيل رقمي آمن, قيادات التوعية الرقمية في مصر, رؤساء اللجان',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'القيادات والهيكل التنظيمي',
       breadcrumbLabelEn: 'Leadership'
     },
     '/committees': {
-      titleAr: `اللجان المتخصصة التسع | مبادرة ${siteShort}`,
+      titleAr: `اللجان المتخصصة التسع | ${siteBrand}`,
       titleEn: 'Nine Specialized Committees | Safe Digital Generation',
       descAr:
         'اكتشف اللجان المتخصصة في مبادرة جيل رقمي آمن: الأمن السيبراني، التكنولوجيا والبرمجة، التدريب، الموارد البشرية، الإعلام، العلاقات العامة، والتنظيم بالمحافظات.',
@@ -99,7 +101,7 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Committees'
     },
     '/events': {
-      titleAr: `الأنشطة والفعاليات والندوات | مبادرة ${siteShort}`,
+      titleAr: `الأنشطة والفعاليات والندوات | ${siteBrand}`,
       titleEn: 'Events, Workshops & Seminars | Safe Digital Generation',
       descAr:
         'جدول الندوات التوعوية، ورش العمل الميدانية والأونلاين، والمؤتمرات والحملات التي تنظمها مبادرة جيل رقمي آمن في الجامعات ومراكز الشباب بمصر.',
@@ -112,85 +114,85 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Events & Activities'
     },
     '/news-and-events': {
-      titleAr: `الأخبار والأنشطة والفعاليات | مبادرة ${siteShort}`,
+      titleAr: `الأخبار والأنشطة والفعاليات | ${siteBrand}`,
       titleEn: 'News, Activities & Events | Safe Digital Generation',
       descAr:
         'بوابة المركز الإعلامي الموحدة لمتابعة أخبار مبادرة جيل رقمي آمن وبياناتها الرسمية إلى جانب جدول الندوات وورش العمل القادمة والتسجيل فيها.',
       descEn:
         'Unified hub for Safe Digital Generation news, press releases, and upcoming awareness events and workshops.',
       keywordsAr:
-        'أخبار وفعاليات جيل رقمي آمن, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي',
+        'أخبار وفعاليات مبادرة جيل رقمي آمن, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'الأخبار والفعاليات',
       breadcrumbLabelEn: 'News & Events'
     },
     '/trainings': {
-      titleAr: `البرامج التدريبية في التكنولوجيا والذكاء الاصطناعي والأمن الرقمي | ${siteShort}`,
+      titleAr: `البرامج التدريبية في التكنولوجيا والذكاء الاصطناعي والأمن الرقمي | ${siteBrand}`,
       titleEn: 'Training Programs in Tech, AI & Cybersecurity | Safe Digital Generation',
       descAr:
         'برامج ومسارات تدريبية مجانية لشباب مصر في الأمن السيبراني، البرمجة، الذكاء الاصطناعي، التصميم والميديا، والسلامة الرقمية من مبادرة جيل رقمي آمن.',
       descEn:
         'Free youth training programs in cybersecurity, programming, AI, design, and digital safety by Safe Digital Generation.',
       keywordsAr:
-        'التدريب على التكنولوجيا والذكاء الاصطناعي, دورات الأمن السيبراني للشباب, دورات البرمجة جيل رقمي آمن, تمكين الشباب رقمياً',
+        'التدريب على التكنولوجيا والذكاء الاصطناعي, دورات الأمن السيبراني للشباب, دورات البرمجة مبادرة جيل رقمي آمن, تمكين الشباب رقمياً',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'البرامج التدريبية',
       breadcrumbLabelEn: 'Training Programs'
     },
     '/news': {
-      titleAr: `الأخبار والبيانات الإعلامية الرسمية | مبادرة ${siteShort}`,
+      titleAr: `الأخبار والبيانات الإعلامية الرسمية | ${siteBrand}`,
       titleEn: 'Official News & Press Releases | Safe Digital Generation',
       descAr:
         'المركز الإعلامي لمبادرة جيل رقمي آمن: تابع أحدث الأخبار، البيانات الرسمية، التقارير الميدانية، وإنجازات المبادرة في التوعية الرقمية وتدريب الشباب.',
       descEn:
         'Official newsroom and press releases of Safe Digital Generation initiative covering youth tech training and digital safety.',
       keywordsAr:
-        'أخبار مبادرة جيل رقمي آمن, بيانات جيل رقمي آمن, التوعية الرقمية في مصر, SAFE DIGITAL GENERATION news',
+        'أخبار مبادرة جيل رقمي آمن, بيانات مبادرة جيل رقمي آمن, التوعية الرقمية في مصر, SAFE DIGITAL GENERATION news',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'الأخبار والبيانات',
       breadcrumbLabelEn: 'News'
     },
     '/projects': {
-      titleAr: `المبادرات والمشروعات المجتمعية والرقمية | ${siteShort}`,
+      titleAr: `المبادرات والمشروعات المجتمعية والرقمية | ${siteBrand}`,
       titleEn: 'Community & Digital Projects | Safe Digital Generation',
       descAr:
         'تعرف على المشروعات والحملات الميدانية التي تنفذها مبادرة جيل رقمي آمن في المدارس والجامعات ومراكز الشباب لنشر السلامة الرقمية ومكافحة الابتزاز الإلكتروني.',
       descEn:
         'Community projects and digital safety campaigns led by Safe Digital Generation across schools, universities, and youth centers.',
       keywordsAr:
-        'مشروعات جيل رقمي آمن, مبادرات التوعية الرقمية في مصر, السلامة الرقمية للطلاب, مكافحة العنف الرقمي',
+        'مشروعات مبادرة جيل رقمي آمن, مبادرات التوعية الرقمية في مصر, السلامة الرقمية للطلاب, مكافحة العنف الرقمي',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'المبادرات والمشروعات',
       breadcrumbLabelEn: 'Projects'
     },
     '/gallery': {
-      titleAr: `معرض الصور والفيديوهات التوثيقي | مبادرة ${siteShort}`,
+      titleAr: `معرض الصور والفيديوهات التوثيقي | ${siteBrand}`,
       titleEn: 'Photo & Video Gallery | Safe Digital Generation',
       descAr:
         'الأرشيف البصري لندوات التوعية الرقمية، ورش البرمجة والأمن السيبراني، والمشاركات المجتمعية لمبادرة جيل رقمي آمن في مختلف المحافظات.',
       descEn:
         'Visual documentation and media gallery of Safe Digital Generation seminars, workshops, and community engagements.',
       keywordsAr:
-        'صور فعاليات جيل رقمي آمن, معرض مبادرة جيل رقمي آمن, ورش التوعية الرقمية مصر',
+        'صور فعاليات مبادرة جيل رقمي آمن, معرض مبادرة جيل رقمي آمن, ورش التوعية الرقمية مصر',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'معرض الصور والفيديوهات',
       breadcrumbLabelEn: 'Media Gallery'
     },
     '/join': {
-      titleAr: `انضم إلى مبادرة ${siteShort} | استمارة العضوية والتطوع والكارنيه الإلكتروني`,
+      titleAr: `انضم إلى ${siteBrand} | استمارة العضوية والتطوع والكارنيه الإلكتروني`,
       titleEn: 'Join Safe Digital Generation | Membership & Volunteering Form',
       descAr:
         'سجل الآن للانضمام والتطوع في لجان مبادرة جيل رقمي آمن في مصر، اختر تخصصك التقني أو التوعوي واحصل على رقم العضوية والكارنيه الإلكتروني الرسمي.',
       descEn:
         'Apply online to join and volunteer with Safe Digital Generation committees across Egypt and receive your electronic membership card.',
       keywordsAr:
-        'انضم إلى مبادرة جيل رقمي آمن, التطوع في جيل رقمي آمن, عضوية مبادرة جيل رقمي آمن مصر, كارنيه جيل رقمي آمن',
+        'انضم إلى مبادرة جيل رقمي آمن, التطوع في مبادرة جيل رقمي آمن, عضوية مبادرة جيل رقمي آمن مصر, كارنيه مبادرة جيل رقمي آمن',
       schemaType: 'WebPage',
       breadcrumbLabelAr: 'انضم إلى المبادرة',
       breadcrumbLabelEn: 'Join Initiative'
     },
     '/partners': {
-      titleAr: `الشركاء والمظلة الرسمية | مبادرة ${siteShort}`,
+      titleAr: `الشركاء والمظلة الرسمية | ${siteBrand}`,
       titleEn: 'Partners & Official Umbrella | Safe Digital Generation',
       descAr:
         'الجهات الرسمية والشركاء والداعمون لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.',
@@ -203,46 +205,46 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Partners'
     },
     '/library': {
-      titleAr: `المكتبة الرقمية وأدلة السلامة والأمن السيبراني | ${siteShort}`,
+      titleAr: `المكتبة الرقمية وأدلة السلامة والأمن السيبراني | ${siteBrand}`,
       titleEn: 'Digital Library & Cybersecurity Guides | Safe Digital Generation',
       descAr:
         'حمّل أدلة السلامة الرقمية، حقائب التوعية بمكافحة التنمر والابتزاز الإلكتروني، ومصادر تعلم البرمجة والذكاء الاصطناعي من المكتبة الرقمية لمبادرة جيل رقمي آمن.',
       descEn:
         'Download digital safety guides, anti-cyberbullying kits, and tech learning resources from Safe Digital Generation library.',
       keywordsAr:
-        'المكتبة الرقمية جيل رقمي آمن, أدلة السلامة الرقمية, الثقافة الرقمية, كتب الأمن الرقمي للشباب',
+        'المكتبة الرقمية مبادرة جيل رقمي آمن, أدلة السلامة الرقمية, الثقافة الرقمية, كتب الأمن الرقمي للشباب',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'المكتبة الرقمية',
       breadcrumbLabelEn: 'Digital Library'
     },
     '/contact': {
-      titleAr: `تواصل معنا | الإدارة الرسمية لمبادرة ${siteShort}`,
+      titleAr: `تواصل معنا | الإدارة الرسمية لـ ${siteBrand}`,
       titleEn: 'Contact Us | Safe Digital Generation Official Channels',
       descAr:
         'تواصل مع إدارة مبادرة جيل رقمي آمن عبر البريد الرسمي أو واتساب أو نموذج المراسلة للاستفسارات والتعاون المؤسسي والفعاليات التدريبية في مصر.',
       descEn:
         'Contact Safe Digital Generation administration via email, WhatsApp, or contact form for inquiries and institutional partnerships.',
       keywordsAr:
-        'تواصل مع مبادرة جيل رقمي آمن, بريد جيل رقمي آمن, رقم مبادرة جيل رقمي آمن, شراكات التوعية الرقمية',
+        'تواصل مع مبادرة جيل رقمي آمن, بريد مبادرة جيل رقمي آمن, رقم مبادرة جيل رقمي آمن, شراكات التوعية الرقمية',
       schemaType: 'ContactPage',
       breadcrumbLabelAr: 'تواصل معنا',
       breadcrumbLabelEn: 'Contact Us'
     },
     '/verify': {
-      titleAr: `التحقق من الكارنيه الإلكتروني والشهادات المعتمدة | ${siteShort}`,
+      titleAr: `التحقق من الكارنيه الإلكتروني والشهادات المعتمدة | ${siteBrand}`,
       titleEn: 'Verify Electronic Card & Certificates | Safe Digital Generation',
       descAr:
         'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية وشهادات التدريب الصادرة عن مبادرة جيل رقمي آمن باستخدام رقم العضوية أو رمز QR.',
       descEn:
         'Instant digital verification portal for Safe Digital Generation membership cards and training certificates.',
       keywordsAr:
-        'التحقق من كارنيه جيل رقمي آمن, التحقق من شهادات جيل رقمي آمن, بوابة التوثيق الرقمي',
+        'التحقق من كارنيه مبادرة جيل رقمي آمن, التحقق من شهادات مبادرة جيل رقمي آمن, بوابة التوثيق الرقمي',
       schemaType: 'WebPage',
       breadcrumbLabelAr: 'التحقق من الكارنيه والشهادات',
       breadcrumbLabelEn: 'Verify Card & Certificate'
     },
     '/member': {
-      titleAr: `بوابة العضو والكارنيه الإلكتروني | ${siteShort}`,
+      titleAr: `بوابة العضو والكارنيه الإلكتروني | ${siteBrand}`,
       titleEn: 'Member Portal | Safe Digital Generation',
       descAr: baseDesc,
       descEn: baseDesc,
@@ -253,7 +255,7 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       noindex: true
     },
     '/admin': {
-      titleAr: `لوحة الإدارة | ${siteShort}`,
+      titleAr: `لوحة الإدارة | ${siteBrand}`,
       titleEn: 'Admin Dashboard | Safe Digital Generation',
       descAr: baseDesc,
       descEn: baseDesc,
@@ -264,7 +266,7 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       noindex: true
     },
     '/dashboard': {
-      titleAr: `لوحة التحكم | ${siteShort}`,
+      titleAr: `لوحة التحكم | ${siteBrand}`,
       titleEn: 'Dashboard | Safe Digital Generation',
       descAr: baseDesc,
       descEn: baseDesc,
@@ -275,7 +277,7 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       noindex: true
     },
     '/login': {
-      titleAr: `تسجيل الدخول | ${siteShort}`,
+      titleAr: `تسجيل الدخول | ${siteBrand}`,
       titleEn: 'Login | Safe Digital Generation',
       descAr: baseDesc,
       descEn: baseDesc,

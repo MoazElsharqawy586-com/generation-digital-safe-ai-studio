@@ -338,7 +338,7 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
     val !== undefined && val !== null ? val.trim() : fallback;
 
   // Customizable texts from Card Designer (preserving empty "" when intentionally deleted)
-  const headerTitleAr = pickText(design.header_title_ar, 'جيل رقمي آمن');
+  const headerTitleAr = pickText(design.header_title_ar, 'مبادرة جيل رقمي آمن');
   const headerTitleEn = pickText(design.header_title_en, 'SAFE DIGITAL GENERATION');
   const headerSubtitleAr = pickText(design.header_subtitle_ar, 'معًا لمستقبل رقمي آمن');
   const cardBadgeAr = pickText(design.card_badge_ar, 'كارنيه عضوية');

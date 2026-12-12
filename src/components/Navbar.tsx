@@ -8,7 +8,7 @@ export const Navbar: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
 
-  const brandName = t(settings.site_name_ar || 'جيل رقمي آمن', settings.site_name_en || 'SAFE DIGITAL GENERATION');
+  const brandName = t(settings.site_name_ar || 'مبادرة جيل رقمي آمن', settings.site_name_en || 'SAFE DIGITAL GENERATION');
   const logoUrl = settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
 
   const navGroups = [
@@ -16,30 +16,35 @@ export const Navbar: React.FC = () => {
       id: 'about',
       label: t('عن المبادرة', 'Initiative'),
       items: [
-        { label: t('من نحن', 'About Us'), path: '/about' },
-        { label: t('أهداف المبادرة', 'Our Goals'), path: '/goals' },
+        { label: t('من نحن والرؤية', 'About & Vision'), path: '/about' },
+        { label: t('أهداف المبادرة', 'Strategic Goals'), path: '/goals' },
+        { label: t('الهيكل التنظيمي', 'Org Structure'), path: '/org-structure' },
         { label: t('قيادات المبادرة', 'Leadership'), path: '/leadership' },
-        { label: t('اللجان المتخصصة', 'Committees'), path: '/committees' }
+        { label: t('اللجان وفرق العمل (13)', 'Committees & Teams (13)'), path: '/committees' }
       ]
     },
     {
       id: 'programs',
-      label: t('البرامج والتدريب', 'Programs'),
+      label: t('التدريب والبرامج', 'Training'),
       items: [
+        { label: t('أكاديمية التدريب والدورات', 'Training Academy'), path: '/courses' },
+        { label: t('بوابة المتدرب', 'Trainee Portal'), path: '/student-portal' },
+        { label: t('البرامج التدريبية المباشرة', 'Training Tracks'), path: '/trainings' },
         { label: t('الأنشطة والفعاليات', 'Events & Activities'), path: '/events' },
-        { label: t('البرامج التدريبية', 'Training Tracks'), path: '/trainings' },
-        { label: t('المبادرات والمشروعات', 'Projects'), path: '/projects' }
+        { label: t('المبادرات والمشروعات', 'Projects'), path: '/projects' },
+        { label: t('الاستعلام عن طلب التدريب', 'Track Training App'), path: '/registration-status' },
+        { label: t('التحقق من الشهادات', 'Verify Certificate'), path: '/verify-certificate' }
       ]
     },
     {
       id: 'media',
-      label: t('المركز الإعلامي', 'Media'),
+      label: t('الإعلام والشركاء', 'Media'),
       items: [
-        { label: t('الأخبار والأنشطة والفعاليات', 'News & Events'), path: '/news-and-events' },
+        { label: t('الأخبار والفعاليات', 'News & Events'), path: '/news-and-events' },
         { label: t('الأخبار والبيانات', 'News'), path: '/news' },
         { label: t('معرض الصور والفيديو', 'Gallery'), path: '/gallery' },
         { label: t('المكتبة الرقمية', 'Digital Library'), path: '/library' },
-        { label: t('شركاء المبادرة', 'Partners'), path: '/partners' }
+        { label: t('شركاء النجاح والمظلة الرسمية', 'Partners'), path: '/partners' }
       ]
     }
   ];
@@ -52,19 +57,19 @@ export const Navbar: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
         {/* Zone 1: Single-line Brand */}
         <button
           type="button"
           onClick={() => handleLink('/')}
-          className="flex items-center gap-2.5 text-slate-900 font-display font-bold text-base sm:text-lg tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+          className="flex items-center gap-2.5 text-slate-950 font-display font-bold text-base sm:text-lg tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 rounded-lg"
         >
           <SafeImage src={logoUrl} alt={brandName} className="w-9 h-9 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0" />
           <span>{brandName}</span>
         </button>
 
-        {/* Zone 2: Clean Navigation */}
-        <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-slate-700" aria-label={t('القائمة الرئيسية', 'Main Navigation')}>
+        {/* Zone 2: Concise 5-item Single-Line Navigation */}
+        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-700" aria-label={t('القائمة الرئيسية', 'Main Navigation')}>
           <button
             type="button"
             onClick={() => handleLink('/')}
@@ -91,7 +96,7 @@ export const Navbar: React.FC = () => {
                 <ChevronDown className="w-3.5 h-3.5 opacity-60" />
               </button>
               {openMenu === grp.id && (
-                <div className="absolute top-full start-0 pt-2 w-60 z-50">
+                <div className="absolute top-full start-0 pt-2 w-64 z-50">
                   <div className="bg-white border border-slate-200 rounded-xl shadow-lg py-1.5">
                     {grp.items.map((item) => (
                       <button
@@ -113,36 +118,16 @@ export const Navbar: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => handleLink('/news-and-events')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/news-and-events' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
-            }`}
-          >
-            {t('الأخبار والفعاليات', 'News & Events')}
-          </button>
-
-          <button
-            type="button"
             onClick={() => handleLink('/verify')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/verify' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
+              currentPath === '/verify' || currentPath === '/verify-certificate' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
             }`}
           >
             {t('التحقق', 'Verify')}
           </button>
-
-          <button
-            type="button"
-            onClick={() => handleLink('/contact')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              currentPath === '/contact' ? 'border-blue-700 text-blue-800 font-semibold' : 'border-transparent hover:text-slate-950'
-            }`}
-          >
-            {t('تواصل معنا', 'Contact')}
-          </button>
         </nav>
 
-        {/* Zone 3: Actions (Login Icon always visible on mobile & desktop) */}
+        {/* Zone 3: Actions */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -168,20 +153,20 @@ export const Navbar: React.FC = () => {
             <button
               type="button"
               onClick={() => handleLink('/login')}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:border-blue-500 hover:text-blue-700 hover:bg-blue-50/60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:border-blue-600 hover:text-blue-700 hover:bg-blue-50/60 rounded-lg transition-colors whitespace-nowrap shrink-0"
               title={t('تسجيل الدخول', 'Login')}
               aria-label={t('تسجيل الدخول', 'Login')}
             >
               <LogIn className="w-4 h-4 text-blue-700" />
-              <span className="hidden sm:inline">{t('تسجيل الدخول', 'Login')}</span>
+              <span className="hidden sm:inline">{t('دخول', 'Login')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => handleLink('/join')}
-            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
-            style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
+            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors whitespace-nowrap shrink-0 hover:opacity-95"
+            style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}
           >
             {t('انضم للمبادرة', 'Join Initiative')}
           </button>
@@ -205,7 +190,7 @@ export const Navbar: React.FC = () => {
               type="button"
               onClick={() => handleLink('/join')}
               className="flex-1 px-4 py-2.5 text-sm font-semibold text-white rounded-lg text-center"
-              style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
+              style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}
             >
               {t('انضم إلى المبادرة', 'Join Initiative')}
             </button>
@@ -221,14 +206,15 @@ export const Navbar: React.FC = () => {
           <div className="grid grid-cols-2 gap-2 text-sm">
             {[
               ['/', t('الرئيسية', 'Home')],
+              ['/committees', t('اللجان وفرق العمل', 'Committees')],
+              ['/org-structure', t('الهيكل التنظيمي', 'Org Structure')],
+              ['/courses', t('أكاديمية التدريب', 'Academy')],
+              ['/student-portal', t('بوابة المتدرب', 'Trainee Portal')],
               ['/news-and-events', t('الأخبار والفعاليات', 'News & Events')],
               ['/about', t('من نحن', 'About Us')],
               ['/goals', t('الأهداف', 'Goals')],
               ['/leadership', t('القيادات', 'Leadership')],
-              ['/committees', t('اللجان', 'Committees')],
-              ['/events', t('الفعاليات', 'Events')],
-              ['/trainings', t('التدريب', 'Trainings')],
-              ['/news', t('الأخبار', 'News')],
+              ['/trainings', t('البرامج التدريبية', 'Trainings')],
               ['/projects', t('المشروعات', 'Projects')],
               ['/gallery', t('المعرض', 'Gallery')],
               ['/library', t('المكتبة الرقمية', 'Library')],

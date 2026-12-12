@@ -167,7 +167,7 @@ export const InstructorPortalPage: React.FC = () => {
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4" dir="rtl">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
           <GraduationCap className="w-10 h-10 text-[#0a192f] mx-auto" />
-          <h1 className="text-xl font-display font-bold text-slate-950">بوابة المدربين — جيل رقمي آمن</h1>
+          <h1 className="text-xl font-display font-bold text-slate-950">بوابة المدربين — مبادرة جيل رقمي آمن</h1>
           <p className="text-sm text-slate-600">{authError || 'يرجى تسجيل الدخول بحساب مدرب معتمد للوصول إلى الدورات المسندة.'}</p>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
             <button
@@ -214,7 +214,7 @@ export const InstructorPortalPage: React.FC = () => {
       {/* Sidebar */}
       <aside className="w-64 bg-[#0a192f] text-slate-100 hidden lg:flex flex-col shrink-0">
         <div className="p-5 border-b border-slate-800 flex items-center gap-3">
-          <img src={logoUrl} alt="جيل رقمي آمن" className="w-9 h-9 rounded-lg object-cover bg-white" />
+          <img src={logoUrl} alt="مبادرة جيل رقمي آمن" className="w-9 h-9 rounded-lg object-cover bg-white" />
           <div className="min-w-0">
             <p className="text-sm font-display font-bold truncate">بوابة المدرب</p>
             <p className="text-[11px] text-sky-300 truncate">{instructor?.full_name || user.name}</p>

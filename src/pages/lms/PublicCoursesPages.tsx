@@ -18,6 +18,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Upload,
   User,
   Users,
@@ -46,14 +47,6 @@ function statusTextColor(status?: string): string {
   if (status === 'waitlist') return 'text-amber-700';
   if (status === 'closed' || status === 'rejected' || status === 'revoked') return 'text-rose-700';
   return 'text-slate-600';
-}
-
-function statusDotColor(status?: string): string {
-  if (status === 'open' || status === 'accepted' || status === 'completed') return 'bg-emerald-600';
-  if (status === 'upcoming' || status === 'pending' || status === 'new') return 'bg-blue-600';
-  if (status === 'waitlist') return 'bg-amber-500';
-  if (status === 'closed' || status === 'rejected' || status === 'revoked') return 'bg-rose-600';
-  return 'bg-slate-400';
 }
 
 // ============================================================================
@@ -381,8 +374,7 @@ export const PublicTrainingCatalogPage: React.FC = () => {
                         <span className="font-semibold text-blue-700 truncate">
                           {course.track || t('برنامج تدريبي', 'Training Program')}
                         </span>
-                        <span className={`inline-flex items-center gap-1.5 font-semibold shrink-0 ${statusTextColor(course.registration_status)}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${statusDotColor(course.registration_status)}`} />
+                        <span className={`inline-flex items-center font-semibold shrink-0 ${statusTextColor(course.registration_status)}`}>
                           {regStatusLabel(course.registration_status, lang)}
                         </span>
                       </div>
@@ -518,6 +510,13 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
   const [modules, setModules] = useState<any[]>([]);
   const [instructor, setInstructor] = useState<any>(null);
   const [previewLesson, setPreviewLesson] = useState<any>(null);
+  const [evalSummary, setEvalSummary] = useState<{
+    total_count: number;
+    avg_rating: number;
+    avg_instructor_rating: number;
+    avg_content_rating: number;
+  } | null>(null);
+  const [reviews, setReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -540,6 +539,16 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
       .finally(() => {
         if (active) setLoading(false);
       });
+
+    apiFetch(`/api/lms/public/courses/${courseId}/evaluations`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((ev) => {
+        if (!active || !ev) return;
+        if (ev.summary) setEvalSummary(ev.summary);
+        if (Array.isArray(ev.reviews)) setReviews(ev.reviews);
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
@@ -828,6 +837,55 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
               </div>
             </section>
           )}
+          {/* Course Evaluations & Trainee Feedback */}
+          {evalSummary && evalSummary.total_count > 0 && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                <div>
+                  <h2 className="text-lg font-display font-bold text-slate-950">
+                    {t('تقييمات المتدربين', 'Trainee Evaluations')}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    {t(`بناءً على ${evalSummary.total_count} تقييم معتمد من المتدربين`, `Based on ${evalSummary.total_count} verified evaluations`)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-4 text-xs">
+                  <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+                    <span className="text-base font-extrabold text-slate-950 tabular-nums">{evalSummary.avg_rating}</span>
+                    <span className="text-slate-500">/ 5</span>
+                  </div>
+                  <div className="hidden sm:flex items-center gap-3 text-slate-600 tabular-nums">
+                    <span>{t('المدرب:', 'Instructor:')} <strong className="text-slate-950">{evalSummary.avg_instructor_rating}</strong></span>
+                    <span>{t('المحتوى:', 'Content:')} <strong className="text-slate-950">{evalSummary.avg_content_rating}</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              {reviews.length > 0 && (
+                <div className="divide-y divide-slate-100">
+                  {reviews.map((rev: any) => (
+                    <div key={rev.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm font-bold text-slate-900">{rev.trainee_name || t('متدرب بالمبادرة', 'Trainee')}</span>
+                        <div className="flex items-center gap-0.5" dir="ltr">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <Star
+                              key={n}
+                              className={`w-3.5 h-3.5 ${n <= Number(rev.rating || 0) ? 'fill-amber-400 text-amber-500' : 'text-slate-200'}`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      {rev.feedback_ar && (
+                        <p className="text-sm text-slate-700 leading-relaxed">{rev.feedback_ar}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         {/* Sticky Sidebar */}
@@ -835,8 +893,7 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-500">{t('حالة التقديم', 'Status')}</span>
-              <span className={`inline-flex items-center gap-1.5 text-sm font-bold ${statusTextColor(course.registration_status)}`}>
-                <span className={`w-2 h-2 rounded-full ${statusDotColor(course.registration_status)}`} />
+              <span className={`inline-flex items-center text-sm font-bold ${statusTextColor(course.registration_status)}`}>
                 {regStatusLabel(course.registration_status, lang)}
               </span>
             </div>
@@ -1594,8 +1651,7 @@ export const RegistrationStatusPage: React.FC = () => {
               <h2 className="text-xl font-display font-bold text-slate-950">{result.application.course_title}</h2>
               <p className="text-sm text-slate-600">{result.application.full_name}</p>
             </div>
-            <span className={`inline-flex items-center gap-2 text-sm font-bold ${statusTextColor(result.application.status)}`}>
-              <span className={`w-2 h-2 rounded-full ${statusDotColor(result.application.status)}`} />
+            <span className={`inline-flex items-center text-sm font-bold ${statusTextColor(result.application.status)}`}>
               {portalStatusLabel(result.application.status, lang)}
             </span>
           </div>

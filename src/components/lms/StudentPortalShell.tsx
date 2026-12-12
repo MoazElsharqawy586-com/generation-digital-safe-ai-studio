@@ -619,7 +619,7 @@ export const StudentPortalShell: React.FC<StudentPortalShellProps> = ({
         >
           <img
             src={logoUrl}
-            alt="جيل رقمي آمن"
+            alt="مبادرة جيل رقمي آمن"
             className="w-9 h-9 rounded-lg bg-white p-0.5 object-contain border border-white/15 shrink-0"
           />
           <div className="min-w-0">

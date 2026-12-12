@@ -47,26 +47,42 @@ export const PERMISSION_GROUPS = [
     title_ar: 'طلبات الانضمام والكارنيهات',
     items: [
       { key: 'applications', label_ar: 'مراجعة طلبات العضوية وإدارة أسئلة الانضمام' },
-      { key: 'cards', label_ar: 'إصدار وتصميم الكارنيهات الإلكترونية' }
+      { key: 'cards', label_ar: 'إصدار وتصميم الكارنيهات الإلكترونية' },
+      { key: 'members:photo_review', label_ar: 'مراجعة واعتماد صور الكارنيهات الشخصية' }
     ]
   },
   {
     id: 'content_group',
-    title_ar: 'المحتوى الإعلامي واللجان والفعاليات',
+    title_ar: 'المحتوى الإعلامي واللجان والهيكل التنظيمي',
     items: [
       { key: 'dashboard', label_ar: 'عرض لوحة الإحصائيات العامة' },
       { key: 'leadership', label_ar: 'إدارة القيادات والهيكل التنظيمي' },
+      { key: 'org:manage', label_ar: 'تعيين القيادات ونقل الأعضاء بالهيكل التنظيمي' },
       { key: 'committees', label_ar: 'إدارة اللجان التخصصية' },
+      { key: 'committees:workspace', label_ar: 'مساحة عمل اللجان وإعلاناتها الداخلية' },
       { key: 'news', label_ar: 'إدارة الأخبار والبيانات الإعلامية' },
       { key: 'events', label_ar: 'إدارة الأنشطة والفعاليات' },
       { key: 'projects', label_ar: 'إدارة المبادرات والمشروعات' },
-      { key: 'media', label_ar: 'إدارة معرض الصور والفيديوهات' },
+      { title_ar: '', key: 'media', label_ar: 'إدارة معرض الصور والفيديوهات' } as any,
       { key: 'partners', label_ar: 'إدارة الشركاء والشريط المتحرك' }
+    ].map(({ key, label_ar }) => ({ key, label_ar }))
+  },
+  {
+    id: 'lms_group',
+    title_ar: 'بوابة المتدربين والنظام التدريبي (LMS)',
+    items: [
+      { key: 'lms', label_ar: 'الوصول الكامل للنظام التدريبي LMS' },
+      { key: 'lms:courses', label_ar: 'إدارة الدورات التدريبية والمحتوى' },
+      { key: 'lms:applications', label_ar: 'مراجعة طلبات الالتحاق بالدورات' },
+      { key: 'lms:trainees', label_ar: 'إدارة المتدربين والالتحاقات' },
+      { key: 'lms:instructors', label_ar: 'إدارة المدربين وتوزيع الصلاحيات' },
+      { key: 'lms:exams', label_ar: 'إدارة الاختبارات والواجبات والحضور' },
+      { key: 'lms:reports', label_ar: 'تقارير الأداء وتصدير بيانات التدريب' }
     ]
   },
   {
     id: 'academy_settings_group',
-    title_ar: 'التدريب والشهادات والإعدادات',
+    title_ar: 'التدريب والشهادات والإعدادات والأمان',
     items: [
       { key: 'trainings', label_ar: 'إدارة البرامج التدريبية' },
       { key: 'certificates', label_ar: 'إصدار الشهادات الإلكترونية' },
@@ -74,6 +90,7 @@ export const PERMISSION_GROUPS = [
       { key: 'contacts', label_ar: 'إدارة رسائل تواصل معنا' },
       { key: 'logos', label_ar: 'إدارة الشعارات والهوية البصرية' },
       { key: 'settings', label_ar: 'إعدادات الموقع والهوية البصرية و SEO' },
+      { key: 'db:protection', label_ar: 'مركز حماية قاعدة البيانات والنسخ الاحتياطي' },
       { key: 'audit', label_ar: 'عرض سجل التدقيق والعمليات' }
     ]
   }
@@ -87,10 +104,13 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'members:create',
     'members:edit',
     'members:delete',
+    'members:photo_review',
     'applications',
     'cards',
     'leadership',
+    'org:manage',
     'committees',
+    'committees:workspace',
     'news',
     'events',
     'trainings',
@@ -102,16 +122,24 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'contacts',
     'logos',
     'settings',
+    'db:protection',
+    'lms',
+    'lms:courses',
+    'lms:applications',
+    'lms:trainees',
+    'lms:instructors',
+    'lms:exams',
+    'lms:reports',
     'admins',
     'admins:create',
     'admins:edit',
     'admins:delete',
     'audit'
   ],
-  membership_manager: ['dashboard', 'members', 'members:create', 'members:edit', 'applications', 'cards', 'committees:read'],
+  membership_manager: ['dashboard', 'members', 'members:create', 'members:edit', 'members:photo_review', 'applications', 'cards', 'committees:read'],
   media_manager: ['dashboard', 'news', 'media', 'partners', 'logos', 'events:read'],
-  training_manager: ['dashboard', 'trainings', 'certificates', 'library'],
-  committee_manager: ['dashboard', 'committees', 'leadership', 'events', 'members:read'],
+  training_manager: ['dashboard', 'trainings', 'certificates', 'library', 'lms', 'lms:courses', 'lms:applications', 'lms:trainees', 'lms:instructors', 'lms:exams', 'lms:reports'],
+  committee_manager: ['dashboard', 'committees', 'committees:workspace', 'leadership', 'events', 'members:read'],
   content_editor: ['dashboard', 'news', 'projects', 'library', 'events']
 };
 
@@ -121,6 +149,8 @@ export interface SessionPayload {
   name: string;
   role: string;
   adminRole?: string;
+  committeeId?: number | null;
+  scopeType?: string;
   permissions: string[];
   exp: number;
 }
@@ -165,8 +195,8 @@ export function getFreshUserSession(userId: number): SessionPayload | null {
   if (!user || user.status !== 'active') return null;
 
   const admin = db
-    .prepare('SELECT role, permissions_json FROM admins WHERE user_id = ?')
-    .get(user.id) as { role: string; permissions_json: string } | undefined;
+    .prepare('SELECT role, permissions_json, committee_id, scope_type FROM admins WHERE user_id = ?')
+    .get(user.id) as { role: string; permissions_json: string; committee_id?: number | null; scope_type?: string } | undefined;
 
   let perms: string[] = [];
   if (admin) {
@@ -188,6 +218,8 @@ export function getFreshUserSession(userId: number): SessionPayload | null {
     name: user.name,
     role: user.role,
     adminRole: admin?.role,
+    committeeId: admin?.committee_id ?? null,
+    scopeType: admin?.scope_type || 'global',
     permissions: perms,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7
   };
@@ -288,3 +320,34 @@ export function logAudit(
     console.error('Audit log error:', err);
   }
 }
+
+export function getAdminCommitteeScope(user?: SessionPayload | null): number | null {
+  if (!user || !user.adminRole) return null;
+  if (user.adminRole === 'super_admin' || user.scopeType !== 'committee') return null;
+  return user.committeeId ? Number(user.committeeId) : null;
+}
+
+export function isUpperInitiativeAdmin(user?: SessionPayload | null): boolean {
+  if (!user || !user.adminRole) return false;
+  if (user.adminRole === 'super_admin') return true;
+  if (user.scopeType === 'committee') return false;
+  return user.adminRole === 'admin' || user.permissions?.includes('*') || user.permissions?.includes('org:manage');
+}
+
+export function logSystemAudit(
+  action: string,
+  entityType: string,
+  entityId: string | number | bigint = '',
+  actorEmail = 'system',
+  details: Record<string, unknown> = {}
+) {
+  try {
+    db.prepare(
+      `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
+       VALUES (NULL, ?, ?, ?, ?, ?, '')`
+    ).run(actorEmail, action, entityType, String(entityId), JSON.stringify(details));
+  } catch (err) {
+    console.error('System audit log error:', err);
+  }
+}
+

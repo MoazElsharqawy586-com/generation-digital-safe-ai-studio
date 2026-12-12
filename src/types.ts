@@ -4,6 +4,8 @@ export interface UserSession {
   name: string;
   role: string;
   adminRole?: string;
+  committeeId?: number | null;
+  scopeType?: string;
   permissions: string[];
 }
 
@@ -13,16 +15,28 @@ export interface Committee {
   name_ar: string;
   name_en: string;
   logo_url: string;
+  icon_key?: string;
+  unit_type?: 'committee' | 'team' | 'structure' | string;
   description_ar: string;
   description_en: string;
+  objectives_ar?: string;
+  objectives_en?: string;
   tasks_ar: string;
   tasks_en?: string;
+  skills_ar?: string;
+  skills_en?: string;
+  conditions_ar?: string;
+  conditions_en?: string;
+  requires_governorate?: string;
+  requires_trainer_cert?: number;
+  is_admin_structure?: number;
   head_name: string;
   head_title: string;
   deputy_head_name?: string;
   coordinator_name?: string;
   sort_order: number;
   is_active: number;
+  members_count?: number;
   members?: CommitteeMember[];
 }
 
@@ -311,4 +325,6 @@ export interface SiteStats {
   projectsCount: number;
   partnersCount: number;
   certificatesCount: number;
+  certifiedTrainersCount?: number;
+  traineesCount?: number;
 }

@@ -49,7 +49,7 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
         .then((d: NewsItem | null) => {
           setArticle(d);
           if (d) {
-            const siteTitle = settings.site_name_ar || 'جيل رقمي آمن';
+            const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
             const pageTitle = `${d.title_ar} | ${siteTitle}`;
             const pageDesc = (d.excerpt_ar || d.content_ar || d.title_ar || '').replace(/\s+/g, ' ').trim().slice(0, 165);
             const rawSiteUrl = (settings.site_url || '').trim().replace(/\/+$/, '');

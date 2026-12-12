@@ -20,6 +20,7 @@ import {
   Play,
   PlayCircle,
   QrCode,
+  Star,
   Upload,
   User,
   Video
@@ -563,6 +564,8 @@ export const StudentCourseDetailsPage: React.FC<{ courseId?: number }> = ({ cour
                       </div>
                     </section>
                   )}
+
+                  {data.hasAccess && <CourseEvaluationCard courseId={resolvedId} t={t} />}
                 </div>
 
                 {/* Progress Breakdown Sidebar */}
@@ -1294,5 +1297,125 @@ export const StudentCourseDetailsPage: React.FC<{ courseId?: number }> = ({ cour
         );
       }}
     </StudentPortalShell>
+  );
+};
+
+const CourseEvaluationCard: React.FC<{
+  courseId: number;
+  t: (ar: string, en: string) => string;
+}> = ({ courseId, t }) => {
+  const [rating, setRating] = useState<number>(5);
+  const [instructorRating, setInstructorRating] = useState<number>(5);
+  const [contentRating, setContentRating] = useState<number>(5);
+  const [feedback, setFeedback] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [savedMsg, setSavedMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    if (!courseId) return;
+    apiFetch(`/api/lms/public/courses/${courseId}/evaluations`)
+      .then((r) => r.json())
+      .catch(() => {});
+  }, [courseId]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!courseId) return;
+    setSubmitting(true);
+    setSavedMsg('');
+    setErrMsg('');
+    try {
+      const res = await apiFetch(`/api/lms/student/courses/${courseId}/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rating,
+          instructor_rating: instructorRating,
+          content_rating: contentRating,
+          feedback_ar: feedback.trim()
+        })
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || t('تعذر حفظ التقييم', 'Failed to save evaluation'));
+      setSavedMsg(d.message || t('تم حفظ تقييمك للدورة التدريبية بنجاح.', 'Evaluation submitted successfully.'));
+    } catch (err: any) {
+      setErrMsg(err?.message || t('تعذر إرسال التقييم', 'Failed to submit evaluation'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const renderStarPicker = (value: number, onChange: (n: number) => void, label: string) => (
+    <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
+      <span className="text-xs font-semibold text-slate-700">{label}</span>
+      <div className="flex items-center gap-1" dir="ltr">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => onChange(n)}
+            aria-label={`${label} ${n}`}
+            className="p-0.5 transition-transform hover:scale-110"
+          >
+            <Star
+              className={`w-4 h-4 ${
+                n <= value ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
+              }`}
+            />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+      <div>
+        <h2 className="text-base font-display font-bold text-slate-950">
+          {t('تقييم البرنامج التدريبي والمدرب', 'Evaluate Course & Instructor')}
+        </h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          {t('يساعدنا رأيك على تطوير جودة المحتوى التدريبي وبرامج المبادرة.', 'Your feedback helps us continuously improve our training quality.')}
+        </p>
+      </div>
+
+      {savedMsg && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800">
+          {savedMsg}
+        </div>
+      )}
+      {errMsg && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700">
+          {errMsg}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {renderStarPicker(rating, setRating, t('التقييم العام للدورة', 'Overall Rating'))}
+          {renderStarPicker(instructorRating, setInstructorRating, t('تقييم أداء المدرب', 'Instructor Rating'))}
+          {renderStarPicker(contentRating, setContentRating, t('جودة المحتوى العلمي', 'Content Quality'))}
+        </div>
+
+        <textarea
+          rows={3}
+          value={feedback}
+          onChange={(e) => setFeedback(e.target.value)}
+          placeholder={t('اكتب ملاحظاتك أو مقترحاتك حول الدورة التدريبية (اختياري)...', 'Write your comments or suggestions (optional)...')}
+          className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600"
+        />
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="px-5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold disabled:opacity-60"
+          >
+            {submitting ? t('جارٍ الحفظ...', 'Saving...') : t('إرسال التقييم', 'Submit Evaluation')}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 };

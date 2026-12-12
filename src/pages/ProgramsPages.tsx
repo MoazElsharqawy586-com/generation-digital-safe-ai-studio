@@ -44,7 +44,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
         .then((ev: EventItem | null) => {
           setSingleEvent(ev);
           if (ev) {
-            const siteTitle = settings.site_name_ar || 'جيل رقمي آمن';
+            const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
             const pageTitle = `${ev.title_ar} | ${siteTitle}`;
             const pageDesc = (ev.description_ar || settings.seo_description || ev.title_ar).replace(/\s+/g, ' ').trim().slice(0, 165);
             const rawSiteUrl = (settings.site_url || '').trim().replace(/\/+$/, '');
@@ -431,7 +431,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
 };
 
 export const TrainingsPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, navigate } = useApp();
   const [trainings, setTrainings] = useState<TrainingItem[]>([]);
   const [track, setTrack] = useState('all');
   const [selected, setSelected] = useState<TrainingItem | null>(null);
@@ -480,13 +480,31 @@ export const TrainingsPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-screen">
-      <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <p className="text-xs font-semibold text-cyan-400">{t('التأهيل وبناء القدرات', 'Training & Capacity Building')}</p>
-          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('البرامج التدريبية المتخصصة', 'Specialized Training Programs')}</h1>
-          <p className="text-slate-300 max-w-2xl">
-            {t('مسارات تدريبية عملية في الأمن السيبراني، البرمجة، الذكاء الاصطناعي، والسلامة الرقمية بشهادات معتمدة.', 'Practical tracks in cybersecurity, programming, AI, and digital safety with verified certificates.')}
-          </p>
+      <section className="text-white py-14 border-b border-slate-800" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="space-y-3">
+            <p className="text-xs font-semibold text-sky-300">{t('التأهيل وبناء القدرات', 'Training & Capacity Building')}</p>
+            <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('البرامج التدريبية المتخصصة', 'Specialized Training Programs')}</h1>
+            <p className="text-slate-300 max-w-2xl">
+              {t('مسارات تدريبية عملية في الأمن السيبراني، البرمجة، الذكاء الاصطناعي، والسلامة الرقمية بشهادات معتمدة.', 'Practical tracks in cybersecurity, programming, AI, and digital safety with verified certificates.')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/courses')}
+              className="px-5 py-2.5 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors"
+            >
+              {t('تصفح أكاديمية التدريب الكاملة', 'Open Full Training Academy')}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/student-portal')}
+              className="px-4 py-2.5 text-xs font-semibold border border-slate-600 hover:border-slate-400 text-slate-100 rounded-xl transition-colors"
+            >
+              {t('دخول بوابة المتدرب', 'Trainee Portal')}
+            </button>
+          </div>
         </div>
       </section>
 

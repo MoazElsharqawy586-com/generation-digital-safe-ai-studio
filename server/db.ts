@@ -5,10 +5,14 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+export const BACKUPS_DIR = path.resolve(DATA_DIR, 'backups');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+if (!fs.existsSync(BACKUPS_DIR)) {
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 }
 for (const sub of ['images', 'logos', 'avatars', 'documents', 'media']) {
   const dir = path.join(UPLOADS_DIR, sub);
@@ -458,6 +462,72 @@ export function initDatabase() {
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS admin_assignments_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      scope_type TEXT NOT NULL DEFAULT 'committee',
+      committee_id INTEGER,
+      position_title TEXT NOT NULL,
+      role_key TEXT NOT NULL DEFAULT 'committee_member',
+      action_type TEXT NOT NULL DEFAULT 'assign',
+      assigned_by TEXT DEFAULT '',
+      started_at TEXT NOT NULL DEFAULT (date('now')),
+      ended_at TEXT DEFAULT '',
+      is_current INTEGER NOT NULL DEFAULT 1,
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+      FOREIGN KEY (committee_id) REFERENCES committees(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS member_profile_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      field_name TEXT NOT NULL,
+      old_value TEXT DEFAULT '',
+      new_value TEXT DEFAULT '',
+      actor_email TEXT DEFAULT '',
+      actor_role TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS card_issuance_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER,
+      member_id INTEGER NOT NULL,
+      card_number TEXT NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'issued',
+      details TEXT DEFAULT '',
+      actor_email TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (card_id) REFERENCES membership_cards(id) ON DELETE SET NULL,
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS committee_announcements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      committee_id INTEGER NOT NULL,
+      title_ar TEXT NOT NULL,
+      body_ar TEXT NOT NULL,
+      author_name TEXT DEFAULT 'إدارة اللجنة',
+      author_email TEXT DEFAULT '',
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (committee_id) REFERENCES committees(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS persistent_media_blobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      public_url TEXT NOT NULL UNIQUE,
+      folder TEXT NOT NULL DEFAULT 'uploads',
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      data_blob BLOB NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   ensureSchemaMigrations();
@@ -506,7 +576,7 @@ function ensureSchemaMigrations() {
   ensureColumn('leadership', 'governorate', "TEXT DEFAULT ''");
 
   // Customizable electronic card design text, leadership signatures & custom fields
-  ensureColumn('card_designs', 'header_title_ar', "TEXT DEFAULT 'جيل رقمي آمن'");
+  ensureColumn('card_designs', 'header_title_ar', "TEXT DEFAULT 'مبادرة جيل رقمي آمن'");
   ensureColumn('card_designs', 'header_title_en', "TEXT DEFAULT 'SAFE DIGITAL GENERATION'");
   ensureColumn('card_designs', 'header_subtitle_ar', "TEXT DEFAULT 'معًا لمستقبل رقمي آمن'");
   ensureColumn('card_designs', 'card_badge_ar', "TEXT DEFAULT 'كارنيه عضوية'");
@@ -547,6 +617,76 @@ function ensureSchemaMigrations() {
   ensureColumn('projects', 'location', "TEXT DEFAULT ''");
   ensureColumn('projects', 'location_url', "TEXT DEFAULT ''");
   ensureColumn('projects', 'external_url', "TEXT DEFAULT ''");
+
+  // Extended institutional 13-committee system, Google Join Form answers & org hierarchy columns
+  ensureColumn('committees', 'objectives_ar', "TEXT DEFAULT ''");
+  ensureColumn('committees', 'objectives_en', "TEXT DEFAULT ''");
+  ensureColumn('committees', 'skills_ar', "TEXT DEFAULT '[]'");
+  ensureColumn('committees', 'skills_en', "TEXT DEFAULT '[]'");
+  ensureColumn('committees', 'conditions_ar', "TEXT DEFAULT ''");
+  ensureColumn('committees', 'conditions_en', "TEXT DEFAULT ''");
+  ensureColumn('committees', 'icon_key', "TEXT DEFAULT 'layers'");
+  ensureColumn('committees', 'unit_type', "TEXT DEFAULT 'committee'");
+  ensureColumn('committees', 'requires_governorate', "TEXT DEFAULT ''");
+  ensureColumn('committees', 'requires_trainer_cert', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('committees', 'is_admin_structure', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn('membership_applications', 'age', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'academic_year', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'self_intro', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'join_motivation', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'initiative_impression', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'learning_goals', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'committee_experience', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'can_commit', "TEXT DEFAULT 'نعم'");
+  ensureColumn('membership_applications', 'weekly_hours', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'prev_entity_experience', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'conflict_handling', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'unique_strength', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'inquiries', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'desired_admin_role', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'trainer_certificate_url', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'is_certified_trainer', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('membership_applications', 'cert_issuer', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'cert_number', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'training_specialization', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'trainer_request_status', "TEXT DEFAULT 'none'");
+  ensureColumn('membership_applications', 'trainer_review_notes', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'is_archived', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn('members', 'age', "TEXT DEFAULT ''");
+  ensureColumn('members', 'academic_year', "TEXT DEFAULT ''");
+  ensureColumn('members', 'self_intro', "TEXT DEFAULT ''");
+  ensureColumn('members', 'join_motivation', "TEXT DEFAULT ''");
+  ensureColumn('members', 'learning_goals', "TEXT DEFAULT ''");
+  ensureColumn('members', 'experiences', "TEXT DEFAULT ''");
+  ensureColumn('members', 'skills', "TEXT DEFAULT ''");
+  ensureColumn('members', 'weekly_hours', "TEXT DEFAULT ''");
+  ensureColumn('members', 'unique_strength', "TEXT DEFAULT ''");
+  ensureColumn('members', 'committee_role', "TEXT DEFAULT 'committee_member'");
+  ensureColumn('members', 'approved_admin_role', "TEXT DEFAULT ''");
+  ensureColumn('members', 'pending_avatar_url', "TEXT DEFAULT ''");
+  ensureColumn('members', 'avatar_approval_status', "TEXT DEFAULT 'approved'");
+  ensureColumn('members', 'avatar_review_notes', "TEXT DEFAULT ''");
+  ensureColumn('members', 'avatar_reviewed_by', "TEXT DEFAULT ''");
+  ensureColumn('members', 'avatar_reviewed_at', "TEXT DEFAULT ''");
+  ensureColumn('members', 'is_certified_trainer', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('members', 'trainer_request_status', "TEXT DEFAULT 'none'");
+  ensureColumn('members', 'trainer_certificate_url', "TEXT DEFAULT ''");
+  ensureColumn('members', 'trainer_review_notes', "TEXT DEFAULT ''");
+  ensureColumn('members', 'cert_issuer', "TEXT DEFAULT ''");
+  ensureColumn('members', 'cert_number', "TEXT DEFAULT ''");
+  ensureColumn('members', 'training_specialization', "TEXT DEFAULT ''");
+  ensureColumn('members', 'archived_at', "TEXT DEFAULT ''");
+  ensureColumn('members', 'archived_by', "TEXT DEFAULT ''");
+  ensureColumn('members', 'archive_reason', "TEXT DEFAULT ''");
+
+  ensureColumn('membership_cards', 'archived_at', "TEXT DEFAULT ''");
+  ensureColumn('membership_cards', 'archived_by', "TEXT DEFAULT ''");
+  ensureColumn('membership_cards', 'archive_reason', "TEXT DEFAULT ''");
+
+  ensureColumn('admins', 'committee_id', 'INTEGER');
+  ensureColumn('admins', 'scope_type', "TEXT DEFAULT 'global'");
 }
 
 const OFFICIAL_SDG_LOGO = '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
@@ -728,6 +868,419 @@ function migrateLogosAndDefaults() {
       // ignore invalid json
     }
   }
+
+  // Guarded migration: Upgrade to exact 13 official Committees & Teams while preserving IDs 1..9
+  const committees13Flag = db.prepare("SELECT value FROM settings WHERE key = 'migration_13_committees_v1'").get();
+  if (!committees13Flag) {
+    const official13Committees = [
+      {
+        slug: 'human-resources',
+        name_ar: 'إدارة الموارد البشرية',
+        name_en: 'Human Resources Department',
+        description_ar: 'إدارة الموارد البشرية، متابعة الأعضاء، فرز الطلبات، وبناء فرق العمل داخل المبادرة.',
+        description_en: 'Managing human resources, onboarding volunteers, reviewing applications, and tracking member engagement.',
+        objectives_ar: 'بناء كوادر شبابية متوازنة وتطوير منظومة استقطاب وتوجيه وتقييم الأعضاء داخل المبادرة.',
+        objectives_en: 'Building balanced youth talent and establishing structured onboarding and evaluation.',
+        tasks_ar: ['استقبال وفرز طلبات العضوية وتوجيهها للجان', 'إجراء مقابلات القبول وتوزيع المتطوعين', 'متابعة تقارير الأداء والالتزام الأسبوعي', 'تطوير برامج تحفيز وبناء قدرات الأعضاء'],
+        tasks_en: ['Screen membership applications and route to committees', 'Conduct onboarding interviews', 'Monitor weekly engagement and performance reports', 'Run internal capacity-building initiatives'],
+        skills_ar: ['مهارات التواصل والمقابلات الشخصية', 'التنظيم وإدارة البيانات', 'العمل الجماعي وحل المشكلات', 'كتابة التقارير الدورية'],
+        skills_en: ['Interviewing & Communication', 'Data Organization', 'Teamwork', 'Reporting'],
+        conditions_ar: 'القدرة على التواصل الموضوعي، الالتزام بساعات العمل الأسبوعية، وحسن التقدير التنظيمي.',
+        conditions_en: 'Objective communication, weekly commitment, and strong organizational judgement.',
+        icon_key: 'users',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 1
+      },
+      {
+        slug: 'organization',
+        name_ar: 'لجنة التنظيم',
+        name_en: 'Organization Committee',
+        description_ar: 'تنظيم الفعاليات، الأنشطة الميدانية، الندوات، وإدارة الحضور واللوجستيات في مختلف المحافظات.',
+        description_en: 'Organizing conferences, field outreach, seminars, logistics, and attendee management.',
+        objectives_ar: 'ضمان خروج كافة فعاليات وأنشطة المبادرة بمستوى تنظيمي احترافي ومنضبط.',
+        objectives_en: 'Delivering all initiative events with high logistical discipline and professionalism.',
+        tasks_ar: ['تخطيط الجداول الزمنية للندوات والمؤتمرات', 'إدارة التسجيل والاستقبال والقاعات الميدانية', 'تجهيز المتطلبات اللوجستية والأمنية للفعاليات', 'التنسيق الميداني مع اللجان والجهات المستضيفة'],
+        tasks_en: ['Schedule conferences and field seminars', 'Manage on-site check-in and halls', 'Coordinate logistics and venue setup', 'Liaise with host entities'],
+        skills_ar: ['التخطيط الميداني واللوجستي', 'إدارة الوقت والعمل تحت الضغط', 'التواصل السريع والقيادة الميدانية', 'مهارات التعامل مع الجمهور'],
+        skills_en: ['Event Logistics', 'Time Management', 'Field Leadership', 'Crowd Coordination'],
+        conditions_ar: 'المرونة في العمل الميداني أو أونلاين، والانضباط التام بالمواعيد الزمنية.',
+        conditions_en: 'Flexibility for field/online coordination and strict punctuality.',
+        icon_key: 'calendar-check',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 2
+      },
+      {
+        slug: 'training-education',
+        name_ar: 'لجنة التدريب',
+        name_en: 'Training Committee',
+        description_ar: 'تقديم التدريبات وورش العمل وبرامج التوعية والتأهيل التقني والمهاري للشباب.',
+        description_en: 'Delivering certified training programs, workshops, and technical upskilling tracks.',
+        objectives_ar: 'تأهيل الشباب بمسارات تدريبية رفيعة المستوى في الأمن السيبراني والذكاء الاصطناعي والبرمجة والمهارات الرقمية.',
+        objectives_en: 'Empowering youth through structured technical and soft-skills curricula.',
+        tasks_ar: ['إعداد وتحديث الحقائب التدريبية وفق المسارات', 'تقديم المحاضرات وورش العمل التفاعلية', 'تقييم المتدربين ومراجعة المشروعات والاختبارات', 'الإشراف على جودة المحتوى التدريبي والشهادات'],
+        tasks_en: ['Prepare and update course curricula', 'Deliver workshops and lectures', 'Assess trainees and final projects', 'Assure training quality and certification'],
+        skills_ar: ['مهارات الإلقاء والتدريب التفاعلي', 'تخصص تقني أو مهاري موثق', 'إعداد الحقائب التدريبية', 'التقييم التربوي'],
+        skills_en: ['Public Speaking & Facilitation', 'Verified Domain Expertise', 'Curriculum Design', 'Trainee Assessment'],
+        conditions_ar: 'الشرط الأساسي: أن يكون المتقدم مدربًا معتمدًا، مع التحقق من شهادة الاعتماد وخبرته التدريبية قبل اعتماد عضويته كمدرب.',
+        conditions_en: 'Mandatory Condition: Applicant must be a certified trainer; accreditation certificate and training history must be verified prior to approval.',
+        icon_key: 'graduation-cap',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 1,
+        is_admin_structure: 0,
+        sort_order: 3
+      },
+      {
+        slug: 'technology',
+        name_ar: 'لجنة التكنولوجيا',
+        name_en: 'Technology Committee',
+        description_ar: 'دعم المبادرة تقنيًا وتطوير الحلول الرقمية ومواكبة التحول التكنولوجي والأمن السيبراني والذكاء الاصطناعي.',
+        description_en: 'Driving technical infrastructure, software development, cybersecurity, and AI solutions.',
+        objectives_ar: 'توظيف البرمجة والأمن السيبراني والذكاء الاصطناعي في تطوير منظومة المبادرة ومشروعاتها.',
+        objectives_en: 'Leveraging software engineering, cybersecurity, and AI across all initiative operations.',
+        tasks_ar: ['تطوير وصيانة الأنظمة والمنصات الرقمية للمبادرة', 'دعم مبادرات البرمجة والأمن السيبراني والذكاء الاصطناعي', 'تأمين البنية الرقمية وحماية بيانات الأعضاء والمتدربين', 'تطوير الأدوات التفاعلية والتقارير الذكية'],
+        tasks_en: ['Develop and maintain initiative digital platforms', 'Support coding, cybersecurity, and AI tracks', 'Harden digital infrastructure and data protection', 'Build interactive digital tools'],
+        skills_ar: ['تطوير الويب أو البرمجيات', 'أساسيات الأمن السيبراني أو الذكاء الاصطناعي', 'حل المشكلات التقنية', 'إدارة الأنظمة وقواعد البيانات'],
+        skills_en: ['Web/Software Development', 'Cybersecurity / AI Fundamentals', 'Technical Troubleshooting', 'Systems & Databases'],
+        conditions_ar: 'إلمام عملي بأحد مجالات التكنولوجيا (البرمجة، الأمن السيبراني، الذكاء الاصطناعي، أو الدعم التقني).',
+        conditions_en: 'Practical competency in software engineering, cybersecurity, AI, or IT support.',
+        icon_key: 'cpu',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 4
+      },
+      {
+        slug: 'public-relations',
+        name_ar: 'العلاقات العامة والشراكات',
+        name_en: 'Public Relations & Partnerships',
+        description_ar: 'التواصل المؤسسي، بناء الشراكات، والتنسيق مع الجهات والهيئات والمؤسسات الداعمة.',
+        description_en: 'Institutional communication, protocol coordination, and strategic partnerships.',
+        objectives_ar: 'توسيع شبكة الشراكات الرسمية مع الجامعات والمؤسسات الحكومية ومؤسسات المجتمع المدني.',
+        objectives_en: 'Expanding formal alliances with universities, ministries, and civic organizations.',
+        tasks_ar: ['بناء وإدارة قنوات التواصل مع شركاء النجاح', 'إعداد خطابات التعاون وبروتوكولات الشراكة', 'التمثيل الرسمي للمبادرة في الفعاليات والمؤتمرات', 'التنسيق مع الاتحاد النوعي حكاية وطن والجهات المعنية'],
+        tasks_en: ['Build and manage partner relations', 'Draft MoUs and formal outreach', 'Represent the initiative at official forums', 'Coordinate institutional protocols'],
+        skills_ar: ['اللباقة والتواصل المؤسسي', 'صياغة المراسلات الرسمية', 'مهارات التفاوض والتمثيل', 'إدارة العلاقات العامة'],
+        skills_en: ['Institutional Communication', 'Formal Writing', 'Negotiation', 'Stakeholder Management'],
+        conditions_ar: 'إجادة مهارات التواصل الاحترافي والتمثيل المؤسسي والالتزام بالبروتوكول الرسمي للمبادرة.',
+        conditions_en: 'Professional communication, institutional representation etiquette, and protocol compliance.',
+        icon_key: 'handshake',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 5
+      },
+      {
+        slug: 'media',
+        name_ar: 'لجنة التصميم والجرافيك',
+        name_en: 'Graphic Design Committee',
+        description_ar: 'تصميم الهوية البصرية، الإعلانات، المنشورات، والمواد التوعوية والبصرية للمبادرة.',
+        description_en: 'Designing brand visuals, campaign artwork, infographics, and educational print/digital media.',
+        objectives_ar: 'توحيد الهوية البصرية الراقية للمبادرة وإنتاج تصاميم رقمية تعبر عن رسالتها التكنولوجية.',
+        objectives_en: 'Maintaining consistent institutional branding across all visual outputs.',
+        tasks_ar: ['تصميم بوسترات الدورات التدريبية والندوات', 'إنتاج إنفوجرافيك التوعية بالأمن الرقمي', 'تجهيز الهوية البصرية للمؤتمرات والمطبوعات', 'دعم اللجان بالتصاميم اليومية عالية الجودة'],
+        tasks_en: ['Design course and event announcements', 'Produce digital safety infographics', 'Prepare print/conference branding', 'Support committees with daily visual assets'],
+        skills_ar: ['Photoshop / Illustrator أو Figma', 'الحس الفني والتنسيق الطباعي', 'الالتزام بالهوية البصرية', 'السرعة والدقة في التنفيذ'],
+        skills_en: ['Photoshop / Illustrator / Figma', 'Visual Hierarchy & Typography', 'Brand Consistency', 'Timely Execution'],
+        conditions_ar: 'تقديم نماذج أعمال (Portfolio) أو خبرة فعلية في التصميم الجرافيكي.',
+        conditions_en: 'Demonstrated graphic design skills or portfolio samples.',
+        icon_key: 'palette',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 6
+      },
+      {
+        slug: 'marketing',
+        name_ar: 'لجنة السوشيال ميديا وكتابة المحتوى',
+        name_en: 'Social Media & Content Committee',
+        description_ar: 'إدارة المنصات الرقمية، التفاعل، وصياغة ونشر المحتوى التوعوي والإعلامي.',
+        description_en: 'Managing social channels, audience engagement, and publishing awareness & campaign copy.',
+        objectives_ar: 'تعزيز الحضور الرقمي للمبادرة والوصول الفعال للشباب عبر المنصات الاجتماعية.',
+        objectives_en: 'Maximizing digital reach and community engagement across social media platforms.',
+        tasks_ar: ['إدارة النشر اليومي على فيسبوك وإنستغرام وتيك توك ولينكدإن', 'صياغة منشورات التوعية الرقمية والتغطيات السريعة', 'متابعة التفاعل والرد على استفسارات الجمهور', 'إعداد خطط المحتوى الشهرية للحملات'],
+        tasks_en: ['Manage daily social media publishing', 'Craft campaign and awareness copy', 'Engage with audience inquiries', 'Build monthly editorial calendars'],
+        skills_ar: ['كتابة محتوى السوشيال ميديا', 'إدارة الحسابات والجدولة', 'فهم خوارزميات الوصول', 'سلامة اللغة العربية'],
+        skills_en: ['Social Copywriting', 'Channel Management', 'Audience Growth', 'Editorial Fluency'],
+        conditions_ar: 'إجادة صياغة المحتوى الجذاب والواعي باللغة العربية السليمة وفهم أساسيات إدارة المنصات.',
+        conditions_en: 'Strong Arabic copywriting and practical familiarity with social platforms.',
+        icon_key: 'share-2',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 7
+      },
+      {
+        slug: 'monitoring-evaluation',
+        name_ar: 'لجنة المتابعة والتقييم',
+        name_en: 'Monitoring & Evaluation Committee',
+        description_ar: 'متابعة تنفيذ الخطط، قياس الأثر، وتقييم الأداء داخل اللجان والمشروعات.',
+        description_en: 'Tracking execution milestones, measuring impact, and auditing KPIs across committees.',
+        objectives_ar: 'رفع جودة التنفيذ المؤسسي وضمان تحقيق الأهداف الاستراتيجية وفق مؤشرات أداء دقيقة.',
+        objectives_en: 'Ensuring institutional quality and impact verification through reliable KPIs.',
+        tasks_ar: ['مراجعة مؤشرات أداء اللجان والفعاليات', 'تحليل استبيانات رضا المتدربين والمشاركين', 'إعداد تقارير الأثر والتوصيات الدورية', 'متابعة التزام الأعضاء بخطط العمل'],
+        tasks_en: ['Audit committee KPIs', 'Analyze trainee & attendee feedback', 'Draft periodic impact reports', 'Track action-plan milestones'],
+        skills_ar: ['التحليل الإحصائي وإعداد التقارير', 'استخدام Excel / نماذج التقييم', 'الدقة والموضوعية', 'التفكير النقدي'],
+        skills_en: ['Data Analysis & Reporting', 'Excel / Evaluation Forms', 'Objectivity & Precision', 'Critical Thinking'],
+        conditions_ar: 'الدقة العالية في المتابعة والقدرة على تحليل البيانات وكتابة التقارير الموضوعية.',
+        conditions_en: 'High attention to detail, data analysis ability, and objective reporting.',
+        icon_key: 'clipboard-check',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 8
+      },
+      {
+        slug: 'research-development',
+        name_ar: 'لجنة البحث والتطوير',
+        name_en: 'Research & Development Committee',
+        description_ar: 'إعداد الدراسات، تطوير الأفكار والمبادرات، وتحليل الاحتياجات الرقمية والمجتمعية.',
+        description_en: 'Conducting cybersecurity & digital studies, designing new initiatives, and analyzing community needs.',
+        objectives_ar: 'ابتكار حلول ومبادرات نوعية مبنية على البحث العلمي وتحليل احتياجات المجتمع الرقمي.',
+        objectives_en: 'Designing evidence-based programs grounded in technology and youth needs research.',
+        tasks_ar: ['إعداد الأوراق البحثية والأدلة المعرفية الموثقة', 'رصد المستجدات التقنية ومخاطر الفضاء السيبراني', 'تطوير مقترحات المشروعات والمسابقات التكنولوجية', 'تحديث محتوى المكتبة الرقمية بالمراجع المعتمدة'],
+        tasks_en: ['Author research briefs and guides', 'Track emerging cyber threats', 'Design new project proposals', 'Curate verified digital library resources'],
+        skills_ar: ['البحث العلمي وتوثيق المصادر', 'تحليل الاحتياجات المجتمعية', 'التلخيص وصياغة السياسات', 'الابتكار المؤسسي'],
+        skills_en: ['Academic & Field Research', 'Needs Assessment', 'Policy Synthesis', 'Innovation'],
+        conditions_ar: 'القدرة على البحث المنهجي والتحليل وتقديم أفكار تطويرية قابلة للتطبيق.',
+        conditions_en: 'Systematic research ability and practical innovation mindset.',
+        icon_key: 'microscope',
+        unit_type: 'committee',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 9
+      },
+      {
+        slug: 'photography',
+        name_ar: 'لجنة التصوير',
+        name_en: 'Photography & Field Coverage Committee',
+        description_ar: 'تغطية الفعاليات والتوثيق الفوتوغرافي والمرئي لأنشطة المبادرة.',
+        description_en: 'Photographic and visual field documentation of initiative events and activities.',
+        objectives_ar: 'توثيق كافة الندوات والمؤتمرات والأنشطة الميدانية بصور وفيديوهات احترافية عالية الجودة.',
+        objectives_en: 'Capturing high-quality visual documentation across all live events and campaigns.',
+        tasks_ar: ['التصوير الفوتوغرافي والفيديو للندوات والمؤتمرات', 'معالجة وفرز الصور وأرشفتها في المعرض الرسمي', 'توفير التغطية المرئية الفورية لفريق الإعلام', 'إنتاج مقاطع توثيقية قصيرة للفعاليات'],
+        tasks_en: ['Event photography and video capture', 'Photo grading and gallery archiving', 'Immediate visual coverage for media team', 'Short highlight reels'],
+        skills_ar: ['التصوير الفوتوغرافي أو الفيديو', 'المونتاج وتعديل الصور', 'تأطير اللقطات والإضاءة', 'الحضور الميداني المنظم'],
+        skills_en: ['Photography / Videography', 'Editing & Color Grading', 'Framing & Lighting', 'On-site Discipline'],
+        conditions_ar: 'شرط الانضمام: أن يكون المتقدم من محافظة الجيزة فقط لتسهيل التغطية الميدانية المباشرة للفعاليات.',
+        conditions_en: 'Mandatory Condition: Applicant must reside in Giza Governorate only to support live field coverage.',
+        icon_key: 'camera',
+        unit_type: 'committee',
+        requires_governorate: 'الجيزة',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 10
+      },
+      {
+        slug: 'administrative-structure',
+        name_ar: 'الهيكل الإداري (نواب ومساعدون)',
+        name_en: 'Administrative Structure (Deputies & Assistants)',
+        description_ar: 'التقديم للعمل ضمن الهيكل التنظيمي كنواب أو مساعدين تحت إشراف الإدارة العليا.',
+        description_en: 'Applying for structured deputy and assistant roles under executive board supervision.',
+        objectives_ar: 'إعداد صف ثانٍ من القيادات الإدارية والتنظيمية القادرة على دعم رئاسة المبادرة واللجان.',
+        objectives_en: 'Developing a capable second tier of executive deputies and administrative assistants.',
+        tasks_ar: ['معاونة قيادات المبادرة واللجان في متابعة التكليفات', 'تنظيم الاجتماعات الإدارية ومحاضر الجلسات', 'تنسيق الاتصال بين الإدارات المختلفة', 'رفع تقارير المتابعة للإدارة العليا'],
+        tasks_en: ['Assist executive and committee leaders', 'Organize administrative meetings and minutes', 'Coordinate cross-departmental follow-up', 'Report progress to upper management'],
+        skills_ar: ['القيادة والتنسيق الإداري', 'إعداد المحاضر والتقارير', 'الانضباط والالتزام العالي', 'المتابعة الدقيقة'],
+        skills_en: ['Administrative Coordination', 'Meeting Minutes & Reports', 'High Discipline', 'Follow-through'],
+        conditions_ar: 'ملاحظة أمنية وتنظيمية: التقديم في هذا المسار لا يمنح صلاحيات إدارية تلقائيًا، ويخضع لمراجعة وموافقة الإدارة العليا.',
+        conditions_en: 'Governance Notice: Applying here never grants automatic admin privileges; all roles require executive approval.',
+        icon_key: 'shield-check',
+        unit_type: 'admin_structure',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 1,
+        sort_order: 11
+      },
+      {
+        slug: 'presentations-content',
+        name_ar: 'إعداد العروض التقديمية والمحتوى',
+        name_en: 'Presentations & Educational Content Team',
+        description_ar: 'تصميم العروض التقديمية الاحترافية وإعداد الحقائب والمواد التوضيحية للورش والمحاضرات.',
+        description_en: 'Crafting executive presentations, visual slide decks, and workshop briefing materials.',
+        objectives_ar: 'الارتقاء بجودة العروض التقديمية المستخدمة في المؤتمرات والدورات التدريبية.',
+        objectives_en: 'Elevating the visual and structural quality of all conference and course slide decks.',
+        tasks_ar: ['تصميم شرائح PowerPoint وCanva وGoogle Slides باحترافية', 'تحويل المادة العلمية إلى عروض بصرية مبسطة', 'مواءمة جميع العروض مع الهوية البصرية للمبادرة', 'دعم المحاضرين والمدربين قبل الفعاليات'],
+        tasks_en: ['Build polished slide decks', 'Convert technical briefs into visual flows', 'Align slides with institutional branding', 'Support speakers prior to events'],
+        skills_ar: ['PowerPoint / Canva / Google Slides', 'تلخيص الأفكار البصرية', 'تنظيم الشرائح والبيانات', 'الالتزام بالمواعيد'],
+        skills_en: ['PowerPoint / Canva / Slides', 'Visual Storytelling', 'Information Architecture', 'Deadline Reliability'],
+        conditions_ar: 'القدرة على تصميم عروض تقديمية منظمة وخالية من الازدحام النصي وفق الهوية المؤسسية.',
+        conditions_en: 'Ability to design clean, structured, non-cluttered institutional presentations.',
+        icon_key: 'presentation',
+        unit_type: 'team',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 12
+      },
+      {
+        slug: 'content-writing',
+        name_ar: 'كتابة المحتوى',
+        name_en: 'Content Writing Team',
+        description_ar: 'كتابة المقالات، البيانات، النصوص التوعوية، والمواد العلمية والإعلامية.',
+        description_en: 'Authoring articles, institutional statements, awareness scripts, and educational guides.',
+        objectives_ar: 'إنتاج محتوى معرفي وتوعوي رصين يدعم رسالة المبادرة في الأمن الرقمي والتكنولوجيا.',
+        objectives_en: 'Producing accurate, engaging Arabic and English awareness and editorial content.',
+        tasks_ar: ['كتابة المقالات التقنية والتوعوية للموقع والمكتبة الرقمية', 'صياغة البيانات الرسمية والتغطيات الصحفية', 'إعداد سيناريوهات الفيديوهات والحملات التوعوية', 'التدقيق اللغوي وتحرير المواد المنشورة'],
+        tasks_en: ['Write awareness and tech articles', 'Draft official press releases', 'Script educational video reels', 'Proofread and edit publications'],
+        skills_ar: ['إتقان اللغة العربية والكتابة الإبداعية', 'البحث وتبسيط المفاهيم التقنية', 'التحرير والتدقيق اللغوي', 'الصياغة المؤسسية'],
+        skills_en: ['Fluent Arabic & Editorial Writing', 'Simplifying Tech Concepts', 'Proofreading', 'Institutional Tone'],
+        conditions_ar: 'سلامة اللغة العربية والقدرة على الصياغة البحثية أو التوعوية الرصينة دون أخطاء إملائية.',
+        conditions_en: 'Strong command of Arabic grammar and accurate, error-free editorial writing.',
+        icon_key: 'pen-tool',
+        unit_type: 'team',
+        requires_governorate: '',
+        requires_trainer_cert: 0,
+        is_admin_structure: 0,
+        sort_order: 13
+      }
+    ];
+
+    const findBySlug = db.prepare('SELECT id FROM committees WHERE slug = ?');
+    const updateById = db.prepare(
+      `UPDATE committees
+       SET name_ar = ?, name_en = ?, description_ar = ?, description_en = ?,
+           objectives_ar = ?, objectives_en = ?, tasks_ar = ?, tasks_en = ?,
+           skills_ar = ?, skills_en = ?, conditions_ar = ?, conditions_en = ?,
+           icon_key = ?, unit_type = ?, requires_governorate = ?,
+           requires_trainer_cert = ?, is_admin_structure = ?, sort_order = ?, is_active = 1
+       WHERE id = ?`
+    );
+    const insertNew = db.prepare(
+      `INSERT INTO committees (
+         slug, name_ar, name_en, logo_url, description_ar, description_en,
+         objectives_ar, objectives_en, tasks_ar, tasks_en,
+         skills_ar, skills_en, conditions_ar, conditions_en,
+         icon_key, unit_type, requires_governorate, requires_trainer_cert,
+         is_admin_structure, head_name, head_title, sort_order, is_active
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'رئيس اللجنة', ?, 1)`
+    );
+
+    for (const c of official13Committees) {
+      const existing = findBySlug.get(c.slug) as { id: number } | undefined;
+      if (existing) {
+        updateById.run(
+          c.name_ar,
+          c.name_en,
+          c.description_ar,
+          c.description_en,
+          c.objectives_ar,
+          c.objectives_en,
+          JSON.stringify(c.tasks_ar),
+          JSON.stringify(c.tasks_en),
+          JSON.stringify(c.skills_ar),
+          JSON.stringify(c.skills_en),
+          c.conditions_ar,
+          c.conditions_en,
+          c.icon_key,
+          c.unit_type,
+          c.requires_governorate,
+          c.requires_trainer_cert,
+          c.is_admin_structure,
+          c.sort_order,
+          existing.id
+        );
+      } else {
+        insertNew.run(
+          c.slug,
+          c.name_ar,
+          c.name_en,
+          OFFICIAL_SDG_LOGO,
+          c.description_ar,
+          c.description_en,
+          c.objectives_ar,
+          c.objectives_en,
+          JSON.stringify(c.tasks_ar),
+          JSON.stringify(c.tasks_en),
+          JSON.stringify(c.skills_ar),
+          JSON.stringify(c.skills_en),
+          c.conditions_ar,
+          c.conditions_en,
+          c.icon_key,
+          c.unit_type,
+          c.requires_governorate,
+          c.requires_trainer_cert,
+          c.is_admin_structure,
+          c.sort_order
+        );
+      }
+    }
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_13_committees_v1', '1')").run();
+  }
+
+  // Guarded migration: Photography committee join requirement is Giza Governorate only
+  const photoGizaFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_photography_giza_v1'").get();
+  if (!photoGizaFlag) {
+    db.prepare(
+      `UPDATE committees
+       SET conditions_ar = ?, conditions_en = ?, requires_governorate = ?
+       WHERE slug = 'photography'`
+    ).run(
+      'شرط الانضمام: أن يكون المتقدم من محافظة الجيزة فقط لتسهيل التغطية الميدانية المباشرة للفعاليات.',
+      'Mandatory Condition: Applicant must reside in Giza Governorate only to support live field coverage.',
+      'الجيزة'
+    );
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_photography_giza_v1', '1')").run();
+  }
+
+  // Guarded migration: Strict approval gating (never auto-approve join applications) + Official 8 values & 7 tracks
+  const approvalGatingFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_approval_gating_v1'").get();
+  if (!approvalGatingFlag) {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('auto_issue_card_on_apply', '0')").run();
+    const officialValues = [
+      { title_ar: 'الأمانة والصدق', title_en: 'Integrity & Honesty', desc_ar: 'الالتزام بالمصداقية والشفافية وحماية البيانات في كل تعاملاتنا.' },
+      { title_ar: 'المسؤولية', title_en: 'Responsibility', desc_ar: 'تحمل المسؤولية المجتمعية والتقنية تجاه الشباب والمجتمع.' },
+      { title_ar: 'الاحترام المتبادل', title_en: 'Mutual Respect', desc_ar: 'ترسيخ بيئة آمنة قائمة على التقدير وقبول التنوع.' },
+      { title_ar: 'العمل الجماعي والتعاون', title_en: 'Teamwork & Collaboration', desc_ar: 'تكامل الجهود بين اللجان والفرق لتحقيق الأثر المستدام.' },
+      { title_ar: 'الالتزام والانضباط', title_en: 'Commitment & Discipline', desc_ar: 'احترام المواعيد والخطط التنفيذية ومعايير الجودة.' },
+      { title_ar: 'المبادرة والإبداع', title_en: 'Initiative & Creativity', desc_ar: 'تشجيع الحلول المبتكرة والمشروعات التكنولوجية الرائدة.' },
+      { title_ar: 'التطوير المستمر', title_en: 'Continuous Growth', desc_ar: 'مواكبة مستجدات الأمن السيبراني والذكاء الاصطناعي والمهارات الرقمية.' },
+      { title_ar: 'خدمة المجتمع', title_en: 'Community Service', desc_ar: 'تسخير التكنولوجيا لخدمة الأسرة والشباب وبناء مجتمع رقمي آمن.' }
+    ];
+    const officialTracks = [
+      { title_ar: 'تنمية المهارات القيادية', title_en: 'Leadership Development', desc_ar: 'إعداد قيادات شبابية قادرة على الإدارة والتخطيط وصناعة القرار.' },
+      { title_ar: 'التدريب والتثقيف', title_en: 'Training & Awareness', desc_ar: 'تأهيل الكوادر عبر ورش ودورات متخصصة في الأمان الرقمي والتكنولوجيا.' },
+      { title_ar: 'الأعمال الإدارية', title_en: 'Administrative Operations', desc_ar: 'تنظيم اللجان وإدارة الموارد البشرية والتوثيق المؤسسي.' },
+      { title_ar: 'العمل التطوعي', title_en: 'Volunteering', desc_ar: 'توجيه طاقات الشباب لخدمة المجتمع وبناء المبادرات الهادفة.' },
+      { title_ar: 'العمل على أرض الواقع', title_en: 'On-Site Fieldwork', desc_ar: 'تنفيذ القوافل التوعوية والندوات بالمدارس والجامعات ومراكز الشباب.' },
+      { title_ar: 'العمل التفاعلي عبر الإنترنت', title_en: 'Online Interactive Outreach', desc_ar: 'إدارة الحملات الرقمية والندوات الافتراضية وبرامج التعلم عن بُعد.' },
+      { title_ar: 'الأنشطة الطلابية والفعاليات والمحاضرات', title_en: 'Student Activities, Events & Lectures', desc_ar: 'تنظيم الملتقيات والمؤتمرات والأنشطة التفاعلية للطلاب.' }
+    ];
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('values_json', ?)").run(JSON.stringify(officialValues));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('tracks_json', ?)").run(JSON.stringify(officialTracks));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_approval_gating_v1', '1')").run();
+  }
+
+  // Guarded migration: Rename standalone 'جيل رقمي آمن' branding to 'مبادرة جيل رقمي آمن'
+  const mobadraBrandFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_brand_name_mobadra_v1'").get();
+  if (!mobadraBrandFlag) {
+    db.prepare("UPDATE settings SET value = 'مبادرة جيل رقمي آمن' WHERE key = 'site_name_ar' AND value = 'جيل رقمي آمن'").run();
+    db.prepare(
+      "UPDATE settings SET value = 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION' WHERE key = 'seo_title' AND value = 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION'"
+    ).run();
+    db.prepare(
+      "UPDATE card_designs SET header_title_ar = 'مبادرة جيل رقمي آمن' WHERE header_title_ar = 'جيل رقمي آمن'"
+    ).run();
+    db.prepare(
+      "UPDATE card_designs SET name = 'التصميم الرسمي المعتمد — مبادرة جيل رقمي آمن' WHERE name = 'التصميم الرسمي المعتمد — جيل رقمي آمن'"
+    ).run();
+    db.prepare(
+      "UPDATE users SET name = 'المدير العام — مبادرة جيل رقمي آمن' WHERE name = 'المدير العام — جيل رقمي آمن'"
+    ).run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_brand_name_mobadra_v1', '1')").run();
+  }
 }
 
 function seedInitialData() {
@@ -739,7 +1292,7 @@ function seedInitialData() {
   }
 
   const defaultSettings: Record<string, string> = {
-    site_name_ar: 'جيل رقمي آمن',
+    site_name_ar: 'مبادرة جيل رقمي آمن',
     site_name_en: 'SAFE DIGITAL GENERATION',
     site_slogan_ar: 'معًا لمستقبل رقمي آمن',
     site_slogan_en: 'Together for a Safe Digital Future',
@@ -803,7 +1356,7 @@ function seedInitialData() {
       { title_ar: 'تنفيذ برامج تدريبية وتوعوية', title_en: 'Deliver Training & Awareness Programs' },
       { title_ar: 'بناء مجتمع رقمي آمن', title_en: 'Build a Safe Digital Community' }
     ]),
-    seo_title: 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION',
+    seo_title: 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION',
     seo_description:
       'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.',
     gsc_verification: ''
@@ -967,7 +1520,7 @@ function seedInitialData() {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
-      'التصميم الرسمي المعتمد — جيل رقمي آمن',
+      'التصميم الرسمي المعتمد — مبادرة جيل رقمي آمن',
       'standard',
       '#0A192F',
       '#0F172A',
@@ -1005,7 +1558,7 @@ function seedInitialData() {
     '/src/assets/images/hero_digital_safety_1795097420204.jpg',
     'المكتب الإعلامي للمبادرة',
     'بيانات رسمية',
-    'جيل رقمي آمن, حكاية وطن, الأمن الرقمي, تدريب الشباب',
+    'مبادرة جيل رقمي آمن, حكاية وطن, الأمن الرقمي, تدريب الشباب',
     4,
     'published',
     '2026-11-10T10:00:00Z'
@@ -1240,7 +1793,7 @@ export function ensureEnvAdmin() {
     const hash = bcrypt.hashSync(envPass, 12);
     const u = db
       .prepare('INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?)')
-      .run('المدير العام — جيل رقمي آمن', adminEmail, hash, 'super_admin', 'active');
+      .run('المدير العام — مبادرة جيل رقمي آمن', adminEmail, hash, 'super_admin', 'active');
     db.prepare('INSERT INTO admins (user_id, role, permissions_json, title_ar) VALUES (?, ?, ?, ?)').run(
       u.lastInsertRowid,
       'super_admin',
@@ -1273,3 +1826,133 @@ export function generateNextMemberNumber(): string {
     next++;
   }
 }
+
+export function createVerifiedBackupSnapshot(label = 'snapshot'): {
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  integrityOk: boolean;
+  createdAt: string;
+} {
+  if (!fs.existsSync(BACKUPS_DIR)) {
+    fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  }
+  const safeLabel = String(label || 'snapshot').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'snapshot';
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const filename = `sdg_initiative_${safeLabel}_${stamp}.db`;
+  const targetPath = path.join(BACKUPS_DIR, filename);
+
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  const escaped = targetPath.replace(/'/g, "''");
+  db.exec(`VACUUM INTO '${escaped}'`);
+
+  const checkDb = new Database(targetPath, { readonly: true });
+  let integrityOk = false;
+  try {
+    const row = checkDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
+    integrityOk = row?.integrity_check === 'ok';
+  } finally {
+    checkDb.close();
+  }
+  const st = fs.statSync(targetPath);
+  return {
+    filename,
+    path: targetPath,
+    sizeBytes: st.size,
+    integrityOk,
+    createdAt: new Date().toISOString()
+  };
+}
+
+export function recordCardHistory(
+  cardId: number | null,
+  memberId: number,
+  cardNumber: string,
+  eventType: string,
+  details: string,
+  actorEmail = 'system'
+): void {
+  try {
+    db.prepare(
+      `INSERT INTO card_issuance_history (card_id, member_id, card_number, event_type, details, actor_email)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(cardId, memberId, cardNumber, eventType, details, actorEmail);
+  } catch (err) {
+    console.error('recordCardHistory error:', err);
+  }
+}
+
+export function issueOrUpdateSingleCardForMember(params: {
+  memberId: number;
+  issuedBy?: string;
+  designId?: number | null;
+  expiryDate?: string;
+  reissue?: boolean;
+}): { card: any; created: boolean } | null {
+  const member = db.prepare('SELECT * FROM members WHERE id = ?').get(params.memberId) as any;
+  if (!member) return null;
+
+  const existingCard = db
+    .prepare("SELECT * FROM membership_cards WHERE member_id = ? AND status != 'archived' ORDER BY id DESC LIMIT 1")
+    .get(member.id) as any;
+
+  if (existingCard && !params.reissue) {
+    return { card: existingCard, created: false };
+  }
+
+  const defaultDesign = db.prepare('SELECT id FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as { id: number } | undefined;
+  const designId = params.designId || existingCard?.design_id || defaultDesign?.id || null;
+  const isPresident = String(member.position_title || '').includes('رئيس المبادرة') && !String(member.position_title || '').includes('نائب');
+  const exp =
+    params.expiryDate !== undefined
+      ? params.expiryDate
+      : isPresident
+        ? ''
+        : member.expires_at || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  if (existingCard && params.reissue) {
+    const newQr = crypto.randomBytes(12).toString('hex');
+    db.prepare(
+      `UPDATE membership_cards
+       SET design_id = ?, issue_date = date('now'), expiry_date = ?, status = 'active', qr_token = ?, issued_by = ?
+       WHERE id = ?`
+    ).run(designId, exp, newQr, params.issuedBy || 'admin', existingCard.id);
+    const updated = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(existingCard.id);
+    recordCardHistory(existingCard.id, member.id, existingCard.card_number, 'reissued', 'إعادة إصدار وتحديث بيانات الكارنيه', params.issuedBy || 'admin');
+    return { card: updated, created: false };
+  }
+
+  const cardNumber = generateSafeCode('CARD');
+  const qrToken = crypto.randomBytes(12).toString('hex');
+  const info = db
+    .prepare(
+      `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
+       VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?)`
+    )
+    .run(member.id, cardNumber, designId, exp, qrToken, params.issuedBy || 'admin');
+  const card = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(info.lastInsertRowid);
+  recordCardHistory(Number(info.lastInsertRowid), member.id, cardNumber, 'issued', 'إصدار كارنيه عضوية إلكتروني جديد', params.issuedBy || 'admin');
+  return { card, created: true };
+}
+
+export function saveMediaBlob(params: {
+  publicUrl: string;
+  folder: string;
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}): void {
+  try {
+    db.prepare(
+      `INSERT INTO persistent_media_blobs (public_url, folder, filename, mime_type, size_bytes, data_blob)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(public_url) DO UPDATE SET
+         mime_type = excluded.mime_type,
+         size_bytes = excluded.size_bytes,
+         data_blob = excluded.data_blob`
+    ).run(params.publicUrl, params.folder, params.filename, params.mimeType, params.buffer.length, params.buffer);
+  } catch (err) {
+    console.error('saveMediaBlob notice:', err);
+  }
+}
+

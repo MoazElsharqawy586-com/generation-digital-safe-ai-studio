@@ -4,7 +4,8 @@ import { CheckCircle2, Save } from 'lucide-react';
 interface AdminSectionSaveBarProps {
   sectionName: string;
   notice?: string;
-  onSave?: () => Promise<void> | void;
+  error?: string;
+  onSave?: () => Promise<boolean | void> | boolean | void;
   saving?: boolean;
   saveLabel?: string;
   extraActions?: React.ReactNode;
@@ -13,6 +14,7 @@ interface AdminSectionSaveBarProps {
 export const AdminSectionSaveBar: React.FC<AdminSectionSaveBarProps> = ({
   sectionName,
   notice,
+  error,
   onSave,
   saving = false,
   saveLabel = 'حفظ',
@@ -21,15 +23,20 @@ export const AdminSectionSaveBar: React.FC<AdminSectionSaveBarProps> = ({
   const [localSaved, setLocalSaved] = useState(false);
 
   const handleSave = async () => {
-    if (onSave) {
-      await onSave();
+    const result = onSave ? await onSave() : true;
+    if (result !== false) {
+      setLocalSaved(true);
+      setTimeout(() => setLocalSaved(false), 3000);
     }
-    setLocalSaved(true);
-    setTimeout(() => setLocalSaved(false), 3000);
   };
 
   return (
     <div className="space-y-3">
+      {error && (
+        <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs font-bold">
+          {error}
+        </div>
+      )}
       {(notice || localSaved) && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />

@@ -1,20 +1,41 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download, Edit3, HelpCircle, KeyRound, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react';
+import { Check, Copy, Download, Edit3, FileSpreadsheet, HelpCircle, History, KeyRound, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { exportCsv, uploadAdminFile } from './adminHelpers';
 import { apiFetch } from '../../lib/authFetch';
+import { EGYPTIAN_GOVERNORATES } from '../../lib/egyptianNationalId';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 import type { JoinQuestion } from '../../types';
+
+async function downloadAuthenticatedXlsx(url: string, filename: string) {
+  const res = await apiFetch(url);
+  if (!res.ok) {
+    throw new Error('تعذر تصدير ملف Excel');
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
 
 export const AdminApplicationsTab: React.FC = () => {
   const { committees, refreshBootstrap } = useApp();
   const [apps, setApps] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
+  const [committeeFilter, setCommitteeFilter] = useState('');
+  const [governorateFilter, setGovernorateFilter] = useState('');
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState('');
+  const [exportingXlsx, setExportingXlsx] = useState(false);
   const [reviewing, setReviewing] = useState<any>(null);
   const [reviewForm, setReviewForm] = useState({
     full_name: '',
+    age: '',
     national_id_number: '',
     phone: '',
     whatsapp: '',
@@ -22,6 +43,7 @@ export const AdminApplicationsTab: React.FC = () => {
     governorate: '',
     area: '',
     qualification: '',
+    academic_year: '',
     university_school: '',
     major: '',
     graduation_year: '',
@@ -33,6 +55,8 @@ export const AdminApplicationsTab: React.FC = () => {
     assigned_committee_id: '',
     position_title: 'عضو عامل',
     admin_notes: '',
+    trainer_request_status: 'none',
+    trainer_review_notes: '',
     issue_card: true
   });
 
@@ -47,10 +71,17 @@ export const AdminApplicationsTab: React.FC = () => {
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const load = () => {
+  const buildFilterQs = () => {
     const qs = new URLSearchParams();
     if (statusFilter) qs.set('status', statusFilter);
+    if (committeeFilter) qs.set('committee_id', committeeFilter);
+    if (governorateFilter) qs.set('governorate', governorateFilter);
     if (search) qs.set('search', search);
+    return qs.toString();
+  };
+
+  const load = () => {
+    const qs = buildFilterQs();
     return apiFetch(`/api/admin/applications?${qs}`)
       .then((r) => r.json())
       .then((d) => setApps(Array.isArray(d) ? d : []));
@@ -64,7 +95,7 @@ export const AdminApplicationsTab: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [statusFilter]);
+  }, [statusFilter, committeeFilter, governorateFilter]);
 
   useEffect(() => {
     loadQuestions();
@@ -179,20 +210,29 @@ export const AdminApplicationsTab: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث بالاسم، رقم الطلب، الهاتف..."
-            className="px-3 py-2 text-xs border border-slate-300 rounded-lg w-60"
+            className="px-3 py-2 text-xs border border-slate-300 rounded-lg w-52"
           />
           <button type="button" onClick={load} className="px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg inline-flex items-center gap-1">
             <Search className="w-3.5 h-3.5" /> بحث
           </button>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-300 rounded-lg">
-            <option value="">جميع الحالات</option>
-            <option value="pending">قيد المراجعة</option>
+            <option value="">جميع الحالات (5)</option>
+            <option value="new">جديد</option>
+            <option value="under_review">قيد المراجعة</option>
+            <option value="needs_info">مطلوب استكمال بيانات</option>
             <option value="accepted">مقبول</option>
-            <option value="needs_info">استكمال بيانات</option>
             <option value="rejected">مرفوض</option>
           </select>
+          <select value={committeeFilter} onChange={(e) => setCommitteeFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-300 rounded-lg">
+            <option value="">كل اللجان (13)</option>
+            {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
+          </select>
+          <select value={governorateFilter} onChange={(e) => setGovernorateFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-300 rounded-lg">
+            <option value="">كل المحافظات</option>
+            {Object.values(EGYPTIAN_GOVERNORATES).map((gov) => <option key={gov} value={gov}>{gov}</option>)}
+          </select>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowQuestions((s) => !s)}
@@ -200,10 +240,28 @@ export const AdminApplicationsTab: React.FC = () => {
               showQuestions ? 'bg-blue-700 text-white border-blue-700' : 'border-blue-300 text-blue-800 bg-blue-50 hover:bg-blue-100'
             }`}
           >
-            <HelpCircle className="w-3.5 h-3.5" /> إدارة أسئلة استمارة الانضمام ({questions.length})
+            <HelpCircle className="w-3.5 h-3.5" /> إدارة أسئلة الاستمارة ({questions.length})
+          </button>
+          <button
+            type="button"
+            disabled={exportingXlsx}
+            onClick={async () => {
+              setExportingXlsx(true);
+              try {
+                await downloadAuthenticatedXlsx(`/api/admin/applications/export-xlsx?${buildFilterQs()}`, 'sdg-applications.xlsx');
+                flash('تم تصدير ملف Excel بنجاح ✓');
+              } catch (err: any) {
+                flash(err?.message || 'تعذر تصدير Excel');
+              } finally {
+                setExportingXlsx(false);
+              }
+            }}
+            className="px-3 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg inline-flex items-center gap-1.5 disabled:opacity-60"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> {exportingXlsx ? 'جارٍ التصدير...' : 'تصدير Excel'}
           </button>
           <button type="button" onClick={() => exportCsv('applications.csv', apps)} className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg inline-flex items-center gap-1.5 hover:bg-slate-50">
-            <Download className="w-3.5 h-3.5" /> تصدير CSV
+            <Download className="w-3.5 h-3.5" /> CSV
           </button>
         </div>
       </div>
@@ -367,7 +425,27 @@ export const AdminApplicationsTab: React.FC = () => {
                   <td className="py-2.5 px-3 text-slate-600">{a.governorate}</td>
                   <td className="py-2.5 px-3 text-slate-700">{a.preferred_committee_name || '-'}</td>
                   <td className="py-2.5 px-3 font-semibold">
-                    {a.status === 'accepted' ? 'مقبول' : a.status === 'rejected' ? 'مرفوض' : a.status === 'needs_info' ? 'استكمال' : 'قيد المراجعة'}
+                    <span className={
+                      a.status === 'accepted'
+                        ? 'text-emerald-700'
+                        : a.status === 'rejected'
+                          ? 'text-rose-600'
+                          : a.status === 'under_review'
+                            ? 'text-amber-700'
+                            : a.status === 'needs_info'
+                              ? 'text-sky-700'
+                              : 'text-blue-700'
+                    }>
+                      {a.status === 'accepted'
+                        ? 'مقبول'
+                        : a.status === 'rejected'
+                          ? 'مرفوض'
+                          : a.status === 'under_review'
+                            ? 'قيد المراجعة'
+                            : a.status === 'needs_info'
+                              ? 'مطلوب استكمال'
+                              : 'جديد'}
+                    </span>
                   </td>
                   <td className="py-2.5 px-3 flex items-center gap-1.5">
                     <button
@@ -376,6 +454,7 @@ export const AdminApplicationsTab: React.FC = () => {
                         setReviewing(a);
                         setReviewForm({
                           full_name: a.full_name || '',
+                          age: a.age || '',
                           national_id_number: a.national_id_number || '',
                           phone: a.phone || '',
                           whatsapp: a.whatsapp || '',
@@ -383,6 +462,7 @@ export const AdminApplicationsTab: React.FC = () => {
                           governorate: a.governorate || '',
                           area: a.area || '',
                           qualification: a.qualification || '',
+                          academic_year: a.academic_year || a.qualification || '',
                           university_school: a.university_school || '',
                           major: a.major || '',
                           graduation_year: a.graduation_year || '',
@@ -390,10 +470,12 @@ export const AdminApplicationsTab: React.FC = () => {
                           skills: a.skills || '',
                           experiences: a.experiences || '',
                           reason: a.reason || '',
-                          status: a.status === 'pending' ? 'accepted' : a.status,
+                          status: a.status === 'pending' || a.status === 'new' ? 'accepted' : a.status,
                           assigned_committee_id: String(a.assigned_committee_id || a.preferred_committee_id || ''),
                           position_title: 'عضو عامل',
                           admin_notes: a.admin_notes || '',
+                          trainer_request_status: a.trainer_request_status || (a.is_certified_trainer ? 'pending' : 'none'),
+                          trainer_review_notes: a.trainer_review_notes || '',
                           issue_card: true
                         });
                       }}
@@ -414,42 +496,92 @@ export const AdminApplicationsTab: React.FC = () => {
 
       {reviewing && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold font-display text-slate-950">تعديل ومراجعة طلب العضوية: {reviewing.full_name}</h3>
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold font-display text-slate-950">تعديل ومراجعة طلب العضوية: {reviewing.full_name}</h3>
+                <p className="text-[11px] font-mono-num text-slate-500">{reviewing.application_number} · {reviewing.created_at}</p>
+              </div>
               <button type="button" onClick={() => setReviewing(null)}><X className="w-5 h-5 text-slate-400" /></button>
             </div>
-            {(reviewing.national_id_front_url || reviewing.national_id_back_url || reviewing.custom_answers_json || reviewing.cv_url) && (
-              <div className="bg-slate-50 rounded-xl p-4 text-xs space-y-1.5 text-slate-700">
-                {(reviewing.national_id_front_url || reviewing.national_id_back_url) && (
-                  <div className="space-y-2">
-                    <p className="font-bold text-slate-900">صور البطاقة الشخصية:</p>
-                    <div className="grid grid-cols-2 gap-3">
-                      {reviewing.national_id_front_url && (
-                        <a href={reviewing.national_id_front_url} target="_blank" rel="noopener noreferrer" className="block space-y-1">
-                          <span className="text-[11px] text-slate-500">الوجه الأمامي (اضغط للتكبير)</span>
-                          <img src={reviewing.national_id_front_url} alt="وجه البطاقة الأمامي" className="w-full h-28 object-cover rounded-lg border border-slate-200" />
-                        </a>
-                      )}
-                      {reviewing.national_id_back_url && (
-                        <a href={reviewing.national_id_back_url} target="_blank" rel="noopener noreferrer" className="block space-y-1">
-                          <span className="text-[11px] text-slate-500">الوجه الخلفي (اضغط للتكبير)</span>
-                          <img src={reviewing.national_id_back_url} alt="وجه البطاقة الخلفي" className="w-full h-28 object-cover rounded-lg border border-slate-200" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
+
+            {/* Google Form Full Narrative Answers */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs space-y-2.5 text-slate-700">
+              <p className="font-bold text-slate-950 text-sm">إجابات استمارة الانضمام الكاملة</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {reviewing.age && <p><strong>السن:</strong> <span className="font-mono-num">{reviewing.age}</span></p>}
+                {reviewing.academic_year && <p><strong>السنة الدراسية / المؤهل:</strong> {reviewing.academic_year}</p>}
+                {reviewing.desired_admin_role && (
+                  <p className="sm:col-span-2 text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5">
+                    <strong>الدور الإداري المطلوب (الهيكل الإداري):</strong> {reviewing.desired_admin_role}
+                  </p>
                 )}
+                {reviewing.can_commit && <p><strong>الالتزام بالمبادرة:</strong> {reviewing.can_commit}</p>}
+                {reviewing.weekly_hours && <p><strong>الساعات الأسبوعية المتاحة:</strong> {reviewing.weekly_hours}</p>}
+              </div>
+              {reviewing.self_intro && <p><strong>عرفنا بنفسك:</strong> {reviewing.self_intro}</p>}
+              {reviewing.join_motivation && <p><strong>لماذا تريد الانضمام للمبادرة؟</strong> {reviewing.join_motivation}</p>}
+              {reviewing.initiative_impression && <p><strong>رأيك في مبادرة جيل رقمي آمن:</strong> {reviewing.initiative_impression}</p>}
+              {reviewing.learning_goals && <p><strong>ما تتوقع تعلمه أو الاستفادة منه:</strong> {reviewing.learning_goals}</p>}
+              {reviewing.committee_experience && <p><strong>خبرتك في اللجنة المختارة:</strong> {reviewing.committee_experience}</p>}
+              {reviewing.prev_entity_experience && <p><strong>الخبرات السابقة في كيانات أو فرق أخرى:</strong> {reviewing.prev_entity_experience}</p>}
+              {reviewing.conflict_handling && <p><strong>أسلوب التعامل مع الخلافات والعمل الجماعي:</strong> {reviewing.conflict_handling}</p>}
+              {reviewing.unique_strength && <p><strong>ما يميز المتقدم عن الآخرين:</strong> {reviewing.unique_strength}</p>}
+              {reviewing.inquiries && <p><strong>أسئلة أو استفسارات المتقدم:</strong> {reviewing.inquiries}</p>}
 
-                {renderCustomAnswers(reviewing.custom_answers_json)}
+              {(reviewing.national_id_front_url || reviewing.national_id_back_url) && (
+                <div className="space-y-2 pt-2 border-t border-slate-200">
+                  <p className="font-bold text-slate-900">صور البطاقة الشخصية:</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {reviewing.national_id_front_url && (
+                      <a href={reviewing.national_id_front_url} target="_blank" rel="noopener noreferrer" className="block space-y-1">
+                        <span className="text-[11px] text-slate-500">الوجه الأمامي (اضغط للتكبير)</span>
+                        <img src={reviewing.national_id_front_url} alt="وجه البطاقة الأمامي" className="w-full h-28 object-cover rounded-lg border border-slate-200" />
+                      </a>
+                    )}
+                    {reviewing.national_id_back_url && (
+                      <a href={reviewing.national_id_back_url} target="_blank" rel="noopener noreferrer" className="block space-y-1">
+                        <span className="text-[11px] text-slate-500">الوجه الخلفي (اضغط للتكبير)</span>
+                        <img src={reviewing.national_id_back_url} alt="وجه البطاقة الخلفي" className="w-full h-28 object-cover rounded-lg border border-slate-200" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
 
-                {reviewing.cv_url && (
-                  <a href={reviewing.cv_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline inline-block pt-1">
-                    عرض السيرة الذاتية المرفقة
-                  </a>
+              {renderCustomAnswers(reviewing.custom_answers_json)}
+
+              {reviewing.cv_url && (
+                <a href={reviewing.cv_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline inline-block pt-1 font-semibold">
+                  عرض السيرة الذاتية المرفقة
+                </a>
+              )}
+            </div>
+
+            {/* Certified Trainer Proof Section */}
+            {(Boolean(reviewing.is_certified_trainer) || reviewing.trainer_certificate_url || reviewing.cert_issuer || reviewing.training_specialization) && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs space-y-2.5 text-amber-950">
+                <p className="font-bold text-sm">ملف اعتماد المدرب (لجنة التدريب والتثقيف)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <p><strong>جهة الاعتماد:</strong> {reviewing.cert_issuer || '—'}</p>
+                  <p><strong>رقم الشهادة:</strong> <span className="font-mono-num">{reviewing.cert_number || '—'}</span></p>
+                  <p><strong>التخصص التدريبي:</strong> {reviewing.training_specialization || '—'}</p>
+                </div>
+                {reviewing.trainer_certificate_url && (
+                  <div>
+                    <a
+                      href={reviewing.trainer_certificate_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-amber-300 rounded-lg font-semibold text-blue-700 hover:underline"
+                    >
+                      عرض شهادة المدرب المعتمد المرفقة
+                    </a>
+                  </div>
                 )}
               </div>
             )}
+
             <form onSubmit={submitReview} className="space-y-4 text-xs">
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
                 <p className="font-bold text-slate-900">تعديل بيانات المتقدم</p>
@@ -457,6 +589,10 @@ export const AdminApplicationsTab: React.FC = () => {
                   <div>
                     <label className="block font-semibold mb-1">الاسم الكامل *</label>
                     <input required value={reviewForm.full_name} onChange={(e) => setReviewForm({ ...reviewForm, full_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">السن</label>
+                    <input value={reviewForm.age} onChange={(e) => setReviewForm({ ...reviewForm, age: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-num" />
                   </div>
                   <div>
                     <label className="block font-semibold mb-1">الرقم القومي</label>
@@ -483,8 +619,8 @@ export const AdminApplicationsTab: React.FC = () => {
                     <input value={reviewForm.area} onChange={(e) => setReviewForm({ ...reviewForm, area: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">المؤهل</label>
-                    <input value={reviewForm.qualification} onChange={(e) => setReviewForm({ ...reviewForm, qualification: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
+                    <label className="block font-semibold mb-1">المؤهل / السنة الدراسية</label>
+                    <input value={reviewForm.academic_year || reviewForm.qualification} onChange={(e) => setReviewForm({ ...reviewForm, academic_year: e.target.value, qualification: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
                   </div>
                   <div>
                     <label className="block font-semibold mb-1">الجامعة / المدرسة</label>
@@ -498,7 +634,7 @@ export const AdminApplicationsTab: React.FC = () => {
                     <label className="block font-semibold mb-1">سنة التخرج</label>
                     <input value={reviewForm.graduation_year} onChange={(e) => setReviewForm({ ...reviewForm, graduation_year: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-num" />
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block font-semibold mb-1">اللجنة المرغوبة</label>
                     <select value={reviewForm.preferred_committee_id} onChange={(e) => setReviewForm({ ...reviewForm, preferred_committee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
                       <option value="">-- اختر اللجنة --</option>
@@ -520,35 +656,56 @@ export const AdminApplicationsTab: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold mb-1">القرار</label>
-                <select value={reviewForm.status} onChange={(e) => setReviewForm({ ...reviewForm, status: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
-                  <option value="accepted">قبول العضوية وتفعيل الملف</option>
-                  <option value="needs_info">طلب استكمال البيانات</option>
-                  <option value="rejected">رفض الطلب</option>
-                  <option value="pending">إعادة لقيد المراجعة</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">قرار العضوية</label>
+                  <select value={reviewForm.status} onChange={(e) => setReviewForm({ ...reviewForm, status: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                    <option value="accepted">قبول العضوية وتفعيل الملف</option>
+                    <option value="under_review">قيد المراجعة التفصيلية</option>
+                    <option value="needs_info">طلب استكمال البيانات</option>
+                    <option value="rejected">رفض الطلب</option>
+                    <option value="new">إعادة لحالة جديد</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">اللجنة المعينة</label>
+                  <select value={reviewForm.assigned_committee_id} onChange={(e) => setReviewForm({ ...reviewForm, assigned_committee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                    <option value="">-- اختر اللجنة --</option>
+                    {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">المسمى / المنصب</label>
+                  <input list="sdg-position-presets" value={reviewForm.position_title} onChange={(e) => setReviewForm({ ...reviewForm, position_title: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+                  <datalist id="sdg-position-presets">
+                    <option value="عضو عامل" />
+                    <option value="عضو لجنة" />
+                    <option value="مدرب معتمد" />
+                    <option value="منسق عام لجنة" />
+                    <option value="نائب رئيس لجنة" />
+                    <option value="رئيس لجنة" />
+                    <option value="منسق عام محافظة" />
+                    <option value="نائب منسق عام محافظة" />
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">قرار اعتماد المدرب</label>
+                  <select value={reviewForm.trainer_request_status} onChange={(e) => setReviewForm({ ...reviewForm, trainer_request_status: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                    <option value="none">لا يوجد طلب مدرب</option>
+                    <option value="pending">بانتظار مراجعة الاعتماد</option>
+                    <option value="approved">اعتماد كمدرب بالمبادرة</option>
+                    <option value="rejected">رفض اعتماد المدرب</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block font-semibold mb-1">اللجنة المعينة</label>
-                <select value={reviewForm.assigned_committee_id} onChange={(e) => setReviewForm({ ...reviewForm, assigned_committee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg">
-                  <option value="">-- اختر اللجنة --</option>
-                  {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">المسمى / المنصب</label>
-                <input list="sdg-position-presets" value={reviewForm.position_title} onChange={(e) => setReviewForm({ ...reviewForm, position_title: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-                <datalist id="sdg-position-presets">
-                  <option value="عضو عامل" />
-                  <option value="عضو لجنة" />
-                  <option value="منسق عام لجنة" />
-                  <option value="نائب رئيس لجنة" />
-                  <option value="رئيس لجنة" />
-                  <option value="منسق عام محافظة" />
-                  <option value="نائب منسق عام محافظة" />
-                </datalist>
-              </div>
+
+              {(Boolean(reviewing.is_certified_trainer) || reviewForm.trainer_request_status !== 'none') && (
+                <div>
+                  <label className="block font-semibold mb-1">ملاحظات مراجعة اعتماد المدرب</label>
+                  <input value={reviewForm.trainer_review_notes} onChange={(e) => setReviewForm({ ...reviewForm, trainer_review_notes: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+                </div>
+              )}
+
               <div>
                 <label className="block font-semibold mb-1">ملاحظات الإدارة (تصل للمتقدم عند الاستعلام)</label>
                 <textarea rows={2} value={reviewForm.admin_notes} onChange={(e) => setReviewForm({ ...reviewForm, admin_notes: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
@@ -609,9 +766,28 @@ export const AdminMembersTab: React.FC = () => {
   const [pwdResult, setPwdResult] = useState<{ email: string; password: string; message: string } | null>(null);
   const [pwdError, setPwdError] = useState('');
 
+  // Member edit history logs modal state
+  const [logsModalMember, setLogsModalMember] = useState<any>(null);
+  const [memberLogs, setMemberLogs] = useState<any[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [exportingMembersXlsx, setExportingMembersXlsx] = useState(false);
+
   const flash = (msg: string) => {
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
+  };
+
+  const openLogsModal = async (m: any) => {
+    setLogsModalMember(m);
+    setMemberLogs([]);
+    setLoadingLogs(true);
+    try {
+      const res = await apiFetch(`/api/admin/members/${m.id}/logs`);
+      const d = await res.json();
+      setMemberLogs(Array.isArray(d) ? d : []);
+    } finally {
+      setLoadingLogs(false);
+    }
   };
 
   const load = () => {
@@ -755,7 +931,28 @@ export const AdminMembersTab: React.FC = () => {
             <option value="expired">منتهي</option>
           </select>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={exportingMembersXlsx}
+            onClick={async () => {
+              setExportingMembersXlsx(true);
+              try {
+                const qs = new URLSearchParams();
+                if (statusFilter) qs.set('status', statusFilter);
+                if (committeeFilter) qs.set('committee_id', committeeFilter);
+                await downloadAuthenticatedXlsx(`/api/admin/members/export-xlsx?${qs}`, 'sdg-members.xlsx');
+                flash('تم تصدير قائمة الأعضاء بصيغة Excel بنجاح ✓');
+              } catch (err: any) {
+                flash(err?.message || 'تعذر تصدير Excel');
+              } finally {
+                setExportingMembersXlsx(false);
+              }
+            }}
+            className="px-3 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg inline-flex items-center gap-1 disabled:opacity-60"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> {exportingMembersXlsx ? 'جارٍ التصدير...' : 'تصدير Excel'}
+          </button>
           <button type="button" onClick={() => exportCsv('members.csv', members)} className="px-3 py-2 text-xs border border-slate-300 rounded-lg inline-flex items-center gap-1">
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
@@ -819,10 +1016,17 @@ export const AdminMembersTab: React.FC = () => {
                     )}
                   </td>
                   <td className="py-2.5 px-3 font-semibold">{m.status === 'active' ? 'نشط' : m.status === 'suspended' ? 'موقوف' : 'منتهي'}</td>
-                  <td className="py-2.5 px-3 flex items-center gap-2">
+                  <td className="py-2.5 px-3 flex flex-wrap items-center gap-2">
                     {canEditMember && (
                       <button type="button" onClick={() => openEdit(m)} className="text-blue-700 font-semibold hover:underline">تعديل</button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openLogsModal(m)}
+                      className="inline-flex items-center gap-1 text-slate-700 hover:text-blue-700 font-medium"
+                    >
+                      <History className="w-3.5 h-3.5" /> سجل التعديلات
+                    </button>
                     {canDeleteMember && (
                       <button type="button" onClick={() => deleteMember(m.id)} className="text-red-600 hover:underline">حذف</button>
                     )}
@@ -959,6 +1163,48 @@ export const AdminMembersTab: React.FC = () => {
                   تفعيل وحفظ كلمة المرور
                 </button>
               </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {logsModalMember && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 border border-slate-200 max-h-[85vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold font-display text-slate-950">سجل التعديلات: {logsModalMember.full_name}</h3>
+                <p className="font-mono-num text-[11px] text-slate-500">{logsModalMember.member_number}</p>
+              </div>
+              <button type="button" onClick={() => setLogsModalMember(null)}><X className="w-5 h-5 text-slate-400" /></button>
+            </div>
+            {loadingLogs ? (
+              <p className="py-6 text-center text-slate-500">جارٍ تحميل سجل التعديلات...</p>
+            ) : memberLogs.length === 0 ? (
+              <p className="py-6 text-center text-slate-500">لا توجد تعديلات مسجلة لهذا العضو بعد.</p>
+            ) : (
+              <table className="w-full text-xs text-start">
+                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="py-2 px-2 text-start">الحقل</th>
+                    <th className="py-2 px-2 text-start">القيمة السابقة</th>
+                    <th className="py-2 px-2 text-start">القيمة الجديدة</th>
+                    <th className="py-2 px-2 text-start">المشرف</th>
+                    <th className="py-2 px-2 text-start">التوقيت</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {memberLogs.map((log: any) => (
+                    <tr key={log.id}>
+                      <td className="py-2 px-2 font-semibold text-slate-900">{log.field_name}</td>
+                      <td className="py-2 px-2 text-slate-500">{log.old_value || '—'}</td>
+                      <td className="py-2 px-2 font-semibold text-blue-800">{log.new_value || '—'}</td>
+                      <td className="py-2 px-2 font-mono-num text-slate-600">{log.actor_email}</td>
+                      <td className="py-2 px-2 font-mono-num text-slate-500">{log.created_at}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
         </div>
