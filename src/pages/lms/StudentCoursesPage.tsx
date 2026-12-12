@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Clock, ExternalLink, GraduationCap } from 'lucide-react';
 import { apiFetch } from '../../lib/authFetch';
 import { useApp } from '../../context/AppContext';
-import { SafeImage } from '../../components/SafeImage';
 import { StudentPortalShell } from './StudentPortalLayout';
+import { CourseCoverVisual } from '../../components/CourseCoverVisual';
+
+export { CourseCoverVisual } from '../../components/CourseCoverVisual';
 
 export const StudentCoursesPage: React.FC = () => {
   const { navigate } = useApp();
@@ -52,9 +54,13 @@ export const StudentCoursesPage: React.FC = () => {
               {data.enrollments.map((enr: any) => (
                 <div key={enr.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between">
                   <div>
-                    <div className="aspect-[16/9] bg-slate-100">
-                      <SafeImage src={enr.cover_image} alt={enr.title_ar} fallbackTitle={enr.title_ar} className="w-full h-full object-cover" />
-                    </div>
+                    <CourseCoverVisual
+                      src={enr.cover_image}
+                      title={enr.title_ar}
+                      track={enr.track}
+                      hours={enr.hours}
+                      className="aspect-[16/9]"
+                    />
                     <div className="p-5 space-y-3">
                       <h2 className="text-base font-bold text-slate-950 font-display">{enr.title_ar}</h2>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">

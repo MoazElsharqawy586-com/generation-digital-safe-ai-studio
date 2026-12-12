@@ -64,7 +64,7 @@ const RouterView: React.FC = () => {
   if (path === '/') content = <HomePage />;
   else if (path === '/about') content = <AboutPage />;
   else if (path === '/goals') content = <GoalsPage />;
-  else if (path === '/leadership') content = <LeadershipPage />;
+  else if (path === '/leadership' || path === '/deputies' || path === '/assistants') content = <LeadershipPage />;
   else if (path === '/org-structure') content = <OrgStructurePage />;
   else if (path === '/committees') content = <CommitteesPage />;
   else if (path.startsWith('/committees/')) content = <CommitteesPage slug={decodeURIComponent(path.replace('/committees/', ''))} />;
