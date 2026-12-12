@@ -25,7 +25,7 @@ const lmsUpload = multer({
       cb(null, `lms_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`);
     }
   }),
-  limits: { fileSize: 25 * 1024 * 1024 }
+  limits: { fileSize: 50 * 1024 * 1024 }
 });
 
 function hasFullLmsPermission(req: AuthedRequest): boolean {
@@ -96,32 +96,31 @@ function generateCertificateNumber(): string {
 }
 
 // ==================== LMS FILE UPLOAD ====================
-lmsAdminRouter.post(
-  '/admin/upload',
-  requireAuth,
-  requireLmsAdminOrInstructor,
-  lmsUpload.single('file'),
-  (req: AuthedRequest, res: Response) => {
-    if (!req.file) {
-      res.status(400).json({ error: 'لم يتم اختيار ملف صالح للرفع' });
-      return;
-    }
-    const url = `/uploads/library/${req.file.filename}`;
-    saveMediaBlob({
-      publicUrl: url,
-      folder: 'library',
-      filename: req.file.filename,
-      mimeType: req.file.mimetype,
-      buffer: fs.readFileSync(req.file.path)
-    });
-    res.json({
-      url,
-      file_name: req.file.originalname,
-      file_type: req.file.mimetype,
-      file_size: req.file.size
-    });
+const handleLmsUpload = (req: AuthedRequest, res: Response) => {
+  if (!req.file) {
+    res.status(400).json({ error: 'لم يتم اختيار ملف صالح للرفع' });
+    return;
   }
-);
+  const url = `/uploads/library/${req.file.filename}`;
+  saveMediaBlob({
+    publicUrl: url,
+    folder: 'library',
+    filename: req.file.filename,
+    mimeType: req.file.mimetype,
+    buffer: fs.readFileSync(req.file.path)
+  });
+  res.json({
+    url,
+    file_name: req.file.originalname,
+    file_type: req.file.mimetype,
+    file_size: req.file.size,
+    mime: req.file.mimetype,
+    size: req.file.size
+  });
+};
+
+lmsAdminRouter.post('/admin/upload', requireAuth, requireLmsAdminOrInstructor, lmsUpload.single('file'), handleLmsUpload);
+lmsAdminRouter.post('/admin/upload/:kind', requireAuth, requireLmsAdminOrInstructor, lmsUpload.single('file'), handleLmsUpload);
 
 // ==================== OVERVIEW ====================
 lmsAdminRouter.get('/admin/overview', requireAuth, requireLmsAdmin, (_req: AuthedRequest, res: Response) => {
@@ -365,7 +364,7 @@ lmsAdminRouter.delete('/admin/courses/:id', requireAuth, requireLmsAdmin, (req: 
   res.json({ success: true });
 });
 
-lmsAdminRouter.get('/admin/courses/:id/full', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.get(['/admin/courses/:id/full', '/manage/courses/:id/full'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const courseId = Number(req.params.id);
   const access = canManageCourse(req, courseId);
   if (!access.ok) {
@@ -428,10 +427,32 @@ lmsAdminRouter.get('/admin/courses/:id/full', requireAuth, requireLmsAdminOrInst
     attempts_count: (attemptsCountStmt.get(ex.id) as any).c
   }));
 
+  const attempts = db
+    .prepare(
+      `SELECT a.*, ex.title_ar as exam_title, tr.full_name as trainee_name, tr.trainee_number
+       FROM lms_exam_attempts a
+       JOIN lms_exams ex ON ex.id = a.exam_id
+       JOIN lms_trainees tr ON tr.id = a.trainee_id
+       WHERE a.course_id = ?
+       ORDER BY a.id DESC`
+    )
+    .all(courseId);
+
   const assignments = db
     .prepare(
       `SELECT a.*, (SELECT COUNT(*) FROM lms_assignment_submissions s WHERE s.assignment_id = a.id) as submissions_count
        FROM lms_assignments a WHERE a.course_id = ? ORDER BY a.id DESC`
+    )
+    .all(courseId);
+
+  const submissions = db
+    .prepare(
+      `SELECT s.*, asg.title_ar as assignment_title, asg.max_score, tr.full_name as trainee_name, tr.trainee_number
+       FROM lms_assignment_submissions s
+       JOIN lms_assignments asg ON asg.id = s.assignment_id
+       JOIN lms_trainees tr ON tr.id = s.trainee_id
+       WHERE s.course_id = ?
+       ORDER BY s.id DESC`
     )
     .all(courseId);
 
@@ -463,15 +484,18 @@ lmsAdminRouter.get('/admin/courses/:id/full', requireAuth, requireLmsAdminOrInst
     enrollments,
     applications,
     exams: enrichedExams,
+    attempts,
     assignments,
+    submissions,
     attendanceSessions,
+    sessions: attendanceSessions,
     announcements,
     evaluations
   });
 });
 
 // ==================== MODULES, LESSONS, ATTACHMENTS & FORM BUILDER ====================
-lmsAdminRouter.post('/admin/courses/:courseId/modules', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/courses/:courseId/modules', '/manage/courses/:courseId/modules'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const courseId = Number(req.params.courseId);
   if (!canManageCourse(req, courseId).ok) {
     res.status(403).json({ error: 'غير مصرح' });
@@ -507,7 +531,7 @@ lmsAdminRouter.patch('/admin/modules/:id', requireAuth, requireLmsAdminOrInstruc
   res.json(db.prepare('SELECT * FROM lms_modules WHERE id = ?').get(id));
 });
 
-lmsAdminRouter.delete('/admin/modules/:id', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.delete(['/admin/modules/:id', '/manage/modules/:id'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM lms_modules WHERE id = ?').get(id) as any;
   if (!existing) {
@@ -520,6 +544,45 @@ lmsAdminRouter.delete('/admin/modules/:id', requireAuth, requireLmsAdminOrInstru
   }
   db.prepare('DELETE FROM lms_modules WHERE id = ?').run(id);
   res.json({ success: true });
+});
+
+lmsAdminRouter.post('/manage/courses/:courseId/lessons', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.courseId);
+  if (!canManageCourse(req, courseId).ok) {
+    res.status(403).json({ error: 'غير مصرح' });
+    return;
+  }
+  const b = req.body || {};
+  const moduleId = Number(b.module_id || 0);
+  const mod = moduleId
+    ? (db.prepare('SELECT * FROM lms_modules WHERE id = ? AND course_id = ?').get(moduleId, courseId) as any)
+    : (db.prepare('SELECT * FROM lms_modules WHERE course_id = ? ORDER BY sort_order ASC, id ASC LIMIT 1').get(courseId) as any);
+  if (!mod) {
+    res.status(404).json({ error: 'الوحدة غير موجودة داخل هذه الدورة' });
+    return;
+  }
+  const info = db
+    .prepare(
+      `INSERT INTO lms_lessons (course_id, module_id, title_ar, title_en, lesson_type, summary_ar, content_ar, video_url, meeting_url, scheduled_at, duration_minutes, is_free_preview, is_published, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      courseId,
+      mod.id,
+      String(b.title_ar || 'درس جديد'),
+      String(b.title_en || ''),
+      String(b.lesson_type || 'video'),
+      String(b.summary_ar || ''),
+      String(b.content_ar || ''),
+      String(b.video_url || ''),
+      String(b.meeting_url || ''),
+      String(b.scheduled_at || ''),
+      Number(b.duration_minutes ?? 20),
+      b.is_free_preview ? 1 : 0,
+      b.is_published !== false ? 1 : 0,
+      Number(b.sort_order ?? 0)
+    );
+  res.status(201).json(db.prepare('SELECT * FROM lms_lessons WHERE id = ?').get(info.lastInsertRowid));
 });
 
 lmsAdminRouter.post('/admin/modules/:moduleId/lessons', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
@@ -592,7 +655,7 @@ lmsAdminRouter.patch('/admin/lessons/:id', requireAuth, requireLmsAdminOrInstruc
   res.json(db.prepare('SELECT * FROM lms_lessons WHERE id = ?').get(id));
 });
 
-lmsAdminRouter.delete('/admin/lessons/:id', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.delete(['/admin/lessons/:id', '/manage/lessons/:id'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM lms_lessons WHERE id = ?').get(id) as any;
   if (!existing) {
@@ -607,7 +670,7 @@ lmsAdminRouter.delete('/admin/lessons/:id', requireAuth, requireLmsAdminOrInstru
   res.json({ success: true });
 });
 
-lmsAdminRouter.post('/admin/lessons/:lessonId/attachments', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/lessons/:lessonId/attachments', '/manage/lessons/:lessonId/attachments'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const lessonId = Number(req.params.lessonId);
   const lesson = db.prepare('SELECT * FROM lms_lessons WHERE id = ?').get(lessonId) as any;
   if (!lesson) {
@@ -1061,7 +1124,7 @@ lmsAdminRouter.post('/admin/courses/:courseId/enroll', requireAuth, requireLmsAd
 });
 
 // ==================== EXAMS & QUESTIONS ====================
-lmsAdminRouter.post('/admin/courses/:courseId/exams', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/courses/:courseId/exams', '/manage/courses/:courseId/exams'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const courseId = Number(req.params.courseId);
   if (!canManageCourse(req, courseId).ok) {
     res.status(403).json({ error: 'غير مصرح' });
@@ -1101,7 +1164,7 @@ lmsAdminRouter.delete('/admin/exams/:id', requireAuth, requireLmsAdminOrInstruct
   res.json({ success: true });
 });
 
-lmsAdminRouter.post('/admin/exams/:examId/questions', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/exams/:examId/questions', '/manage/exams/:examId/questions'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const examId = Number(req.params.examId);
   const ex = db.prepare('SELECT * FROM lms_exams WHERE id = ?').get(examId) as any;
   if (!ex || !canManageCourse(req, ex.course_id).ok) {
@@ -1109,6 +1172,16 @@ lmsAdminRouter.post('/admin/exams/:examId/questions', requireAuth, requireLmsAdm
     return;
   }
   const b = req.body || {};
+  const parsedOptions = Array.isArray(b.options)
+    ? JSON.stringify(b.options)
+    : typeof b.options_text === 'string' && b.options_text.trim()
+      ? JSON.stringify(
+          b.options_text
+            .split(/\r?\n/)
+            .map((s: string) => s.trim())
+            .filter(Boolean)
+        )
+      : String(b.options_json || '[]');
   const info = db
     .prepare(
       `INSERT INTO lms_exam_questions (exam_id, question_type, question_text, options_json, correct_answer, points, sort_order)
@@ -1118,7 +1191,7 @@ lmsAdminRouter.post('/admin/exams/:examId/questions', requireAuth, requireLmsAdm
       examId,
       String(b.question_type || 'mcq'),
       String(b.question_text || ''),
-      Array.isArray(b.options) ? JSON.stringify(b.options) : String(b.options_json || '[]'),
+      parsedOptions,
       String(b.correct_answer || ''),
       Number(b.points ?? 1),
       Number(b.sort_order ?? 0)
@@ -1157,7 +1230,7 @@ lmsAdminRouter.get('/admin/exams/:examId/attempts', requireAuth, requireLmsAdmin
   res.json(rows);
 });
 
-lmsAdminRouter.patch('/admin/exam-attempts/:attemptId/grade', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+const handleGradeAttempt = (req: AuthedRequest, res: Response) => {
   const attemptId = Number(req.params.attemptId);
   const att = db.prepare('SELECT * FROM lms_exam_attempts WHERE id = ?').get(attemptId) as any;
   if (!att || !canManageCourse(req, att.course_id).ok) {
@@ -1177,10 +1250,13 @@ lmsAdminRouter.patch('/admin/exam-attempts/:attemptId/grade', requireAuth, requi
      WHERE id = ?`
   ).run(manualScore, totalScore, percentage, passed, req.user?.email || 'admin', attemptId);
   res.json(db.prepare('SELECT * FROM lms_exam_attempts WHERE id = ?').get(attemptId));
-});
+};
+
+lmsAdminRouter.patch('/admin/exam-attempts/:attemptId/grade', requireAuth, requireLmsAdminOrInstructor, handleGradeAttempt);
+lmsAdminRouter.post('/manage/attempts/:attemptId/grade', requireAuth, requireLmsAdminOrInstructor, handleGradeAttempt);
 
 // ==================== ASSIGNMENTS ====================
-lmsAdminRouter.post('/admin/courses/:courseId/assignments', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/courses/:courseId/assignments', '/manage/courses/:courseId/assignments'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const courseId = Number(req.params.courseId);
   if (!canManageCourse(req, courseId).ok) {
     res.status(403).json({ error: 'غير مصرح' });
@@ -1237,7 +1313,7 @@ lmsAdminRouter.get('/admin/assignments/:assignmentId/submissions', requireAuth, 
   res.json(rows);
 });
 
-lmsAdminRouter.patch('/admin/submissions/:submissionId/grade', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+const handleGradeSubmission = (req: AuthedRequest, res: Response) => {
   const submissionId = Number(req.params.submissionId);
   const sub = db.prepare('SELECT * FROM lms_assignment_submissions WHERE id = ?').get(submissionId) as any;
   if (!sub || !canManageCourse(req, sub.course_id).ok) {
@@ -1245,16 +1321,21 @@ lmsAdminRouter.patch('/admin/submissions/:submissionId/grade', requireAuth, requ
     return;
   }
   const b = req.body || {};
+  const status = b.status === 'returned' ? 'returned' : 'graded';
+  const nextScore = b.score !== undefined && b.score !== null && b.score !== '' ? Number(b.score) : sub.score;
   db.prepare(
     `UPDATE lms_assignment_submissions
-     SET score = ?, feedback_ar = ?, status = 'graded', graded_by = ?, graded_at = datetime('now')
+     SET score = ?, feedback_ar = ?, status = ?, graded_by = ?, graded_at = datetime('now')
      WHERE id = ?`
-  ).run(Number(b.score ?? 0), String(b.feedback_ar || ''), req.user?.email || 'admin', submissionId);
+  ).run(nextScore ?? null, String(b.feedback_ar || ''), status, req.user?.email || 'admin', submissionId);
   res.json(db.prepare('SELECT * FROM lms_assignment_submissions WHERE id = ?').get(submissionId));
-});
+};
+
+lmsAdminRouter.patch('/admin/submissions/:submissionId/grade', requireAuth, requireLmsAdminOrInstructor, handleGradeSubmission);
+lmsAdminRouter.post('/manage/submissions/:submissionId/grade', requireAuth, requireLmsAdminOrInstructor, handleGradeSubmission);
 
 // ==================== ATTENDANCE & QR ====================
-lmsAdminRouter.post('/admin/courses/:courseId/attendance-sessions', requireAuth, requireLmsAdminOrInstructor, async (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/courses/:courseId/attendance-sessions', '/manage/courses/:courseId/attendance-sessions'], requireAuth, requireLmsAdminOrInstructor, async (req: AuthedRequest, res: Response) => {
   const courseId = Number(req.params.courseId);
   if (!canManageCourse(req, courseId).ok) {
     res.status(403).json({ error: 'غير مصرح' });
@@ -1292,7 +1373,7 @@ lmsAdminRouter.patch('/admin/attendance-sessions/:id', requireAuth, requireLmsAd
   res.json({ success: true });
 });
 
-lmsAdminRouter.get('/admin/attendance-sessions/:sessionId/records', requireAuth, requireLmsAdminOrInstructor, async (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.get(['/admin/attendance-sessions/:sessionId/records', '/manage/attendance-sessions/:sessionId/records'], requireAuth, requireLmsAdminOrInstructor, async (req: AuthedRequest, res: Response) => {
   const sessionId = Number(req.params.sessionId);
   const sess = db.prepare('SELECT * FROM lms_attendance_sessions WHERE id = ?').get(sessionId) as any;
   if (!sess || !canManageCourse(req, sess.course_id).ok) {
@@ -1301,47 +1382,65 @@ lmsAdminRouter.get('/admin/attendance-sessions/:sessionId/records', requireAuth,
   }
   const records = db
     .prepare(
-      `SELECT ar.*, tr.full_name as trainee_name, tr.trainee_number
-       FROM lms_attendance_records ar
-       JOIN lms_trainees tr ON tr.id = ar.trainee_id
-       WHERE ar.session_id = ? ORDER BY ar.id DESC`
+      `SELECT e.trainee_id,
+              tr.full_name,
+              tr.full_name as trainee_name,
+              tr.trainee_number,
+              COALESCE(ar.status, 'absent') as status,
+              COALESCE(ar.note, '') as note
+       FROM lms_enrollments e
+       JOIN lms_trainees tr ON tr.id = e.trainee_id
+       LEFT JOIN lms_attendance_records ar ON ar.session_id = ? AND ar.trainee_id = e.trainee_id
+       WHERE e.course_id = ?
+       ORDER BY tr.full_name ASC`
     )
-    .all(sessionId);
+    .all(sessionId, sess.course_id);
   const qrDataUrl = await QRCode.toDataURL(sess.qr_token, { width: 220, margin: 1 });
   res.json({ session: { ...sess, qrDataUrl }, records });
 });
 
-lmsAdminRouter.post('/admin/attendance-sessions/:sessionId/mark', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+lmsAdminRouter.post(['/admin/attendance-sessions/:sessionId/mark', '/manage/attendance-sessions/:sessionId/mark'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const sessionId = Number(req.params.sessionId);
   const sess = db.prepare('SELECT * FROM lms_attendance_sessions WHERE id = ?').get(sessionId) as any;
   if (!sess || !canManageCourse(req, sess.course_id).ok) {
     res.status(403).json({ error: 'غير مصرح' });
     return;
   }
-  const traineeId = Number(req.body?.trainee_id || 0);
-  const status = String(req.body?.status || 'present');
-  db.prepare(
+
+  const entries: Array<{ trainee_id: number; status: string; note?: string }> = Array.isArray(req.body?.entries)
+    ? req.body.entries
+    : req.body?.trainee_id
+      ? [{ trainee_id: Number(req.body.trainee_id), status: String(req.body.status || 'present'), note: String(req.body.note || '') }]
+      : [];
+
+  const upsertStmt = db.prepare(
     `INSERT INTO lms_attendance_records (session_id, course_id, trainee_id, status, note, recorded_by)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(session_id, trainee_id) DO UPDATE SET status = excluded.status, note = excluded.note, recorded_by = excluded.recorded_by`
-  ).run(sessionId, sess.course_id, traineeId, status, String(req.body?.note || ''), req.user?.email || 'admin');
-
+  );
   const totalSessions = (db.prepare('SELECT COUNT(*) c FROM lms_attendance_sessions WHERE course_id = ?').get(sess.course_id) as any).c;
-  const presentCount = (
-    db
-      .prepare("SELECT COUNT(*) c FROM lms_attendance_records WHERE course_id = ? AND trainee_id = ? AND status IN ('present', 'excused')")
-      .get(sess.course_id, traineeId) as any
-  ).c;
-  const pct = totalSessions > 0 ? Math.round((presentCount / totalSessions) * 100) : 0;
-  db.prepare('UPDATE lms_enrollments SET attendance_percent = ? WHERE course_id = ? AND trainee_id = ?').run(pct, sess.course_id, traineeId);
+  const presentCountStmt = db.prepare("SELECT COUNT(*) c FROM lms_attendance_records WHERE course_id = ? AND trainee_id = ? AND status IN ('present', 'late', 'excused')");
+  const updateEnrStmt = db.prepare('UPDATE lms_enrollments SET attendance_percent = ? WHERE course_id = ? AND trainee_id = ?');
+
+  const tx = db.transaction(() => {
+    for (const entry of entries) {
+      const traineeId = Number(entry.trainee_id || 0);
+      if (!traineeId) continue;
+      const status = String(entry.status || 'present');
+      upsertStmt.run(sessionId, sess.course_id, traineeId, status, String(entry.note || ''), req.user?.email || 'admin');
+      const presentCount = (presentCountStmt.get(sess.course_id, traineeId) as any).c;
+      const pct = totalSessions > 0 ? Math.round((presentCount / totalSessions) * 100) : 0;
+      updateEnrStmt.run(pct, sess.course_id, traineeId);
+    }
+  });
+  tx();
 
   res.json({ success: true });
 });
 
 // ==================== ANNOUNCEMENTS & CERTIFICATES ====================
-lmsAdminRouter.post('/admin/courses/:courseId/announcements', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
-  const courseId = Number(req.params.courseId);
-  if (!canManageCourse(req, courseId).ok) {
+const createCourseAnnouncement = (req: AuthedRequest, res: Response, courseId: number) => {
+  if (!courseId || !canManageCourse(req, courseId).ok) {
     res.status(403).json({ error: 'غير مصرح' });
     return;
   }
@@ -1362,6 +1461,14 @@ lmsAdminRouter.post('/admin/courses/:courseId/announcements', requireAuth, requi
       b.is_pinned ? 1 : 0
     );
   res.status(201).json(db.prepare('SELECT * FROM lms_announcements WHERE id = ?').get(info.lastInsertRowid));
+};
+
+lmsAdminRouter.post(['/admin/courses/:courseId/announcements', '/manage/courses/:courseId/announcements'], requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+  createCourseAnnouncement(req, res, Number(req.params.courseId));
+});
+
+lmsAdminRouter.post('/manage/announcements', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
+  createCourseAnnouncement(req, res, Number(req.body?.course_id || 0));
 });
 
 lmsAdminRouter.delete('/admin/announcements/:id', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
@@ -1492,22 +1599,24 @@ lmsAdminRouter.get('/admin/courses/:courseId/export.xlsx', requireAuth, requireL
 lmsAdminRouter.get('/instructor/dashboard', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
   const inst = getInstructorForUser(req.user!.userId);
   const isFullAdmin = hasFullLmsPermission(req);
+  const selectFields = `
+    (SELECT COUNT(*) FROM lms_enrollments e WHERE e.course_id = t.id) as enrollments_count,
+    (SELECT COUNT(*) FROM lms_enrollments e WHERE e.course_id = t.id) as enrolled_count,
+    (SELECT COUNT(*) FROM lms_lessons l WHERE l.course_id = t.id) as lessons_count,
+    (SELECT COUNT(*) FROM lms_exams ex WHERE ex.course_id = t.id) as exams_count,
+    (SELECT COUNT(*) FROM lms_assignment_submissions s WHERE s.course_id = t.id AND s.status IN ('submitted', 'resubmitted')) as pending_submissions,
+    (SELECT COUNT(*) FROM lms_exam_attempts a WHERE a.course_id = t.id AND a.status = 'pending_review') as pending_exams
+  `;
   const courses = isFullAdmin && !inst
     ? db
         .prepare(
-          `SELECT t.*,
-                  (SELECT COUNT(*) FROM lms_enrollments e WHERE e.course_id = t.id) as enrollments_count,
-                  (SELECT COUNT(*) FROM lms_lessons l WHERE l.course_id = t.id) as lessons_count,
-                  (SELECT COUNT(*) FROM lms_exams ex WHERE ex.course_id = t.id) as exams_count
+          `SELECT t.*, ${selectFields}
            FROM trainings t WHERE COALESCE(t.is_archived, 0) = 0 ORDER BY t.id DESC`
         )
         .all()
     : db
         .prepare(
-          `SELECT DISTINCT t.*,
-                  (SELECT COUNT(*) FROM lms_enrollments e WHERE e.course_id = t.id) as enrollments_count,
-                  (SELECT COUNT(*) FROM lms_lessons l WHERE l.course_id = t.id) as lessons_count,
-                  (SELECT COUNT(*) FROM lms_exams ex WHERE ex.course_id = t.id) as exams_count
+          `SELECT DISTINCT t.*, ${selectFields}
            FROM trainings t
            LEFT JOIN lms_course_instructors ci ON ci.course_id = t.id
            WHERE COALESCE(t.is_archived, 0) = 0 AND (t.instructor_id = ? OR ci.instructor_id = ?)

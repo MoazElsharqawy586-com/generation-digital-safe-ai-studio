@@ -25,7 +25,6 @@ import {
   buildRobotsTxt,
   buildSitemapIndexXml,
   buildSitemapXml,
-  buildSsrFallbackHtml,
   getSettingsMap,
   guessImageMime,
   resolveBaseUrl,
@@ -1519,13 +1518,6 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     .replace('</head>', `${metaBlock}\n  </head>`);
 
   const isNoindex = robotsContent.includes('noindex');
-  if (!isNoindex) {
-    const ssrFallback = buildSsrFallbackHtml(cleanPath, pageTitle, pageDesc, settings);
-    if (ssrFallback) {
-      outputHtml = outputHtml.replace('<div id="root"></div>', `<div id="root">${ssrFallback}</div>`);
-    }
-  }
-
   return { html: outputHtml, noindex: isNoindex };
 }
 
