@@ -3,7 +3,6 @@ import { ShieldCheck } from 'lucide-react';
 
 interface SafeImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   fallbackTitle?: string;
-  priority?: boolean;
 }
 
 export const SafeImage: React.FC<SafeImageProps> = ({
@@ -11,7 +10,6 @@ export const SafeImage: React.FC<SafeImageProps> = ({
   alt,
   className = '',
   fallbackTitle,
-  priority,
   ...rest
 }) => {
   const [failed, setFailed] = useState(false);
@@ -35,8 +33,6 @@ export const SafeImage: React.FC<SafeImageProps> = ({
       alt={alt || ''}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      loading={priority ? 'eager' : rest.loading}
-      fetchPriority={priority ? 'high' : rest.fetchPriority}
       className={className}
       {...rest}
     />

@@ -52,7 +52,7 @@ export const LeadershipPage: React.FC = () => {
               {t('يمكن لمسؤولي المبادرة إضافة رئيس المبادرة ونائبه وأعضاء الإدارة ورؤساء اللجان مباشرة من لوحة التحكم.', 'Initiative administrators can add leadership profiles directly from the Admin Dashboard.')}
             </p>
             <button type="button" onClick={() => navigate('/committees')} className="px-5 py-2.5 text-sm font-semibold bg-blue-700 text-white rounded-xl">
-              {t('استعراض اللجان العشر', 'Explore the 10 Committees')}
+              {t('استعراض اللجان التسع', 'Explore the 9 Committees')}
             </button>
           </div>
         ) : (
@@ -320,7 +320,7 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
           <p className="text-xs font-semibold text-cyan-400">{t('الهيكل التنظيمي والتخصصي', 'Organizational Committees')}</p>
           <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('اللجان المتخصصة بالمبادرة', 'Specialized Committees')}</h1>
           <p className="text-slate-300 max-w-2xl">
-            {t('تعمل مبادرة جيل رقمي آمن عبر 10 لجان نوعية مستقلة إداريًا لتحقيق أهداف التوعية والتدريب والتحول الرقمي.', 'Ten independent specialized committees driving awareness, certified training, technology, and community engagement.')}
+            {t('تعمل مبادرة جيل رقمي آمن عبر 9 لجان نوعية متكاملة لتحقيق أهداف التوعية والتدريب والتحول الرقمي.', 'Nine specialized committees driving awareness, training, technology, and community engagement.')}
           </p>
         </div>
       </section>

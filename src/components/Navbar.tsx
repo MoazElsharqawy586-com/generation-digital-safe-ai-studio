@@ -26,13 +26,9 @@ export const Navbar: React.FC = () => {
       id: 'programs',
       label: t('البرامج والتدريب', 'Programs'),
       items: [
-        { label: t('بوابة الدورات والتقديم', 'Training Catalog'), path: '/training' },
-        { label: t('بوابة المتدرب', 'Trainee Portal'), path: '/student-portal' },
-        { label: t('الاستعلام عن طلب تدريب', 'Track Application'), path: '/registration-status' },
-        { label: t('التحقق من شهادة', 'Verify Certificate'), path: '/verify-certificate' },
         { label: t('الأنشطة والفعاليات', 'Events & Activities'), path: '/events' },
         { label: t('البرامج التدريبية', 'Training Tracks'), path: '/trainings' },
-        { label: t('المشروعات', 'Projects'), path: '/projects' }
+        { label: t('المبادرات والمشروعات', 'Projects'), path: '/projects' }
       ]
     },
     {

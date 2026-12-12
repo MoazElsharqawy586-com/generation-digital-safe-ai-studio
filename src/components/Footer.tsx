@@ -109,7 +109,7 @@ export const Footer: React.FC = () => {
                 ['/committees', t('اللجان التخصصية', 'Committees')],
                 ['/news-and-events', t('الأخبار والأنشطة والفعاليات', 'News & Events')],
                 ['/trainings', t('البرامج التدريبية', 'Training Programs')],
-                ['/projects', t('المشروعات', 'Projects')]
+                ['/projects', t('المبادرات والمشروعات', 'Projects')]
               ].map(([path, label]) => (
                 <li key={path}>
                   <button type="button" onClick={() => navigate(path)} className="hover:text-cyan-300 transition-colors">

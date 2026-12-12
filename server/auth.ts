@@ -39,9 +39,7 @@ export const PERMISSION_GROUPS = [
       { key: 'members', label_ar: 'عرض قائمة الأعضاء' },
       { key: 'members:create', label_ar: 'إضافة عضو / مستخدم جديد' },
       { key: 'members:edit', label_ar: 'تعديل بيانات الأعضاء وتفعيل كلمات المرور' },
-      { key: 'members:photo_review', label_ar: 'مراجعة واعتماد صور الأعضاء والكارنيهات' },
-      { key: 'members:export', label_ar: 'تصدير تقارير وسجلات الأعضاء Excel' },
-      { key: 'members:delete', label_ar: 'أرشفة الأعضاء (الحذف النهائي محظور)' }
+      { key: 'members:delete', label_ar: 'حذف الأعضاء' }
     ]
   },
   {
@@ -54,23 +52,21 @@ export const PERMISSION_GROUPS = [
   },
   {
     id: 'content_group',
-    title_ar: 'المحتوى الإعلامي واللجان والهيكل التنظيمي',
+    title_ar: 'المحتوى الإعلامي واللجان والفعاليات',
     items: [
       { key: 'dashboard', label_ar: 'عرض لوحة الإحصائيات العامة' },
       { key: 'leadership', label_ar: 'إدارة القيادات والهيكل التنظيمي' },
-      { key: 'org:manage', label_ar: 'تعيين ونقل وترقية المناصب والقيادات باللجان' },
-      { key: 'committees', label_ar: 'إدارة اللجان التخصصية العشر' },
-      { key: 'committees:workspace', label_ar: 'الوصول لمساحة عمل اللجان وتوجيهاتها' },
+      { key: 'committees', label_ar: 'إدارة اللجان التخصصية' },
       { key: 'news', label_ar: 'إدارة الأخبار والبيانات الإعلامية' },
       { key: 'events', label_ar: 'إدارة الأنشطة والفعاليات' },
-      { key: 'projects', label_ar: 'إدارة المشروعات' },
+      { key: 'projects', label_ar: 'إدارة المبادرات والمشروعات' },
       { key: 'media', label_ar: 'إدارة معرض الصور والفيديوهات' },
       { key: 'partners', label_ar: 'إدارة الشركاء والشريط المتحرك' }
     ]
   },
   {
     id: 'academy_settings_group',
-    title_ar: 'التدريب والشهادات والإعدادات وحماية البيانات',
+    title_ar: 'التدريب والشهادات والإعدادات',
     items: [
       { key: 'trainings', label_ar: 'إدارة البرامج التدريبية' },
       { key: 'certificates', label_ar: 'إصدار الشهادات الإلكترونية' },
@@ -78,83 +74,23 @@ export const PERMISSION_GROUPS = [
       { key: 'contacts', label_ar: 'إدارة رسائل تواصل معنا' },
       { key: 'logos', label_ar: 'إدارة الشعارات والهوية البصرية' },
       { key: 'settings', label_ar: 'إعدادات الموقع والهوية البصرية و SEO' },
-      { key: 'db:protection', label_ar: 'فحص سلامة قاعدة البيانات والنسخ الاحتياطي' },
       { key: 'audit', label_ar: 'عرض سجل التدقيق والعمليات' }
-    ]
-  },
-  {
-    id: 'lms_group',
-    title_ar: 'نظام إدارة التعلم وبوابة المتدرب (LMS)',
-    items: [
-      { key: 'lms', label_ar: 'الوصول إلى لوحة إدارة التدريب (LMS)' },
-      { key: 'lms:courses', label_ar: 'إنشاء وتعديل وأرشفة الدورات والمناهج' },
-      { key: 'lms:applications', label_ar: 'مراجعة وقبول ورفض طلبات الالتحاق بالدورات' },
-      { key: 'lms:trainees', label_ar: 'إدارة ملفات المتدربين والتسجيلات' },
-      { key: 'lms:instructors', label_ar: 'إدارة حسابات وصلاحيات المدربين' },
-      { key: 'lms:grading', label_ar: 'إدارة الاختبارات والتكليفات والتقييم' },
-      { key: 'lms:attendance', label_ar: 'إدارة جلسات وسجلات الحضور والغياب' },
-      { key: 'lms:reports', label_ar: 'عرض وتصدير تقارير التدريب' }
     ]
   }
 ];
 
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
   super_admin: ['*'],
-  president: ['*'],
-  vice_president: [
-    'dashboard',
-    'members',
-    'members:create',
-    'members:edit',
-    'members:photo_review',
-    'members:export',
-    'applications',
-    'cards',
-    'leadership',
-    'org:manage',
-    'committees',
-    'committees:workspace',
-    'news',
-    'events',
-    'trainings',
-    'projects',
-    'media',
-    'certificates',
-    'partners',
-    'library',
-    'contacts',
-    'db:protection',
-    'audit'
-  ],
-  assistant_president: [
-    'dashboard',
-    'members',
-    'members:edit',
-    'members:photo_review',
-    'members:export',
-    'applications',
-    'cards',
-    'leadership',
-    'committees',
-    'committees:workspace',
-    'events',
-    'projects',
-    'audit'
-  ],
   admin: [
     'dashboard',
     'members',
     'members:create',
     'members:edit',
-    'members:photo_review',
-    'members:export',
     'members:delete',
     'applications',
     'cards',
     'leadership',
-    'org:manage',
     'committees',
-    'committees:workspace',
     'news',
     'events',
     'trainings',
@@ -166,75 +102,16 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'contacts',
     'logos',
     'settings',
-    'db:protection',
     'admins',
     'admins:create',
     'admins:edit',
     'admins:delete',
-    'audit',
-    'lms',
-    'lms:courses',
-    'lms:applications',
-    'lms:trainees',
-    'lms:instructors',
-    'lms:grading',
-    'lms:attendance',
-    'lms:reports'
+    'audit'
   ],
-  committee_head: [
-    'dashboard',
-    'members',
-    'members:edit',
-    'members:photo_review',
-    'members:export',
-    'applications',
-    'committees:read',
-    'committees:workspace',
-    'events'
-  ],
-  committee_vp: [
-    'dashboard',
-    'members',
-    'members:edit',
-    'members:photo_review',
-    'applications',
-    'committees:read',
-    'committees:workspace',
-    'events'
-  ],
-  committee_assistant: [
-    'dashboard',
-    'members',
-    'applications',
-    'committees:read',
-    'committees:workspace'
-  ],
-  membership_manager: ['dashboard', 'members', 'members:create', 'members:edit', 'members:photo_review', 'members:export', 'applications', 'cards', 'committees:read', 'committees:workspace'],
+  membership_manager: ['dashboard', 'members', 'members:create', 'members:edit', 'applications', 'cards', 'committees:read'],
   media_manager: ['dashboard', 'news', 'media', 'partners', 'logos', 'events:read'],
-  training_manager: [
-    'dashboard',
-    'trainings',
-    'certificates',
-    'library',
-    'lms',
-    'lms:courses',
-    'lms:applications',
-    'lms:trainees',
-    'lms:instructors',
-    'lms:grading',
-    'lms:attendance',
-    'lms:reports'
-  ],
-  supervisor: [
-    'dashboard',
-    'trainings',
-    'lms',
-    'lms:applications',
-    'lms:trainees',
-    'lms:attendance',
-    'lms:reports'
-  ],
-  committee_manager: ['dashboard', 'committees', 'committees:workspace', 'leadership', 'org:manage', 'events', 'members:read'],
+  training_manager: ['dashboard', 'trainings', 'certificates', 'library'],
+  committee_manager: ['dashboard', 'committees', 'leadership', 'events', 'members:read'],
   content_editor: ['dashboard', 'news', 'projects', 'library', 'events']
 };
 
@@ -244,10 +121,6 @@ export interface SessionPayload {
   name: string;
   role: string;
   adminRole?: string;
-  committeeId?: number | null;
-  committeeName?: string;
-  scopeType?: 'global' | 'committee';
-  adminTitleAr?: string;
   permissions: string[];
   exp: number;
 }
@@ -292,26 +165,12 @@ export function getFreshUserSession(userId: number): SessionPayload | null {
   if (!user || user.status !== 'active') return null;
 
   const admin = db
-    .prepare(
-      `SELECT a.role, a.permissions_json, a.committee_id, a.scope_type, a.title_ar, c.name_ar as committee_name
-       FROM admins a
-       LEFT JOIN committees c ON c.id = a.committee_id
-       WHERE a.user_id = ?`
-    )
-    .get(user.id) as
-    | {
-        role: string;
-        permissions_json: string;
-        committee_id: number | null;
-        scope_type: string | null;
-        title_ar: string | null;
-        committee_name: string | null;
-      }
-    | undefined;
+    .prepare('SELECT role, permissions_json FROM admins WHERE user_id = ?')
+    .get(user.id) as { role: string; permissions_json: string } | undefined;
 
   let perms: string[] = [];
   if (admin) {
-    if (admin.role === 'super_admin' || admin.role === 'president') {
+    if (admin.role === 'super_admin') {
       perms = ['*'];
     } else {
       try {
@@ -329,35 +188,9 @@ export function getFreshUserSession(userId: number): SessionPayload | null {
     name: user.name,
     role: user.role,
     adminRole: admin?.role,
-    committeeId: admin?.committee_id ?? null,
-    committeeName: admin?.committee_name || undefined,
-    scopeType: admin?.scope_type === 'committee' ? 'committee' : 'global',
-    adminTitleAr: admin?.title_ar || undefined,
     permissions: perms,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7
   };
-}
-
-export function getAdminCommitteeScope(user?: SessionPayload): number | null {
-  if (!user || !user.adminRole) return null;
-  const globalRoles = new Set(['super_admin', 'president', 'vice_president', 'assistant_president', 'admin']);
-  if (globalRoles.has(user.adminRole)) return null;
-  if (user.scopeType === 'committee' && user.committeeId) {
-    return Number(user.committeeId);
-  }
-  if (['committee_head', 'committee_vp', 'committee_assistant'].includes(user.adminRole) && user.committeeId) {
-    return Number(user.committeeId);
-  }
-  return null;
-}
-
-export function isUpperInitiativeAdmin(user?: SessionPayload): boolean {
-  if (!user || !user.adminRole) return false;
-  return (
-    ['super_admin', 'president', 'vice_president', 'admin'].includes(user.adminRole) ||
-    (user.permissions || []).includes('*') ||
-    (user.permissions || []).includes('org:manage')
-  );
 }
 
 export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -455,122 +288,3 @@ export function logAudit(
     console.error('Audit log error:', err);
   }
 }
-
-export function logSystemAudit(
-  actorEmail: string,
-  action: string,
-  entityType: string,
-  entityId: string | number | bigint = '',
-  details: Record<string, unknown> = {},
-  ipAddress = ''
-) {
-  try {
-    db.prepare(
-      `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-       VALUES (NULL, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      actorEmail || 'system',
-      action,
-      entityType,
-      String(entityId),
-      JSON.stringify(details),
-      ipAddress
-    );
-  } catch (err) {
-    console.error('System audit log error:', err);
-  }
-}
-
-export const BOOTSTRAPPED_FOUNDER_EMAILS = new Set([
-  'generationdigitalsafe@gmail.com'
-]);
-
-let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
-
-function getFirebaseProjectId(): string {
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-      if (cfg?.projectId) return String(cfg.projectId).trim();
-    }
-  } catch {
-    // Fallback below
-  }
-  return 'burnished-groove-wc70r';
-}
-
-async function fetchGoogleSecureTokenCerts(): Promise<Record<string, string>> {
-  const now = Date.now();
-  if (cachedGoogleCerts && cachedGoogleCerts.expiresAt > now) {
-    return cachedGoogleCerts.certs;
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-  try {
-    const res = await fetch(
-      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
-      { method: 'GET', signal: controller.signal }
-    );
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const certs = (await res.json()) as Record<string, string>;
-    const cc = String(res.headers.get('cache-control') || '');
-    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
-    const maxAgeMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600 * 1000;
-    cachedGoogleCerts = { certs, expiresAt: now + maxAgeMs };
-    return certs;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function verifyFirebaseGoogleIdToken(
-  idToken: string
-): Promise<{ email: string; name: string; picture: string; sub: string } | null> {
-  try {
-    const parts = String(idToken || '').trim().split('.');
-    if (parts.length !== 3) return null;
-    const [headerB64, payloadB64, sigB64] = parts;
-    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
-    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-
-    if (header?.alg !== 'RS256' || !header?.kid) return null;
-    const projectId = getFirebaseProjectId();
-    const expectedIss = `https://securetoken.google.com/${projectId}`;
-    const nowSec = Math.floor(Date.now() / 1000);
-
-    if (payload?.aud !== projectId) return null;
-    if (payload?.iss !== expectedIss) return null;
-    if (!payload?.sub || typeof payload.sub !== 'string') return null;
-    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) return null;
-    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
-    if (payload?.email_verified !== true || !payload?.email) return null;
-
-    let certs = await fetchGoogleSecureTokenCerts();
-    let certPem = certs[header.kid];
-    if (!certPem) {
-      cachedGoogleCerts = null;
-      certs = await fetchGoogleSecureTokenCerts();
-      certPem = certs[header.kid];
-    }
-    if (!certPem) return null;
-
-    const verifier = crypto.createVerify('RSA-SHA256');
-    verifier.update(`${headerB64}.${payloadB64}`);
-    verifier.end();
-    const sigBuf = Buffer.from(sigB64, 'base64url');
-    if (!verifier.verify(certPem, sigBuf)) return null;
-
-    return {
-      email: String(payload.email).trim().toLowerCase(),
-      name: String(payload.name || '').trim(),
-      picture: String(payload.picture || '').trim(),
-      sub: String(payload.sub)
-    };
-  } catch {
-    return null;
-  }
-}
-

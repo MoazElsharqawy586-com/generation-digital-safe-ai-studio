@@ -1,55 +1,28 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, CheckSquare, Copy, Database, Download, Edit3, KeyRound, Lock, Plus, RefreshCw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, CheckSquare, Edit3, KeyRound, Lock, Plus, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { uploadAdminFile } from './adminHelpers';
-import { apiFetch, extractApiError } from '../../lib/authFetch';
+import { apiFetch } from '../../lib/authFetch';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 
 export const AdminContactsTab: React.FC = () => {
-  const { liveVersion } = useApp();
   const [list, setList] = useState<any[]>([]);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
-
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5000);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/contacts');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل الرسائل'));
-        return false;
-      }
-      const d = await r.json();
-      setList(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الرسائل');
-      return false;
-    }
-  };
-  useEffect(() => { load(); }, [liveVersion]);
+  const load = () => apiFetch('/api/admin/contacts').then((r) => r.json()).then((d) => setList(Array.isArray(d) ? d : []));
+  useEffect(() => { load(); }, []);
 
   return (
     <div className="space-y-4">
       <AdminSectionSaveBar
         sectionName="الرسائل والشكاوى"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
-          if (ok) flash('تم حفظ ومزامنة حالة الرسائل بنجاح ✓');
-          return ok;
+          await load();
+          flash('تم حفظ ومزامنة حالة الرسائل بنجاح ✓');
         }}
       />
       <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
@@ -63,17 +36,9 @@ export const AdminContactsTab: React.FC = () => {
                   <select
                     value={m.status}
                     onChange={async (e) => {
-                      try {
-                        const res = await apiFetch(`/api/admin/contacts/${m.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: e.target.value }) });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر تحديث حالة الرسالة'));
-                          return;
-                        }
-                        await load();
-                        flash('تم حفظ حالة الرسالة بنجاح ✓');
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/contacts/${m.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: e.target.value }) });
+                      await load();
+                      flash('تم حفظ حالة الرسالة بنجاح ✓');
                     }}
                     className="px-2 py-1 border border-slate-200 rounded"
                   >
@@ -84,17 +49,9 @@ export const AdminContactsTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/contacts/${m.id}`, { method: 'DELETE' });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر حذف الرسالة'));
-                          return;
-                        }
-                        await load();
-                        flash('تم حذف الرسالة بنجاح ✓');
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
+                      await apiFetch(`/api/admin/contacts/${m.id}`, { method: 'DELETE' });
+                      await load();
+                      flash('تم حذف الرسالة بنجاح ✓');
                     }}
                     className="p-1.5 text-red-600 hover:bg-red-50 rounded"
                     title="حذف الرسالة"
@@ -114,155 +71,30 @@ export const AdminContactsTab: React.FC = () => {
 };
 
 export const AdminSettingsTab: React.FC = () => {
-  const { refreshBootstrap, user, liveVersion, hasPermission } = useApp();
+  const { refreshBootstrap } = useApp();
   const [form, setForm] = useState<Record<string, string>>({});
-  const formRef = useRef<Record<string, string>>({});
-  const lastServerSnapshotRef = useRef('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [backupBusy, setBackupBusy] = useState(false);
-  const [backupNotice, setBackupNotice] = useState('');
-  const [backupError, setBackupError] = useState('');
-  const [dbIntegrity, setDbIntegrity] = useState<any>(null);
-  const [dbBackupBusy, setDbBackupBusy] = useState(false);
-
-  const canDbProtect = hasPermission('db:protection') || user?.adminRole === 'super_admin' || user?.adminRole === 'president';
-
-  const loadDbIntegrity = async () => {
-    if (!canDbProtect) return;
-    try {
-      const r = await apiFetch('/api/admin/system/db-integrity');
-      if (r.ok) setDbIntegrity(await r.json());
-    } catch {
-      // ignore
-    }
-  };
 
   useEffect(() => {
-    formRef.current = form;
-  }, [form]);
-
-  const flashError = (msg: string) => {
-    setSaved(false);
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const loadSettings = async (onlyIfClean = false) => {
-    try {
-      const r = await apiFetch('/api/admin/settings');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل الإعدادات الحالية'));
-        return;
-      }
-      const d = (await r.json()) || {};
-      const snap = JSON.stringify(d);
-      if (onlyIfClean && JSON.stringify(formRef.current) !== lastServerSnapshotRef.current) {
-        return;
-      }
-      lastServerSnapshotRef.current = snap;
-      setForm(d);
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الإعدادات');
-    }
-  };
-
-  useEffect(() => {
-    void loadSettings(false);
-    void loadDbIntegrity();
+    apiFetch('/api/admin/settings')
+      .then((r) => r.json())
+      .then((d) => setForm(d || {}));
   }, []);
 
-  useEffect(() => {
-    if (liveVersion > 0 && !saving) {
-      void loadSettings(true);
-    }
-  }, [liveVersion]);
-
-  const persistSettings = async (): Promise<boolean> => {
+  const persistSettings = async () => {
     setSaving(true);
-    setErrorMsg('');
     try {
-      const res = await apiFetch('/api/admin/settings', {
+      await apiFetch('/api/admin/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form)
       });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ الإعدادات'));
-        return false;
-      }
-      lastServerSnapshotRef.current = JSON.stringify(form);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
       await refreshBootstrap();
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ الإعدادات');
-      return false;
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleExportBackup = async () => {
-    setBackupBusy(true);
-    setBackupNotice('');
-    setBackupError('');
-    try {
-      const res = await apiFetch('/api/admin/backup-export');
-      if (!res.ok) {
-        setBackupError(await extractApiError(res, 'تعذر تصدير النسخة الاحتياطية'));
-        return;
-      }
-      const payload = await res.json();
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `sdg-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      setBackupNotice('تم تنزيل ملف البيانات الكاملة بنجاح ✓ يمكنك استيراده مباشرة في المعاينة أو الموقع الآخر.');
-    } catch {
-      setBackupError('تعذر الاتصال بالخادم أثناء تصدير النسخة الاحتياطية');
-    } finally {
-      setBackupBusy(false);
-    }
-  };
-
-  const handleImportBackup = async (file?: File) => {
-    if (!file) return;
-    setBackupBusy(true);
-    setBackupNotice('');
-    setBackupError('');
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      if (!parsed || parsed.format !== 'sdg-platform-backup-v1' || !parsed.tables) {
-        setBackupError('ملف النسخة الاحتياطية غير صالح أو بصيغة غير مدعومة.');
-        return;
-      }
-      const res = await apiFetch('/api/admin/backup-import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(parsed)
-      });
-      if (!res.ok) {
-        setBackupError(await extractApiError(res, 'تعذر استيراد ملف البيانات'));
-        return;
-      }
-      const result = await res.json();
-      await loadSettings(false);
-      await refreshBootstrap();
-      const totalImported = Object.values((result?.importedCounts || result?.imported || {}) as Record<string, number>).reduce((acc, n) => acc + Number(n || 0), 0);
-      setBackupNotice(`تمت استعادة ومزامنة جميع البيانات بنجاح (${totalImported} سجل) ✓ وتم تحديث المعاينة والموقع تلقائيًا.`);
-    } catch {
-      setBackupError('تعذر قراءة ملف JSON أو استيراده. تأكد من اختيار ملف نسخة احتياطية سليم.');
-    } finally {
-      setBackupBusy(false);
     }
   };
 
@@ -271,26 +103,11 @@ export const AdminSettingsTab: React.FC = () => {
     await persistSettings();
   };
 
-  const handleUploadSettingImage = async (
-    field: string,
-    folder: 'avatars' | 'documents' | 'images' | 'logos' | 'media',
-    file?: File
-  ) => {
-    if (!file) return;
-    try {
-      const url = await uploadAdminFile(file, folder);
-      setForm((prev) => ({ ...prev, [field]: url }));
-    } catch (err: any) {
-      flashError(err?.message || 'تعذر رفع الصورة');
-    }
-  };
-
   return (
     <div className="space-y-4">
       <AdminSectionSaveBar
         sectionName="إعدادات الموقع والهوية البصرية"
         notice={saved ? 'تم حفظ جميع الإعدادات وتحديث الموقع بنجاح ✓' : ''}
-        error={errorMsg}
         onSave={persistSettings}
         saving={saving}
         saveLabel="حفظ الإعدادات"
@@ -302,12 +119,6 @@ export const AdminSettingsTab: React.FC = () => {
             <Save className="w-4 h-4" /> {saved ? 'تم الحفظ ✓' : 'حفظ الإعدادات'}
           </button>
         </div>
-
-        {errorMsg && (
-          <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl font-bold">
-            {errorMsg}
-          </div>
-        )}
 
         {/* Membership Auto Card Toggle */}
         <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex items-center justify-between gap-4">
@@ -339,17 +150,17 @@ export const AdminSettingsTab: React.FC = () => {
             <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 cursor-pointer hover:bg-slate-50">
               <img src={form.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg'} alt="شعار المبادرة" className="w-12 h-12 object-contain rounded" />
               <span className="inline-flex items-center gap-1 font-semibold"><Upload className="w-3.5 h-3.5 text-blue-700" /> شعار جيل رقمي آمن</span>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadSettingImage('logo_url', 'logos', e.target.files?.[0])} />
+              <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, logo_url: await uploadAdminFile(f, 'logos') }); }} />
             </label>
             <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 cursor-pointer hover:bg-slate-50">
               <img src={form.umbrella_logo_url || '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg'} alt="شعار حكاية وطن" className="w-12 h-12 object-contain rounded" />
               <span className="inline-flex items-center gap-1 font-semibold"><Upload className="w-3.5 h-3.5 text-blue-700" /> شعار اتحاد حكاية وطن</span>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadSettingImage('umbrella_logo_url', 'logos', e.target.files?.[0])} />
+              <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, umbrella_logo_url: await uploadAdminFile(f, 'logos') }); }} />
             </label>
             <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 cursor-pointer hover:bg-slate-50">
               <img src={form.ministry_logo_url || '/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg'} alt="شعار وزارة التضامن" className="w-12 h-12 object-contain rounded" />
               <span className="inline-flex items-center gap-1 font-semibold"><Upload className="w-3.5 h-3.5 text-blue-700" /> شعار وزارة التضامن</span>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadSettingImage('ministry_logo_url', 'logos', e.target.files?.[0])} />
+              <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, ministry_logo_url: await uploadAdminFile(f, 'logos') }); }} />
             </label>
             <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl p-3 cursor-pointer hover:bg-slate-50">
               {form.hero_image_url ? (
@@ -358,7 +169,7 @@ export const AdminSettingsTab: React.FC = () => {
                 <Upload className="w-6 h-6 text-blue-700" />
               )}
               <span className="font-semibold">تغيير صورة الواجهة (Hero)</span>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadSettingImage('hero_image_url', 'images', e.target.files?.[0])} />
+              <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, hero_image_url: await uploadAdminFile(f, 'images') }); }} />
             </label>
           </div>
           <p className="text-[11px] text-slate-500">
@@ -421,190 +232,6 @@ export const AdminSettingsTab: React.FC = () => {
           </button>
         </div>
       </form>
-
-      {user?.adminRole === 'super_admin' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-slate-900 text-cyan-300 flex items-center justify-center shrink-0">
-                <Database className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-base font-bold text-slate-950 font-display">
-                  نسخ احتياطي ومزامنة البيانات الكاملة (نقل بين الموقع والمعاينة)
-                </h3>
-                <p className="text-slate-600 leading-relaxed max-w-2xl">
-                  يمكنك تنزيل ملف يحتوي على جميع القيادات والأعضاء والكارنيهات والأخبار والفعاليات والتدريبات والشركاء والشهادات والإعدادات من بيئة، ثم استيراده هنا بنقرة واحدة دون إعادة إدخال البيانات من الصفر (مع استبعاد كلمات المرور وسجلات الأمان تلقائيًا).
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {backupNotice && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl font-bold">
-              {backupNotice}
-            </div>
-          )}
-          {backupError && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl font-bold">
-              {backupError}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              type="button"
-              disabled={backupBusy}
-              onClick={handleExportBackup}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-semibold disabled:opacity-60"
-            >
-              <Download className="w-4 h-4 text-cyan-300" />
-              <span>{backupBusy ? 'جارٍ التجهيز...' : 'تنزيل نسخة البيانات الكاملة (.json)'}</span>
-            </button>
-
-            <label className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-semibold cursor-pointer">
-              <Upload className="w-4 h-4" />
-              <span>{backupBusy ? 'جارٍ الاستيراد...' : 'استيراد / استعادة ملف البيانات (.json)'}</span>
-              <input
-                type="file"
-                accept="application/json,.json"
-                disabled={backupBusy}
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) void handleImportBackup(file);
-                }}
-              />
-            </label>
-          </div>
-        </div>
-      )}
-
-      {canDbProtect && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-950 font-display">مركز حماية قاعدة البيانات والنسخ الاحتياطي الموثق</h3>
-                <p className="text-slate-600 mt-0.5">
-                  فحص سلامة قاعدة البيانات SQLite، تأكيد بقاء بيانات المؤسسين والأعضاء والوسائط المضمنة، وإنشاء نسخة احتياطية فورية بـ VACUUM INTO قبل أي نشر.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={dbBackupBusy}
-              onClick={async () => {
-                setDbBackupBusy(true);
-                setBackupError('');
-                setBackupNotice('');
-                try {
-                  const res = await apiFetch('/api/admin/system/create-backup', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ label: 'pre_publish_verified' })
-                  });
-                  const d = await res.json().catch(() => ({}));
-                  if (!res.ok) {
-                    setBackupError(d.error || 'تعذر إنشاء النسخة الاحتياطية');
-                    return;
-                  }
-                  setBackupNotice(d.message || 'تم إنشاء النسخة الاحتياطية الموثقة بنجاح ✓');
-                  await loadDbIntegrity();
-                } catch {
-                  setBackupError('تعذر الاتصال بالخادم');
-                } finally {
-                  setDbBackupBusy(false);
-                }
-              }}
-              className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-            >
-              <Database className="w-4 h-4" />
-              <span>{dbBackupBusy ? 'جارٍ الإنشاء والفحص...' : 'إنشاء نسخة احتياطية موثقة (.db)'}</span>
-            </button>
-          </div>
-
-          {dbIntegrity && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <p className="text-slate-500">فحص PRAGMA</p>
-                  <p className={`font-bold text-sm mt-0.5 ${dbIntegrity.integrityOk ? 'text-emerald-700' : 'text-red-700'}`}>
-                    {dbIntegrity.integrityOk ? 'سليمة (OK)' : dbIntegrity.integrityResult}
-                  </p>
-                </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <p className="text-slate-500">حجم القاعدة</p>
-                  <p className="font-bold font-mono-num tabular-nums text-sm mt-0.5">{(Number(dbIntegrity.dbSizeBytes || 0) / 1024).toFixed(1)} KB</p>
-                </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <p className="text-slate-500">الأعضاء / الكارنيهات</p>
-                  <p className="font-bold font-mono-num tabular-nums text-sm mt-0.5">{dbIntegrity.counts.members} / {dbIntegrity.counts.cards}</p>
-                </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <p className="text-slate-500">اللجان النشطة</p>
-                  <p className="font-bold font-mono-num tabular-nums text-sm mt-0.5">{dbIntegrity.counts.committees}</p>
-                </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <p className="text-slate-500">المرفقات المحمية DB</p>
-                  <p className="font-bold font-mono-num tabular-nums text-sm mt-0.5">{dbIntegrity.counts.mediaBlobs} ملف</p>
-                </div>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                  <p className="text-slate-500">سجلات المؤسسين</p>
-                  <p className="font-bold font-mono-num tabular-nums text-sm mt-0.5 text-emerald-700">{dbIntegrity.foundersCount} / 4</p>
-                </div>
-              </div>
-
-              {Array.isArray(dbIntegrity.backups) && dbIntegrity.backups.length > 0 && (
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-bold text-slate-800">
-                    النسخ الاحتياطية المحفوظة ({dbIntegrity.backups.length})
-                  </div>
-                  <div className="divide-y divide-slate-100 max-h-52 overflow-y-auto">
-                    {dbIntegrity.backups.map((b: any) => (
-                      <div key={b.filename} className="px-4 py-2 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="font-mono-num font-semibold text-slate-900 truncate">{b.filename}</p>
-                          <p className="font-mono-num text-[11px] text-slate-500">
-                            {(Number(b.sizeBytes || 0) / 1024).toFixed(1)} KB · {String(b.updatedAt || '').slice(0, 19).replace('T', ' ')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const r = await apiFetch(`/api/admin/system/backups/${encodeURIComponent(b.filename)}`);
-                              if (!r.ok) return;
-                              const blob = await r.blob();
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = b.filename;
-                              document.body.appendChild(a);
-                              a.click();
-                              a.remove();
-                              URL.revokeObjectURL(url);
-                            } catch {
-                              // ignore
-                            }
-                          }}
-                          className="px-3 py-1 border border-slate-300 hover:border-blue-600 rounded-lg font-semibold inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <Download className="w-3.5 h-3.5" /> تنزيل
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 };
@@ -616,11 +243,11 @@ interface PermissionGroup {
 }
 
 export const AdminUsersRbacTab: React.FC = () => {
-  const { user, hasPermission, liveVersion, committees } = useApp();
+  const { user, hasPermission } = useApp();
   const [admins, setAdmins] = useState<any[]>([]);
   const [permissionGroups, setPermissionGroups] = useState<PermissionGroup[]>([]);
   const [roleDefaults, setRoleDefaults] = useState<Record<string, string[]>>({});
-  const [form, setForm] = useState({ name: '', email: '', password: '', admin_role: 'admin', title_ar: '', committee_id: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', admin_role: 'admin', title_ar: '' });
   const [err, setErr] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [pwdEdit, setPwdEdit] = useState<{ user_id: number; name: string; password: string } | null>(null);
@@ -631,8 +258,6 @@ export const AdminUsersRbacTab: React.FC = () => {
     title_ar: string;
     admin_role: string;
     status: string;
-    committee_id: string;
-    scope_type: string;
   } | null>(null);
   const [permModal, setPermModal] = useState<{
     user_id: number;
@@ -642,116 +267,33 @@ export const AdminUsersRbacTab: React.FC = () => {
     perms: string[];
   } | null>(null);
   const [savingPerms, setSavingPerms] = useState(false);
-  const [resetRequests, setResetRequests] = useState<any[]>([]);
-  const [issuedResetCode, setIssuedResetCode] = useState<{ code: string; email: string; userName?: string; expiresAt: string } | null>(null);
-  const [issuingUserId, setIssuingUserId] = useState<number | null>(null);
-  const [issuingResetId, setIssuingResetId] = useState<number | null>(null);
 
   const isSuperAdmin = user?.adminRole === 'super_admin';
   const canCreateAdmin = hasPermission('admins:create');
   const canEditAdmin = hasPermission('admins:edit');
   const canDeleteAdmin = hasPermission('admins:delete');
 
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/admins');
-      if (!r.ok) {
-        setErr(await extractApiError(r, 'تعذر تحميل قائمة المشرفين'));
-        return false;
-      }
-      const d = await r.json();
-      setAdmins(d.admins || []);
-      if (Array.isArray(d.permissionGroups)) setPermissionGroups(d.permissionGroups);
-      if (d.roleDefaults) setRoleDefaults(d.roleDefaults);
-
-      if (user?.adminRole === 'super_admin') {
-        try {
-          const rr = await apiFetch('/api/admin/password-resets');
-          if (rr.ok) {
-            const rd = await rr.json();
-            setResetRequests(Array.isArray(rd.resets) ? rd.resets : []);
-          }
-        } catch {
-          // ignore secondary fetch error
-        }
-      }
-      return true;
-    } catch {
-      setErr('تعذر الاتصال بالخادم أثناء تحميل المشرفين');
-      return false;
-    }
-  };
+  const load = () =>
+    apiFetch('/api/admin/admins')
+      .then((r) => r.json())
+      .then((d) => {
+        setAdmins(d.admins || []);
+        if (Array.isArray(d.permissionGroups)) setPermissionGroups(d.permissionGroups);
+        if (d.roleDefaults) setRoleDefaults(d.roleDefaults);
+      });
   useEffect(() => {
     load();
-  }, [isSuperAdmin]);
-
-  useEffect(() => {
-    if (liveVersion > 0 && !permModal && !editingAdmin && !pwdEdit) {
-      void load();
-    }
-  }, [liveVersion]);
-
-  const handleIssueResetForUser = async (targetUserId: number) => {
-    setIssuingUserId(targetUserId);
-    setErr('');
-    setOkMsg('');
-    try {
-      const res = await apiFetch(`/api/admin/users/${targetUserId}/issue-reset-code`, { method: 'POST' });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'تعذر إصدار رمز الاستعادة');
-      setIssuedResetCode({
-        code: d.code,
-        email: d.email,
-        userName: d.userName,
-        expiresAt: d.expiresAt
-      });
-      setOkMsg(`تم إصدار رمز استعادة مؤقت للحساب (${d.email}) بنجاح ✓`);
-      void load();
-    } catch (e: any) {
-      setErr(e?.message || 'تعذر إصدار رمز الاستعادة');
-    } finally {
-      setIssuingUserId(null);
-    }
-  };
-
-  const handleIssueResetForRequest = async (resetId: number) => {
-    setIssuingResetId(resetId);
-    setErr('');
-    setOkMsg('');
-    try {
-      const res = await apiFetch(`/api/admin/password-resets/${resetId}/issue-code`, { method: 'POST' });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'تعذر إصدار رمز الاستعادة');
-      setIssuedResetCode({
-        code: d.code,
-        email: d.email,
-        expiresAt: d.expiresAt
-      });
-      setOkMsg(`تم توليد رمز استعادة جديد للبريد (${d.email}) بنجاح ✓`);
-      void load();
-    } catch (e: any) {
-      setErr(e?.message || 'تعذر إصدار رمز الاستعادة');
-    } finally {
-      setIssuingResetId(null);
-    }
-  };
+  }, []);
 
   const roleLabels: Record<string, string> = {
-    super_admin: 'Super Admin — المدير العام',
-    president: 'رئيس المبادرة (صلاحيات عليا)',
-    vice_president: 'نائب رئيس المبادرة',
-    assistant_president: 'مساعد رئيس المبادرة',
-    admin: 'Admin — مدير تنفيذي',
-    committee_head: 'رئيس لجنة (نطاق لجنة محددة)',
-    committee_vp: 'نائب رئيس لجنة (نطاق لجنة محددة)',
-    committee_assistant: 'مساعد رئيس لجنة (نطاق لجنة محددة)',
-    membership_manager: 'مسؤول العضوية والكارنيهات',
-    media_manager: 'مسؤول الإعلام',
-    training_manager: 'مسؤول التدريب',
-    committee_manager: 'مسؤول اللجان',
-    content_editor: 'محرر محتوى'
+    super_admin: 'Super Admin — مدير عام',
+    admin: 'Admin — مدير',
+    membership_manager: 'Membership Manager — مسؤول العضوية',
+    media_manager: 'Media Manager — مسؤول الإعلام',
+    training_manager: 'Training Manager — مسؤول التدريب',
+    committee_manager: 'Committee Manager — مسؤول اللجان',
+    content_editor: 'Content Editor — محرر محتوى'
   };
-  const isCommitteeRole = (role: string) => ['committee_head', 'committee_vp', 'committee_assistant'].includes(role);
 
   const allowedRoleEntries = Object.entries(roleLabels).filter(
     ([k]) => k !== 'super_admin' || isSuperAdmin
@@ -815,12 +357,9 @@ export const AdminUsersRbacTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="إدارة المشرفين والصلاحيات"
         notice={okMsg}
-        error={err}
         onSave={async () => {
-          setErr('');
-          const ok = await load();
-          if (ok) setOkMsg('تم حفظ ومزامنة بيانات المشرفين والصلاحيات بنجاح ✓');
-          return ok;
+          await load();
+          setOkMsg('تم حفظ ومزامنة بيانات المشرفين والصلاحيات بنجاح ✓');
         }}
       />
 
@@ -852,17 +391,13 @@ export const AdminUsersRbacTab: React.FC = () => {
             const res = await apiFetch('/api/admin/admins', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                ...form,
-                committee_id: form.committee_id ? Number(form.committee_id) : null,
-                scope_type: isCommitteeRole(form.admin_role) ? 'committee' : 'global'
-              })
+              body: JSON.stringify(form)
             });
             const d = await res.json();
             if (!res.ok) setErr(d.error || 'تعذر الإنشاء');
             else {
               setOkMsg(d.promoted ? 'تمت ترقية الحساب المسجل مسبقًا إلى مشرف بنجاح.' : 'تم إنشاء حساب المشرف الجديد بنجاح.');
-              setForm({ name: '', email: '', password: '', admin_role: 'admin', title_ar: '', committee_id: '' });
+              setForm({ name: '', email: '', password: '', admin_role: 'admin', title_ar: '' });
               load();
             }
           }}
@@ -871,30 +406,20 @@ export const AdminUsersRbacTab: React.FC = () => {
           <div>
             <h3 className="text-base font-bold text-slate-950 font-display">إضافة مشرف جديد أو ترقية عضو للإدارة (RBAC)</h3>
             <p className="text-slate-500 mt-0.5">
-              أدخل بريدًا جديدًا لإنشاء حساب مشرف، أو أدخل بريد عضو مسجل مسبقًا لترقيته وتحديد صلاحياته ونطاق لجنته.
+              أدخل بريدًا جديدًا لإنشاء حساب مشرف، أو أدخل بريد عضو مسجل مسبقًا لترقيته وتحديد صلاحياته (كلمة المرور اختيارية عند الترقية).
             </p>
           </div>
           {err && <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg">{err}</div>}
           {okMsg && <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg">{okMsg}</div>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <input required placeholder="الاسم" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
             <input required type="email" placeholder="البريد الإلكتروني" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
             <input type="password" minLength={8} placeholder="كلمة المرور (8+ أو فارغة للترقية)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
-            <select value={form.admin_role} onChange={(e) => setForm({ ...form, admin_role: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg bg-white">
+            <select value={form.admin_role} onChange={(e) => setForm({ ...form, admin_role: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg">
               {allowedRoleEntries.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-            <select
-              required={isCommitteeRole(form.admin_role)}
-              disabled={!isCommitteeRole(form.admin_role)}
-              value={form.committee_id}
-              onChange={(e) => setForm({ ...form, committee_id: e.target.value })}
-              className="px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:opacity-50"
-            >
-              <option value="">{isCommitteeRole(form.admin_role) ? '-- اختر اللجنة المسؤولة * --' : 'نطاق عام للمبادرة'}</option>
-              {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-            </select>
             <button type="submit" className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold inline-flex items-center justify-center gap-1">
-              <Save className="w-3.5 h-3.5" /> حفظ وإضافة
+              <Save className="w-3.5 h-3.5" /> حفظ وإضافة / ترقية مشرف
             </button>
           </div>
         </form>
@@ -923,32 +448,18 @@ export const AdminUsersRbacTab: React.FC = () => {
                   <td className="py-3 px-3">
                     <p className="font-bold text-slate-950">{a.name}</p>
                     <p className="font-mono-num text-[11px] text-slate-500">{a.email}</p>
-                    {a.committee_name && (
-                      <p className="text-[11px] text-blue-700 font-semibold mt-0.5">نطاق: {a.committee_name}</p>
-                    )}
                   </td>
                   <td className="py-3 px-3">
                     <select
                       value={a.admin_role}
                       disabled={!canEditAdmin || (isTargetSuper && !isSuperAdmin)}
                       onChange={async (e) => {
-                        setErr('');
-                        setOkMsg('');
-                        try {
-                          const res = await apiFetch(`/api/admin/admins/${a.user_id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ admin_role: e.target.value, committee_id: a.committee_id || null })
-                          });
-                          if (!res.ok) {
-                            setErr(await extractApiError(res, 'تعذر تعديل الدور'));
-                            return;
-                          }
-                          setOkMsg(`تم تحديث دور (${a.name}) بنجاح ✓`);
-                          load();
-                        } catch {
-                          setErr('تعذر الاتصال بالخادم');
-                        }
+                        await apiFetch(`/api/admin/admins/${a.user_id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ admin_role: e.target.value })
+                        });
+                        load();
                       }}
                       className="px-2 py-1 border border-slate-200 rounded disabled:opacity-60"
                     >
@@ -979,23 +490,12 @@ export const AdminUsersRbacTab: React.FC = () => {
                       type="button"
                       disabled={!canEditAdmin || (isTargetSuper && !isSuperAdmin)}
                       onClick={async () => {
-                        setErr('');
-                        setOkMsg('');
-                        try {
-                          const res = await apiFetch(`/api/admin/admins/${a.user_id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ status: a.status === 'active' ? 'suspended' : 'active' })
-                          });
-                          if (!res.ok) {
-                            setErr(await extractApiError(res, 'تعذر تغيير حالة المشرف'));
-                            return;
-                          }
-                          setOkMsg(`تم تحديث حالة (${a.name}) بنجاح ✓`);
-                          load();
-                        } catch {
-                          setErr('تعذر الاتصال بالخادم');
-                        }
+                        await apiFetch(`/api/admin/admins/${a.user_id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ status: a.status === 'active' ? 'suspended' : 'active' })
+                        });
+                        load();
                       }}
                       className={`font-semibold ${a.status === 'active' ? 'text-emerald-700' : 'text-red-600'} disabled:opacity-50`}
                     >
@@ -1024,9 +524,7 @@ export const AdminUsersRbacTab: React.FC = () => {
                                 email: a.email || '',
                                 title_ar: a.title_ar || '',
                                 admin_role: a.admin_role || 'admin',
-                                status: a.status || 'active',
-                                committee_id: a.committee_id ? String(a.committee_id) : '',
-                                scope_type: a.scope_type || 'global'
+                                status: a.status || 'active'
                               })
                             }
                             className="inline-flex items-center gap-1 px-2 py-1 border border-blue-200 bg-blue-50 text-blue-700 rounded-md hover:bg-blue-100 font-semibold"
@@ -1040,36 +538,14 @@ export const AdminUsersRbacTab: React.FC = () => {
                           >
                             <KeyRound className="w-3.5 h-3.5" /> كلمة المرور
                           </button>
-                          {isSuperAdmin && (
-                            <button
-                              type="button"
-                              disabled={issuingUserId === a.user_id}
-                              onClick={() => void handleIssueResetForUser(a.user_id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 border border-emerald-200 bg-emerald-50 text-emerald-800 rounded-md hover:bg-emerald-100 font-semibold disabled:opacity-60"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                              <span>{issuingUserId === a.user_id ? 'جارٍ...' : 'رمز استعادة'}</span>
-                            </button>
-                          )}
                         </>
                       )}
                       {canDeleteAdmin && !isTargetSuper && (
                         <button
                           type="button"
                           onClick={async () => {
-                            setErr('');
-                            setOkMsg('');
-                            try {
-                              const res = await apiFetch(`/api/admin/admins/${a.user_id}`, { method: 'DELETE' });
-                              if (!res.ok) {
-                                setErr(await extractApiError(res, 'تعذر حذف المشرف'));
-                                return;
-                              }
-                              setOkMsg('تم حذف المشرف بنجاح ✓');
-                              load();
-                            } catch {
-                              setErr('تعذر الاتصال بالخادم');
-                            }
+                            await apiFetch(`/api/admin/admins/${a.user_id}`, { method: 'DELETE' });
+                            load();
                           }}
                           className="p-1 text-red-600 hover:bg-red-50 rounded"
                         >
@@ -1084,118 +560,6 @@ export const AdminUsersRbacTab: React.FC = () => {
           </tbody>
         </table>
       </div>
-
-      {/* Password Reset Requests & Code Issuance (Super Admin Only) */}
-      {isSuperAdmin && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-950 font-display flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-blue-700" />
-                <span>طلبات استرجاع كلمات المرور وإصدار الرموز المؤقتة</span>
-              </h3>
-              <p className="text-slate-500 mt-0.5">
-                أصدر رمز استعادة مؤقت (صالح لمدة 60 دقيقة) لأي حساب طلب استرجاع كلمة المرور أو مباشرة من جدول المشرفين أعلاه.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void load()}
-              className="px-3 py-1.5 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 font-semibold inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> تحديث الطلبات
-            </button>
-          </div>
-
-          {issuedResetCode && (
-            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="font-bold text-emerald-950">
-                  تم إصدار رمز الاستعادة المؤقت للحساب: <span className="font-mono-num">{issuedResetCode.email}</span>
-                </p>
-                <p className="text-emerald-800">
-                  الرمز: <strong className="font-mono-num text-sm tracking-wider bg-white px-2.5 py-0.5 rounded border border-emerald-300 select-all">{issuedResetCode.code}</strong>
-                  {' '}· صالح حتى <span className="font-mono-num">{String(issuedResetCode.expiresAt).slice(0, 16).replace('T', ' ')}</span>
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(issuedResetCode.code);
-                    setOkMsg(`تم نسخ الرمز (${issuedResetCode.code}) إلى الحافظة ✓`);
-                  }}
-                  className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold inline-flex items-center gap-1.5"
-                >
-                  <Copy className="w-3.5 h-3.5" /> نسخ الرمز
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIssuedResetCode(null)}
-                  className="p-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="border border-slate-200 rounded-xl overflow-x-auto">
-            <table className="w-full text-xs text-start">
-              <thead className="bg-slate-50 border-b border-slate-200">
-                <tr>
-                  <th className="py-2 px-3 text-start">المستخدم</th>
-                  <th className="py-2 px-3 text-start">البريد الإلكتروني</th>
-                  <th className="py-2 px-3 text-start">الحالة</th>
-                  <th className="py-2 px-3 text-start">تاريخ الطلب</th>
-                  <th className="py-2 px-3 text-start">الإجراء</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {resetRequests.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-6 text-center text-slate-500">
-                      لا توجد طلبات استرجاع كلمات مرور مسجلة حتى الآن.
-                    </td>
-                  </tr>
-                ) : (
-                  resetRequests.map((reqItem) => {
-                    const isUsed = Boolean(reqItem.used_at);
-                    const isExpired = !isUsed && new Date(reqItem.expires_at).getTime() < Date.now();
-                    return (
-                      <tr key={reqItem.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">{reqItem.user_name || '—'}</td>
-                        <td className="py-2.5 px-3 font-mono-num text-slate-700">{reqItem.email}</td>
-                        <td className="py-2.5 px-3">
-                          {isUsed ? (
-                            <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-600 font-semibold">تم الاستخدام / الاستبدال</span>
-                          ) : isExpired ? (
-                            <span className="px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 font-semibold">منتهي الصلاحية</span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold">بانتظار الاستخدام</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono-num text-slate-500">{reqItem.created_at}</td>
-                        <td className="py-2.5 px-3">
-                          <button
-                            type="button"
-                            disabled={issuingResetId === reqItem.id}
-                            onClick={() => void handleIssueResetForRequest(reqItem.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-md font-semibold disabled:opacity-60"
-                          >
-                            <KeyRound className="w-3 h-3 text-cyan-300" />
-                            <span>{issuingResetId === reqItem.id ? 'جارٍ الإصدار...' : 'إصدار رمز مؤقت'}</span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       {/* Granular Permissions Management Modal (Super Admin Only) */}
       {permModal && (
@@ -1214,7 +578,6 @@ export const AdminUsersRbacTab: React.FC = () => {
                 <X className="w-5 h-5 text-slate-400" />
               </button>
             </div>
-            {err && <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{err}</div>}
 
             {/* Quick Bulk Helpers */}
             <div className="flex flex-wrap items-center gap-2">
@@ -1326,26 +689,21 @@ export const AdminUsersRbacTab: React.FC = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                setErr('');
-                try {
-                  const res = await apiFetch(`/api/admin/admins/${pwdEdit.user_id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ password: pwdEdit.password })
-                  });
-                  if (res.ok) {
-                    setPwdEdit(null);
-                    setOkMsg('تم تحديث كلمة مرور المشرف بنجاح.');
-                  } else {
-                    setErr(await extractApiError(res, 'تعذر تغيير كلمة المرور'));
-                  }
-                } catch {
-                  setErr('تعذر الاتصال بالخادم');
+                const res = await apiFetch(`/api/admin/admins/${pwdEdit.user_id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ password: pwdEdit.password })
+                });
+                if (res.ok) {
+                  setPwdEdit(null);
+                  setOkMsg('تم تحديث كلمة مرور المشرف بنجاح.');
+                } else {
+                  const d = await res.json();
+                  setErr(d.error || 'تعذر تغيير كلمة المرور');
                 }
               }}
               className="space-y-3"
             >
-              {err && <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{err}</div>}
               <input
                 required
                 type="password"
@@ -1372,30 +730,22 @@ export const AdminUsersRbacTab: React.FC = () => {
               onSubmit={async (e) => {
                 e.preventDefault();
                 setErr('');
-                try {
-                  const res = await apiFetch(`/api/admin/admins/${editingAdmin.user_id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      ...editingAdmin,
-                      committee_id: editingAdmin.committee_id ? Number(editingAdmin.committee_id) : null,
-                      scope_type: isCommitteeRole(editingAdmin.admin_role) ? 'committee' : 'global'
-                    })
-                  });
-                  if (!res.ok) {
-                    setErr(await extractApiError(res, 'تعذر حفظ تعديل البيانات'));
-                    return;
-                  }
-                  setEditingAdmin(null);
-                  setOkMsg(`تم حفظ تعديلات بيانات المشرف (${editingAdmin.name}) بنجاح ✓`);
-                  load();
-                } catch {
-                  setErr('تعذر الاتصال بالخادم');
+                const res = await apiFetch(`/api/admin/admins/${editingAdmin.user_id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(editingAdmin)
+                });
+                const d = await res.json();
+                if (!res.ok) {
+                  setErr(d.error || 'تعذر حفظ تعديل البيانات');
+                  return;
                 }
+                setEditingAdmin(null);
+                setOkMsg(`تم حفظ تعديلات بيانات المشرف (${editingAdmin.name}) بنجاح ✓`);
+                load();
               }}
               className="space-y-3"
             >
-              {err && <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{err}</div>}
               <div>
                 <label className="block font-semibold mb-1">الاسم بالكامل *</label>
                 <input required value={editingAdmin.name} onChange={(e) => setEditingAdmin({ ...editingAdmin, name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
@@ -1428,18 +778,6 @@ export const AdminUsersRbacTab: React.FC = () => {
                   </select>
                 </div>
               </div>
-              <div>
-                <label className="block font-semibold mb-1">اللجنة المرتبطة (لأدوار اللجان)</label>
-                <select
-                  required={isCommitteeRole(editingAdmin.admin_role)}
-                  value={editingAdmin.committee_id}
-                  onChange={(e) => setEditingAdmin({ ...editingAdmin, committee_id: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="">نطاق عام على مستوى المبادرة</option>
-                  {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-                </select>
-              </div>
               <button type="submit" className="w-full py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5">
                 <Save className="w-4 h-4" /> حفظ التعديلات
               </button>
@@ -1451,199 +789,47 @@ export const AdminUsersRbacTab: React.FC = () => {
   );
 };
 
-const AUDIT_ACTION_LABELS: Record<string, { label: string; cls: string }> = {
-  public_application_auto_issued: { label: 'تسجيل تلقائي وإصدار كارنيه', cls: 'bg-blue-50 text-blue-800 border-blue-200' },
-  public_application_submitted: { label: 'تقديم طلب انضمام جديد', cls: 'bg-sky-50 text-sky-800 border-sky-200' },
-  archive_member: { label: 'أرشفة عضو', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  restore_member: { label: 'استعادة عضو من الأرشيف', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  archive_application: { label: 'أرشفة طلب انضمام', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  restore_application: { label: 'استعادة طلب انضمام', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  archive_card: { label: 'أرشفة كارنيه', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  restore_card: { label: 'استعادة كارنيه من الأرشيف', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  blocked_hard_delete: { label: 'منع حذف نهائي (حماية السجلات)', cls: 'bg-red-50 text-red-800 border-red-200' },
-  restore_missing_member: { label: 'استعادة عضو مفقود برقم محدد', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
-  cloud_vault_hydrate: { label: 'استعادة ومزامنة من السحابة', cls: 'bg-cyan-50 text-cyan-800 border-cyan-200' },
-  import_members_xlsx_recovery: { label: 'استيراد أعضاء من Excel/CSV', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  reissue_card: { label: 'إعادة إصدار كارنيه', cls: 'bg-purple-50 text-purple-800 border-purple-200' },
-  issue_single_card: { label: 'إصدار كارنيه لعضو', cls: 'bg-blue-50 text-blue-800 border-blue-200' },
-  application_accepted: { label: 'قبول طلب عضوية', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  application_rejected: { label: 'رفض طلب عضوية', cls: 'bg-red-50 text-red-800 border-red-200' },
-  export_members_xlsx: { label: 'تصدير سجل الأعضاء Excel', cls: 'bg-slate-100 text-slate-800 border-slate-200' },
-  founder_google_account_activated: { label: 'تفعيل حساب مؤسس عبر جوجل', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
-  google_verified_password_reset: { label: 'إعادة تعيين كلمة المرور عبر جوجل', cls: 'bg-cyan-50 text-cyan-800 border-cyan-200' },
-  google_verified_login: { label: 'دخول موثق بحساب جوجل', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  request_password_reset: { label: 'طلب استرجاع كلمة المرور', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  reset_password_with_code: { label: 'استعادة كلمة المرور برمز مؤقت', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  issue_password_reset_code: { label: 'إصدار رمز استعادة مؤقت', cls: 'bg-blue-50 text-blue-800 border-blue-200' },
-};
-
-function formatAuditDetails(raw: string): string {
-  if (!raw || raw === '{}') return '—';
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return raw;
-    return Object.entries(parsed)
-      .filter(([, v]) => v !== '' && v !== null && v !== undefined)
-      .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-      .join(' · ') || '—';
-  } catch {
-    return raw;
-  }
-}
-
 export const AdminAuditLogsTab: React.FC = () => {
-  const { liveVersion } = useApp();
   const [logs, setLogs] = useState<any[]>([]);
-  const [entityFilter, setEntityFilter] = useState('');
-  const [actionFilter, setActionFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [expandedId, setExpandedId] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const qs = new URLSearchParams();
-      if (entityFilter) qs.set('entity_type', entityFilter);
-      if (actionFilter) qs.set('action', actionFilter);
-      if (search.trim()) qs.set('search', search.trim());
-      qs.set('limit', '250');
-      const r = await apiFetch(`/api/admin/audit-logs?${qs}`);
-      if (!r.ok) {
-        setErrorMsg(await extractApiError(r, 'تعذر تحميل سجل النشاط'));
-        return false;
-      }
-      const d = await r.json();
-      setLogs(Array.isArray(d) ? d : []);
-      setErrorMsg('');
-      return true;
-    } catch {
-      setErrorMsg('تعذر الاتصال بالخادم أثناء تحميل سجل النشاط');
-      return false;
-    }
-  };
-
+  const load = () => apiFetch('/api/admin/audit-logs').then((r) => r.json()).then((d) => setLogs(Array.isArray(d) ? d : []));
   useEffect(() => {
-    void load();
-  }, [liveVersion, entityFilter, actionFilter]);
+    load();
+  }, []);
 
   return (
     <div className="space-y-4">
       <AdminSectionSaveBar
-        sectionName="سجل النشاط والمراجعة الدائم"
+        sectionName="سجل النشاط والمراجعة"
         notice={notice}
-        error={errorMsg}
-        saveLabel="تحديث السجل"
+        saveLabel="حفظ وتحديث السجل"
         onSave={async () => {
-          const ok = await load();
-          if (ok) {
-            setNotice('تم تحديث سجل العمليات بنجاح ✓');
-            setTimeout(() => setNotice(''), 3000);
-          }
-          return ok;
+          await load();
+          setNotice('تم تحديث وحفظ عرض سجل النشاط بنجاح ✓');
+          setTimeout(() => setNotice(''), 3000);
         }}
       />
-
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-2 text-xs">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              void load();
-            }
-          }}
-          placeholder="بحث بالبريد، رقم العضوية، الإجراء، أو التفاصيل..."
-          className="px-3 py-2 border border-slate-300 rounded-lg w-64"
-        />
-        <button
-          type="button"
-          onClick={() => void load()}
-          className="px-3.5 py-2 bg-slate-900 text-white rounded-lg font-semibold"
-        >
-          بحث
-        </button>
-        <select
-          value={entityFilter}
-          onChange={(e) => setEntityFilter(e.target.value)}
-          className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
-        >
-          <option value="">كل السجلات</option>
-          <option value="member">الأعضاء</option>
-          <option value="membership_application">طلبات الانضمام</option>
-          <option value="membership_card">الكارنيهات</option>
-          <option value="system">النظام والاستعادة</option>
-          <option value="admin">المشرفون</option>
-        </select>
-        <select
-          value={actionFilter}
-          onChange={(e) => setActionFilter(e.target.value)}
-          className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
-        >
-          <option value="">كل الإجراءات</option>
-          <option value="public_application_auto_issued">تسجيل وإصدار تلقائي</option>
-          <option value="archive_member">أرشفة عضو</option>
-          <option value="restore_member">استعادة عضو</option>
-          <option value="archive_application">أرشفة طلب</option>
-          <option value="archive_card">أرشفة كارنيه</option>
-          <option value="blocked_hard_delete">محاولات حذف محجوبة</option>
-          <option value="restore_missing_member">استعادة عضو برقم محدد</option>
-          <option value="cloud_vault_hydrate">مزامنة واستعادة سحابية</option>
-          <option value="import_members_xlsx_recovery">استيراد Excel/CSV</option>
-        </select>
-        <span className="ms-auto text-slate-500 font-mono-num">عدد السجلات: {logs.length}</span>
-      </div>
-
       <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
         <table className="w-full text-xs text-start">
           <thead className="bg-slate-50 border-b border-slate-200">
             <tr>
-              <th className="py-2.5 px-3 text-start">الفاعل / البريد</th>
+              <th className="py-2.5 px-3 text-start">المشرف</th>
               <th className="py-2.5 px-3 text-start">الإجراء</th>
               <th className="py-2.5 px-3 text-start">الكيان</th>
               <th className="py-2.5 px-3 text-start">التفاصيل</th>
-              <th className="py-2.5 px-3 text-start">IP</th>
               <th className="py-2.5 px-3 text-start">التاريخ</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {logs.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="py-8 text-center text-slate-500">
-                  لا توجد سجلات مطابقة لمعايير البحث الحالية.
-                </td>
+            {logs.map((l) => (
+              <tr key={l.id}>
+                <td className="py-2 px-3 font-mono-num">{l.admin_email}</td>
+                <td className="py-2 px-3 font-semibold">{l.action}</td>
+                <td className="py-2 px-3">{l.entity_type} #{l.entity_id}</td>
+                <td className="py-2 px-3 font-mono-num text-slate-500 max-w-xs truncate">{l.details_json}</td>
+                <td className="py-2 px-3 font-mono-num text-slate-500">{l.created_at}</td>
               </tr>
-            ) : (
-              logs.map((l) => {
-                const meta = AUDIT_ACTION_LABELS[l.action];
-                const formatted = formatAuditDetails(l.details_json);
-                const isExpanded = expandedId === l.id;
-                return (
-                  <tr key={l.id} className="hover:bg-slate-50/70 align-top">
-                    <td className="py-2.5 px-3 font-mono-num text-slate-800">{l.admin_email}</td>
-                    <td className="py-2.5 px-3">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border ${meta?.cls || 'bg-slate-50 text-slate-700 border-slate-200'}`}>
-                        {meta?.label || l.action}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-num text-slate-700">{l.entity_type} #{l.entity_id}</td>
-                    <td className="py-2.5 px-3 text-slate-600 max-w-sm">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(isExpanded ? null : l.id)}
-                        className={`text-start font-mono-num ${isExpanded ? 'whitespace-normal break-words' : 'truncate block max-w-sm hover:text-blue-700'}`}
-                        title="اضغط لعرض التفاصيل كاملة"
-                      >
-                        {formatted}
-                      </button>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-num text-slate-400">{l.ip_address || '—'}</td>
-                    <td className="py-2.5 px-3 font-mono-num text-slate-500 whitespace-nowrap">{l.created_at}</td>
-                  </tr>
-                );
-              })
-            )}
+            ))}
           </tbody>
         </table>
       </div>

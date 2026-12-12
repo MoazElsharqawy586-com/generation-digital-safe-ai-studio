@@ -4,29 +4,20 @@ import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
-export const BACKUPS_DIR = path.resolve(DATA_DIR, 'backups');
-export const UPLOADS_DIR = process.env.SDG_UPLOADS_DIR
-  ? path.resolve(process.env.SDG_UPLOADS_DIR)
-  : path.resolve(process.cwd(), 'uploads');
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
-for (const sub of ['images', 'logos', 'avatars', 'documents', 'media', 'private_ids', 'private_certs']) {
+for (const sub of ['images', 'logos', 'avatars', 'documents', 'media']) {
   const dir = path.join(UPLOADS_DIR, sub);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }
 
-export const DB_PATH = process.env.SDG_DB_PATH
-  ? path.resolve(process.env.SDG_DB_PATH)
-  : path.join(DATA_DIR, 'sdg_initiative.db');
-const dbDir = path.dirname(DB_PATH);
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
-}
+export const DB_PATH = path.join(DATA_DIR, 'sdg_initiative.db');
 export const db = new Database(DB_PATH);
 
 db.pragma('busy_timeout = 5000');
@@ -470,190 +461,8 @@ export function initDatabase() {
   `);
 
   ensureSchemaMigrations();
-  ensurePerformanceIndexes();
   seedInitialData();
   migrateLogosAndDefaults();
-  ensureTenthTrainingCommitteeAndHistory();
-  ensureBootstrappedAccounts();
-  backfillPersistentMediaBlobs();
-  createAutoSafetyBackupIfNeeded();
-}
-
-export function createVerifiedBackupSnapshot(label = 'manual'): {
-  filename: string;
-  filePath: string;
-  sizeBytes: number;
-  integrityOk: boolean;
-  createdAt: string;
-} {
-  if (!fs.existsSync(BACKUPS_DIR)) {
-    fs.mkdirSync(BACKUPS_DIR, { recursive: true });
-  }
-  const safeLabel = String(label || 'manual').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const filename = `sdg_${safeLabel}_${stamp}.db`;
-  const destPath = path.join(BACKUPS_DIR, filename);
-
-  // Atomic VACUUM INTO creates a standalone consistent single-file SQLite snapshot
-  const escaped = destPath.replace(/'/g, "''");
-  try {
-    db.exec(`VACUUM INTO '${escaped}'`);
-  } catch {
-    fs.copyFileSync(DB_PATH, destPath);
-  }
-
-  let integrityOk = false;
-  try {
-    const checkDb = new Database(destPath, { readonly: true });
-    const row = checkDb.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
-    integrityOk = row?.integrity_check === 'ok';
-    checkDb.close();
-  } catch {
-    integrityOk = false;
-  }
-
-  const stat = fs.statSync(destPath);
-  return {
-    filename,
-    filePath: destPath,
-    sizeBytes: stat.size,
-    integrityOk,
-    createdAt: new Date().toISOString()
-  };
-}
-
-function createAutoSafetyBackupIfNeeded() {
-  try {
-    if (!fs.existsSync(BACKUPS_DIR)) {
-      fs.mkdirSync(BACKUPS_DIR, { recursive: true });
-    }
-    const latestAutoPath = path.join(BACKUPS_DIR, 'sdg_auto_latest.db');
-    let shouldRefreshLatest = true;
-    if (fs.existsSync(latestAutoPath)) {
-      const stat = fs.statSync(latestAutoPath);
-      if (Date.now() - stat.mtimeMs < 60 * 60 * 1000) {
-        shouldRefreshLatest = false;
-      }
-    }
-    if (shouldRefreshLatest && fs.existsSync(DB_PATH)) {
-      const tempPath = path.join(BACKUPS_DIR, `sdg_auto_latest_${Date.now()}.tmp.db`);
-      try {
-        db.exec(`VACUUM INTO '${tempPath.replace(/'/g, "''")}'`);
-        fs.renameSync(tempPath, latestAutoPath);
-      } catch {
-        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-        fs.copyFileSync(DB_PATH, latestAutoPath);
-      }
-    }
-
-    const dayTag = new Date().toISOString().slice(0, 10);
-    const dailyPath = path.join(BACKUPS_DIR, `auto_${dayTag}.db`);
-    if (!fs.existsSync(dailyPath) && fs.existsSync(DB_PATH)) {
-      try {
-        db.exec(`VACUUM INTO '${dailyPath.replace(/'/g, "''")}'`);
-      } catch {
-        fs.copyFileSync(DB_PATH, dailyPath);
-      }
-    }
-  } catch (err) {
-    console.warn('Auto safety backup warning:', err);
-  }
-}
-
-export function normalizeMediaRelPath(rawUrlOrPath: string): string {
-  const s = String(rawUrlOrPath || '').trim().replace(/\\/g, '/');
-  const stripped = s.replace(/^\/+/, '').replace(/^uploads\/+/, '');
-  if (!stripped || stripped.includes('..')) return '';
-  return stripped;
-}
-
-export function saveMediaBlob(relPath: string, mimeType: string, data: Buffer): void {
-  const cleanRel = normalizeMediaRelPath(relPath);
-  if (!cleanRel || !data || data.length === 0) return;
-  // Cap single stored DB blob to 6MB so SQLite stays responsive
-  if (data.length > 6 * 1024 * 1024) return;
-  try {
-    db.prepare(
-      `INSERT OR REPLACE INTO persistent_media_blobs (rel_path, mime_type, size_bytes, data, created_at)
-       VALUES (?, ?, ?, ?, datetime('now'))`
-    ).run(cleanRel, mimeType || 'application/octet-stream', data.length, data);
-  } catch (err) {
-    console.warn('saveMediaBlob warning:', err);
-  }
-}
-
-export function getMediaBlob(relPath: string): { rel_path: string; mime_type: string; size_bytes: number; data: Buffer } | undefined {
-  const cleanRel = normalizeMediaRelPath(relPath);
-  if (!cleanRel) return undefined;
-  return db
-    .prepare('SELECT rel_path, mime_type, size_bytes, data FROM persistent_media_blobs WHERE rel_path = ?')
-    .get(cleanRel) as { rel_path: string; mime_type: string; size_bytes: number; data: Buffer } | undefined;
-}
-
-function guessMimeFromExt(filename: string): string {
-  const ext = path.extname(filename).toLowerCase();
-  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
-  if (ext === '.png') return 'image/png';
-  if (ext === '.webp') return 'image/webp';
-  if (ext === '.gif') return 'image/gif';
-  if (ext === '.pdf') return 'application/pdf';
-  if (ext === '.mp4') return 'video/mp4';
-  if (ext === '.webm') return 'video/webm';
-  return 'application/octet-stream';
-}
-
-function backfillPersistentMediaBlobs() {
-  try {
-    // 1. Backfill existing disk uploads into SQLite persistent_media_blobs
-    const subdirs = ['avatars', 'private_ids', 'private_certs', 'documents', 'logos', 'images', 'media'];
-    const hasRowStmt = db.prepare('SELECT 1 FROM persistent_media_blobs WHERE rel_path = ?');
-    for (const sub of subdirs) {
-      const dir = path.join(UPLOADS_DIR, sub);
-      if (!fs.existsSync(dir)) continue;
-      for (const file of fs.readdirSync(dir)) {
-        const full = path.join(dir, file);
-        const stat = fs.statSync(full);
-        if (!stat.isFile() || stat.size === 0 || stat.size > 6 * 1024 * 1024) continue;
-        const rel = `${sub}/${file}`;
-        if (!hasRowStmt.get(rel)) {
-          saveMediaBlob(rel, guessMimeFromExt(file), fs.readFileSync(full));
-        }
-      }
-    }
-    // 2. Re-materialize any SQLite blob missing on disk (container rebuild resilience)
-    const allMeta = db.prepare('SELECT rel_path FROM persistent_media_blobs').all() as { rel_path: string }[];
-    for (const row of allMeta) {
-      const target = path.resolve(UPLOADS_DIR, row.rel_path);
-      if (!target.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) continue;
-      if (!fs.existsSync(target)) {
-        const blobRow = getMediaBlob(row.rel_path);
-        if (blobRow?.data) {
-          fs.mkdirSync(path.dirname(target), { recursive: true });
-          fs.writeFileSync(target, blobRow.data);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('backfillPersistentMediaBlobs warning:', err);
-  }
-}
-
-export function recordCardHistory(
-  cardId: number | null,
-  memberId: number,
-  cardNumber: string,
-  eventType: string,
-  detailsAr: string,
-  actorEmail = 'system'
-) {
-  try {
-    db.prepare(
-      `INSERT INTO card_issuance_history (card_id, member_id, card_number, event_type, details_ar, actor_email)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(cardId, memberId, cardNumber || '', eventType, detailsAr, actorEmail || 'system');
-  } catch (err) {
-    console.warn('recordCardHistory warning:', err);
-  }
 }
 
 function ensureColumn(table: string, column: string, definition: string) {
@@ -664,163 +473,14 @@ function ensureColumn(table: string, column: string, definition: string) {
 }
 
 function ensureSchemaMigrations() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS persistent_media_blobs (
-      rel_path TEXT PRIMARY KEY,
-      mime_type TEXT NOT NULL,
-      size_bytes INTEGER NOT NULL,
-      data BLOB NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS admin_assignments_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      member_id INTEGER NOT NULL,
-      scope_type TEXT NOT NULL DEFAULT 'committee',
-      committee_id INTEGER,
-      position_title TEXT NOT NULL,
-      role_key TEXT DEFAULT '',
-      previous_committee_id INTEGER,
-      previous_position TEXT DEFAULT '',
-      action_type TEXT NOT NULL DEFAULT 'assign',
-      assigned_by TEXT DEFAULT '',
-      started_at TEXT NOT NULL DEFAULT (date('now')),
-      ended_at TEXT DEFAULT '',
-      is_current INTEGER NOT NULL DEFAULT 1,
-      notes TEXT DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
-      FOREIGN KEY (committee_id) REFERENCES committees(id) ON DELETE SET NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS member_profile_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      member_id INTEGER NOT NULL,
-      changed_by_user_id INTEGER,
-      changed_by_email TEXT DEFAULT '',
-      actor_email TEXT DEFAULT '',
-      actor_role TEXT DEFAULT '',
-      field_name TEXT NOT NULL,
-      old_value TEXT DEFAULT '',
-      new_value TEXT DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS card_issuance_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      card_id INTEGER,
-      member_id INTEGER NOT NULL,
-      card_number TEXT DEFAULT '',
-      event_type TEXT NOT NULL,
-      details_ar TEXT DEFAULT '',
-      actor_email TEXT DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS committee_announcements (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      committee_id INTEGER NOT NULL,
-      title_ar TEXT NOT NULL,
-      body_ar TEXT NOT NULL,
-      author_name TEXT DEFAULT '',
-      author_email TEXT DEFAULT '',
-      author_role TEXT DEFAULT '',
-      is_pinned INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (committee_id) REFERENCES committees(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS platform_password_resets (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER,
-      email TEXT NOT NULL,
-      token_hash TEXT NOT NULL DEFAULT '',
-      expires_at TEXT NOT NULL,
-      used_at TEXT DEFAULT '',
-      requested_ip TEXT DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-  `);
-
-  ensureColumn('admins', 'committee_id', 'INTEGER');
-  ensureColumn('admins', 'scope_type', "TEXT NOT NULL DEFAULT 'global'");
-
-  ensureColumn('members', 'age', "TEXT DEFAULT ''");
   ensureColumn('members', 'national_id_number', "TEXT DEFAULT ''");
   ensureColumn('members', 'national_id_front_url', "TEXT DEFAULT ''");
   ensureColumn('members', 'national_id_back_url', "TEXT DEFAULT ''");
-  ensureColumn('members', 'wants_training_team', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('members', 'trainer_certificate_url', "TEXT DEFAULT ''");
-  ensureColumn('members', 'training_specialization', "TEXT DEFAULT ''");
-  ensureColumn('members', 'training_experience_years', "TEXT DEFAULT ''");
-  ensureColumn('members', 'trainer_request_status', "TEXT NOT NULL DEFAULT 'none'");
-  ensureColumn('members', 'trainer_review_notes', "TEXT DEFAULT ''");
-  ensureColumn('members', 'is_certified_trainer', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('members', 'cert_issuer', "TEXT DEFAULT ''");
-  ensureColumn('members', 'cert_number', "TEXT DEFAULT ''");
-  ensureColumn('members', 'pending_avatar_url', "TEXT DEFAULT ''");
-  ensureColumn('members', 'avatar_approval_status', "TEXT NOT NULL DEFAULT 'approved'");
-  ensureColumn('members', 'avatar_review_notes', "TEXT DEFAULT ''");
-  ensureColumn('members', 'avatar_reviewed_by', "TEXT DEFAULT ''");
-  ensureColumn('members', 'avatar_reviewed_at', "TEXT DEFAULT ''");
-  ensureColumn('members', 'committee_role', "TEXT DEFAULT ''");
-  ensureColumn('member_profile_logs', 'actor_email', "TEXT DEFAULT ''");
-  ensureColumn('member_profile_logs', 'actor_role', "TEXT DEFAULT ''");
-  ensureColumn('committee_announcements', 'author_email', "TEXT DEFAULT ''");
-  ensureColumn('members', 'wants_admin_role', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('members', 'requested_admin_role', "TEXT DEFAULT ''");
-  ensureColumn('members', 'requested_admin_department', "TEXT DEFAULT ''");
-  ensureColumn('members', 'requested_admin_governorate', "TEXT DEFAULT ''");
-  ensureColumn('members', 'admin_leadership_experience', "TEXT DEFAULT ''");
-  ensureColumn('members', 'admin_skills_summary', "TEXT DEFAULT ''");
-  ensureColumn('members', 'admin_role_motivation', "TEXT DEFAULT ''");
-  ensureColumn('members', 'admin_role_request_status', "TEXT NOT NULL DEFAULT 'none'");
-  ensureColumn('members', 'approved_admin_role', "TEXT DEFAULT ''");
-  ensureColumn('members', 'archived_at', "TEXT DEFAULT ''");
-  ensureColumn('members', 'archived_by', "TEXT DEFAULT ''");
-  ensureColumn('members', 'archive_reason', "TEXT DEFAULT ''");
 
-  ensureColumn('membership_applications', 'age', "TEXT DEFAULT ''");
   ensureColumn('membership_applications', 'national_id_number', "TEXT DEFAULT ''");
   ensureColumn('membership_applications', 'national_id_front_url', "TEXT DEFAULT ''");
   ensureColumn('membership_applications', 'national_id_back_url', "TEXT DEFAULT ''");
   ensureColumn('membership_applications', 'custom_answers_json', "TEXT DEFAULT '[]'");
-  ensureColumn('membership_applications', 'about_yourself', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'about_initiative', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'learning_goals', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'commitment_level', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'previous_initiatives', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'conflict_handling', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'distinctive_qualities', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'inquiries_notes', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'wants_training_team', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('membership_applications', 'trainer_certificate_url', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'training_specialization', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'training_experience_years', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'trainer_request_status', "TEXT NOT NULL DEFAULT 'none'");
-  ensureColumn('membership_applications', 'trainer_review_notes', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'is_certified_trainer', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('membership_applications', 'cert_issuer', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'cert_number', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'wants_admin_role', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('membership_applications', 'requested_admin_role', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'requested_admin_department', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'requested_admin_governorate', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'admin_leadership_experience', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'admin_skills_summary', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'admin_role_motivation', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'admin_role_request_status', "TEXT NOT NULL DEFAULT 'none'");
-  ensureColumn('membership_applications', 'approved_admin_role', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'is_archived', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('membership_applications', 'archived_at', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'archived_by', "TEXT DEFAULT ''");
-  ensureColumn('membership_applications', 'archive_reason', "TEXT DEFAULT ''");
-
-  ensureColumn('membership_cards', 'archived_at', "TEXT DEFAULT ''");
-  ensureColumn('membership_cards', 'archived_by', "TEXT DEFAULT ''");
-  ensureColumn('membership_cards', 'archive_reason', "TEXT DEFAULT ''");
 
   // Rich media, SEO & per-entity logo/OG fields
   ensureColumn('news', 'cover_alt', "TEXT DEFAULT ''");
@@ -848,12 +508,12 @@ function ensureSchemaMigrations() {
   // Customizable electronic card design text, leadership signatures & custom fields
   ensureColumn('card_designs', 'header_title_ar', "TEXT DEFAULT 'جيل رقمي آمن'");
   ensureColumn('card_designs', 'header_title_en', "TEXT DEFAULT 'SAFE DIGITAL GENERATION'");
-  ensureColumn('card_designs', 'header_subtitle_ar', "TEXT DEFAULT 'معا لمستقبل رقمي آمن'");
+  ensureColumn('card_designs', 'header_subtitle_ar', "TEXT DEFAULT 'معًا لمستقبل رقمي آمن'");
   ensureColumn('card_designs', 'card_badge_ar', "TEXT DEFAULT 'كارنيه عضوية'");
-  ensureColumn('card_designs', 'side_slogan_ar', "TEXT DEFAULT 'جيل واع .. مجتمع أكثر أماناً'");
+  ensureColumn('card_designs', 'side_slogan_ar', "TEXT DEFAULT 'جيل واعٍ .. مجتمع أكثر أماناً'");
   ensureColumn('card_designs', 'verify_badge_ar', "TEXT DEFAULT 'تحقق من صحة الكارنيه'");
   ensureColumn('card_designs', 'vp_title_ar', "TEXT DEFAULT 'نائب رئيس المبادرة'");
-  ensureColumn('card_designs', 'vp_names_ar', "TEXT DEFAULT 'أ. أحمد نصار\nأ. أماني عبد الفتاح\nد. داليا نصار'");
+  ensureColumn('card_designs', 'vp_names_ar', "TEXT DEFAULT 'د. داليا نصار\nأ. أحمد نصار\nأ. أماني عبد الفتاح'");
   ensureColumn('card_designs', 'president_title_ar', "TEXT DEFAULT 'رئيس المبادرة'");
   ensureColumn('card_designs', 'president_name_ar', "TEXT DEFAULT 'أ. معاذ الشرقاوي'");
   ensureColumn('card_designs', 'president_signature_url', "TEXT DEFAULT ''");
@@ -863,9 +523,7 @@ function ensureSchemaMigrations() {
   ensureColumn('card_designs', 'stamp_position', "TEXT DEFAULT 'over_signature'");
   ensureColumn('card_designs', 'whatsapp_number', "TEXT DEFAULT '01277714301'");
   ensureColumn('card_designs', 'back_title_ar', "TEXT DEFAULT 'شركاء النجاح والشراكات المؤسسية'");
-  ensureColumn('card_designs', 'back_slogan_ar', "TEXT DEFAULT 'معاً لمستقبل رقمي آمن'");
-  ensureColumn('card_designs', 'founder_title_ar', "TEXT DEFAULT 'مؤسس المبادرة'");
-  ensureColumn('card_designs', 'founder_name_ar', "TEXT DEFAULT 'م / معاذ محمود الشرقاوي'");
+  ensureColumn('card_designs', 'back_slogan_ar', "TEXT DEFAULT 'معاً ... نبني مجتمعاً رقمياً آمناً'");
   ensureColumn('card_designs', 'extra_rows_json', "TEXT DEFAULT '[]'");
 
   // Extended certificate fields for trainings, workshops, periodic courses & AI-crafted templates
@@ -889,39 +547,6 @@ function ensureSchemaMigrations() {
   ensureColumn('projects', 'location', "TEXT DEFAULT ''");
   ensureColumn('projects', 'location_url', "TEXT DEFAULT ''");
   ensureColumn('projects', 'external_url', "TEXT DEFAULT ''");
-}
-
-function ensurePerformanceIndexes() {
-  // Safely deduplicate any pre-existing multi-card rows per member before creating unique index
-  db.exec(`
-    DELETE FROM membership_cards
-    WHERE EXISTS (
-      SELECT 1 FROM membership_cards mc2
-      WHERE mc2.member_id = membership_cards.member_id
-        AND (
-          (mc2.status = 'active' AND membership_cards.status != 'active')
-          OR (mc2.status = membership_cards.status AND mc2.id < membership_cards.id)
-        )
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_unique_member_id ON membership_cards(member_id);
-    CREATE INDEX IF NOT EXISTS idx_members_status ON members(status);
-    CREATE INDEX IF NOT EXISTS idx_members_committee_id ON members(committee_id);
-    CREATE INDEX IF NOT EXISTS idx_members_email ON members(email);
-    CREATE INDEX IF NOT EXISTS idx_members_national_id ON members(national_id_number);
-    CREATE INDEX IF NOT EXISTS idx_cards_member_id ON membership_cards(member_id);
-    CREATE INDEX IF NOT EXISTS idx_cards_qr_token ON membership_cards(qr_token);
-    CREATE INDEX IF NOT EXISTS idx_applications_status ON membership_applications(status);
-    CREATE INDEX IF NOT EXISTS idx_applications_pref_committee ON membership_applications(preferred_committee_id);
-    CREATE INDEX IF NOT EXISTS idx_applications_national_id ON membership_applications(national_id_number);
-    CREATE INDEX IF NOT EXISTS idx_applications_email ON membership_applications(email);
-    CREATE INDEX IF NOT EXISTS idx_news_status_published ON news(status, published_at);
-    CREATE INDEX IF NOT EXISTS idx_events_status_date ON events(status, event_date);
-    CREATE INDEX IF NOT EXISTS idx_certificates_member_id ON certificates(member_id);
-    CREATE INDEX IF NOT EXISTS idx_certificates_qr_token ON certificates(qr_token);
-    CREATE INDEX IF NOT EXISTS idx_committee_members_cid ON committee_members(committee_id);
-    CREATE INDEX IF NOT EXISTS idx_gallery_album_id ON gallery(album_id);
-    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
-  `);
 }
 
 const OFFICIAL_SDG_LOGO = '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
@@ -994,21 +619,6 @@ function migrateLogosAndDefaults() {
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_ministry_website_v1', '1')").run();
   }
 
-  // One-time migration: upgrade old default homepage SEO title/description to comprehensive target snippet
-  const seoV2Flag = db.prepare("SELECT value FROM settings WHERE key = 'migration_seo_homepage_v2'").get();
-  if (!seoV2Flag) {
-    const newSeoTitle = 'مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن';
-    const newSeoDesc =
-      'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم.';
-    db.prepare(
-      "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = 'seo_title' AND (value = '' OR value = 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION')"
-    ).run(newSeoTitle);
-    db.prepare(
-      "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = 'seo_description' AND (value = '' OR value = 'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.')"
-    ).run(newSeoDesc);
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_seo_homepage_v2', '1')").run();
-  }
-
   // One-time migration: remove/hide official stamp from existing card designs per user request
   const stampHiddenFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_card_stamp_hidden_v1'").get();
   if (!stampHiddenFlag) {
@@ -1019,110 +629,6 @@ function migrateLogosAndDefaults() {
   db.prepare('UPDATE card_designs SET stamp_url = ? WHERE stamp_url IS NULL').run(OFFICIAL_STAMP_LOGO);
   db.prepare("UPDATE card_designs SET stamp_position = 'over_signature' WHERE stamp_position IS NULL").run();
   db.prepare("UPDATE card_designs SET whatsapp_number = '01277714301' WHERE whatsapp_number IS NULL").run();
-  db.prepare("UPDATE card_designs SET founder_title_ar = 'مؤسس المبادرة' WHERE founder_title_ar IS NULL").run();
-  db.prepare("UPDATE card_designs SET founder_name_ar = 'م / معاذ محمود الشرقاوي' WHERE founder_name_ar IS NULL").run();
-
-  const cardRedesignFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_card_redesign_v2'").get();
-  if (!cardRedesignFlag) {
-    db.prepare(
-      "UPDATE card_designs SET back_slogan_ar = 'معاً لمستقبل رقمي آمن' WHERE back_slogan_ar = 'معاً ... نبني مجتمعاً رقمياً آمناً'"
-    ).run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_card_redesign_v2', '1')").run();
-  }
-
-  // One-time guarded migration: populate official leadership board, members, and issued cards
-  // so Admin & Preview show real editable records immediately without overwriting later admin deletions/edits.
-  const leadershipSeedFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_seed_official_leadership_v1'").get();
-  if (!leadershipSeedFlag) {
-    const leadershipCount = (db.prepare('SELECT COUNT(*) as c FROM leadership').get() as { c: number }).c;
-    const membersCount = (db.prepare('SELECT COUNT(*) as c FROM members').get() as { c: number }).c;
-    const cardsCount = (db.prepare('SELECT COUNT(*) as c FROM membership_cards').get() as { c: number }).c;
-
-    if (leadershipCount === 0 && membersCount === 0 && cardsCount === 0) {
-      const seedTx = db.transaction(() => {
-        const defaultDesign = db.prepare('SELECT id FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as { id: number } | undefined;
-        const designId = defaultDesign?.id || 1;
-        const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-        const executives = [
-          {
-            memberNumber: '000001',
-            cardNumber: 'CARD-2026-0001',
-            name_ar: 'أ. معاذ الشرقاوي',
-            name_en: 'Moaz Elsharkawy',
-            role_ar: 'رئيس المبادرة',
-            role_en: 'Initiative President',
-            tier: 'president',
-            bio_ar: 'رئيس مبادرة جيل رقمي آمن — المشرف العام على الرؤية الاستراتيجية والشراكات وبرامج التمكين التكنولوجي للشباب.',
-            bio_en: 'President of the Safe Digital Generation Initiative — leading strategic vision, partnerships, and youth tech empowerment.',
-            expires_at: '',
-            sort_order: 1
-          },
-          {
-            memberNumber: '000002',
-            cardNumber: 'CARD-2026-0002',
-            name_ar: 'د. داليا نصار',
-            name_en: 'Dr. Dalia Nassar',
-            role_ar: 'نائب رئيس المبادرة',
-            role_en: 'Vice President',
-            tier: 'vice_president',
-            bio_ar: 'نائب رئيس مبادرة جيل رقمي آمن — الإشراف على مسارات التوعية المجتمعية والشراكات الأكاديمية.',
-            bio_en: 'Vice President of Safe Digital Generation — overseeing community awareness and academic partnerships.',
-            expires_at: nextYear,
-            sort_order: 2
-          },
-          {
-            memberNumber: '000003',
-            cardNumber: 'CARD-2026-0003',
-            name_ar: 'أ. أحمد نصار',
-            name_en: 'Ahmed Nassar',
-            role_ar: 'نائب رئيس المبادرة',
-            role_en: 'Vice President',
-            tier: 'vice_president',
-            bio_ar: 'نائب رئيس مبادرة جيل رقمي آمن — الإشراف على التنسيق الميداني وتنظيم الفعاليات واللجان بالمحافظات.',
-            bio_en: 'Vice President of Safe Digital Generation — overseeing field coordination, events, and governorate committees.',
-            expires_at: nextYear,
-            sort_order: 3
-          },
-          {
-            memberNumber: '000004',
-            cardNumber: 'CARD-2026-0004',
-            name_ar: 'أ. أماني عبد الفتاح',
-            name_en: 'Amani Abdel Fattah',
-            role_ar: 'نائب رئيس المبادرة',
-            role_en: 'Vice President',
-            tier: 'vice_president',
-            bio_ar: 'نائب رئيس مبادرة جيل رقمي آمن — الإشراف على برامج التأهيل والتدريب والتنمية المجتمعية.',
-            bio_en: 'Vice President of Safe Digital Generation — overseeing training, capacity building, and community programs.',
-            expires_at: nextYear,
-            sort_order: 4
-          }
-        ];
-
-        const insLeader = db.prepare(
-          `INSERT INTO leadership (name_ar, name_en, role_ar, role_en, tier, committee_id, governorate, avatar_url, bio_ar, bio_en, joined_at, sort_order, is_active)
-           VALUES (?, ?, ?, ?, ?, NULL, '', '', ?, ?, date('now'), ?, 1)`
-        );
-        const insMember = db.prepare(
-          `INSERT INTO members (member_number, full_name, full_name_en, avatar_url, governorate, phone, email, committee_id, position_title, status, joined_at, expires_at)
-           VALUES (?, ?, ?, '', '', '', '', NULL, ?, 'active', date('now'), ?)`
-        );
-        const insCard = db.prepare(
-          `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-           VALUES (?, ?, ?, date('now'), ?, 'active', ?, 'system_seed')`
-        );
-
-        for (const exec of executives) {
-          insLeader.run(exec.name_ar, exec.name_en, exec.role_ar, exec.role_en, exec.tier, exec.bio_ar, exec.bio_en, exec.sort_order);
-          const mRes = insMember.run(exec.memberNumber, exec.name_ar, exec.name_en, exec.role_ar, exec.expires_at);
-          const qrToken = crypto.randomBytes(12).toString('hex');
-          insCard.run(mRes.lastInsertRowid, exec.cardNumber, designId, exec.expires_at, qrToken);
-        }
-      });
-      seedTx();
-    }
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_seed_official_leadership_v1', '1')").run();
-  }
 
   // Seed initial Brand Logos manager rows if none exist
   const logoCount = (db.prepare('SELECT COUNT(*) as c FROM brand_logos').get() as { c: number }).c;
@@ -1168,7 +674,7 @@ function migrateLogosAndDefaults() {
        VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
     );
     insQ.run(
-      'هل لديك خبرة سابقة في العمل التطوعي أو الأنشطة الشبابية؟',
+      'هل لديك خبرة سابقة في العمل التطوعي أو المبادرات الشبابية؟',
       'Do you have previous volunteering or youth initiative experience?',
       'yes_no',
       JSON.stringify(['نعم', 'لا']),
@@ -1255,7 +761,7 @@ function seedInitialData() {
     umbrella_website_url: '',
     site_url: 'https://generation-digital-safe.ai.studio',
     auto_issue_card_on_apply: '1',
-    hero_image_url: '/assets/aistudio/IMG-20261120-WA0035_1__3493a441.jpg',
+    hero_image_url: '/src/assets/images/hero_digital_safety_1795097420204.jpg',
     primary_color: '#1d4ed8',
     navy_color: '#0a192f',
     cyan_color: '#06b6d4',
@@ -1297,9 +803,9 @@ function seedInitialData() {
       { title_ar: 'تنفيذ برامج تدريبية وتوعوية', title_en: 'Deliver Training & Awareness Programs' },
       { title_ar: 'بناء مجتمع رقمي آمن', title_en: 'Build a Safe Digital Community' }
     ]),
-    seo_title: 'مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن',
+    seo_title: 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION',
     seo_description:
-      'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم.',
+      'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.',
     gsc_verification: ''
   };
 
@@ -1308,7 +814,7 @@ function seedInitialData() {
     insertSetting.run(k, v);
   }
 
-  // Official Committees (seed baseline; 10th "لجنة التدريب" is ensured by ensureTenthTrainingCommitteeAndHistory)
+  // Official 9 Committees
   const committees = [
     {
       slug: 'human-resources',
@@ -1341,7 +847,7 @@ function seedInitialData() {
       slug: 'technology',
       name_ar: 'لجنة التكنولوجيا',
       name_en: 'Technology Committee',
-      description_ar: 'تقود البنية التقنية للمبادرة وتطوير المنصات الرقمية وأدوات الحماية ومشروعات البرمجة والذكاء الاصطناعي.',
+      description_ar: 'تقود البنية التقنية للمبادرة وتطوير المنصات الرقمية وأدوات الحماية ومبادرات البرمجة والذكاء الاصطناعي.',
       description_en: 'Leads technical infrastructure, digital platforms, cybersecurity tooling, and coding initiatives.',
       tasks_ar: JSON.stringify(['تطوير وصيانة المنصة الإلكترونية', 'تقديم الدعم الفني والأمني للمبادرة', 'قيادة مسارات البرمجة والأمن السيبراني', 'تطوير أدوات التوعية الرقمية التفاعلية']),
       sort_order: 4
@@ -1767,283 +1273,3 @@ export function generateNextMemberNumber(): string {
     next++;
   }
 }
-
-export interface IssueSingleCardOptions {
-  memberId: number;
-  designId?: number | null;
-  expiryDate?: string;
-  noExpiry?: boolean;
-  issuedBy?: string;
-  reissue?: boolean;
-}
-
-export interface IssueSingleCardResult {
-  card: any;
-  created: boolean;
-  updatedDesign: boolean;
-  reissued: boolean;
-  message: string;
-}
-
-function resolveStableCardNumberForNewCard(memberNumber: string): string {
-  const base = String(memberNumber || '').trim();
-  if (base) {
-    const taken = db.prepare('SELECT 1 FROM membership_cards WHERE upper(card_number) = upper(?)').get(base);
-    if (!taken) return base;
-  }
-  return generateSafeCode('CARD');
-}
-
-/**
- * Enforces strictly ONE membership card per member:
- * - If no card exists: creates 1 card using member.member_number as its stable card_number.
- * - If a card already exists and reissue !== true: updates its design/expiry in place (no duplicate row).
- * - If a card already exists and reissue === true: performs an explicit Admin reissue in place (new issue_date, qr_token, active status).
- */
-export function issueOrUpdateSingleCardForMember(opts: IssueSingleCardOptions): IssueSingleCardResult | null {
-  const member = db.prepare('SELECT * FROM members WHERE id = ?').get(Number(opts.memberId)) as any;
-  if (!member) return null;
-
-  const defaultDesign = db.prepare('SELECT id FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as
-    | { id: number }
-    | undefined;
-  const resolvedDesignId = opts.designId ? Number(opts.designId) : defaultDesign?.id || 1;
-
-  const isPresident =
-    String(member.position_title || '').includes('رئيس المبادرة') &&
-    !String(member.position_title || '').includes('نائب');
-  const isPermanent =
-    Boolean(opts.noExpiry) ||
-    (opts.expiryDate === '' && (isPresident || opts.noExpiry !== undefined)) ||
-    (!opts.expiryDate && !member.expires_at && isPresident);
-
-  const existingCard = db
-    .prepare('SELECT * FROM membership_cards WHERE member_id = ? ORDER BY id ASC LIMIT 1')
-    .get(member.id) as any;
-
-  if (existingCard) {
-    const nextExpiry = isPermanent
-      ? ''
-      : opts.expiryDate !== undefined
-        ? String(opts.expiryDate)
-        : existingCard.expiry_date || '';
-
-    if (opts.reissue) {
-      const nextToken = crypto.randomBytes(12).toString('hex');
-      const stableCardNumber =
-        String(existingCard.card_number || '').trim() || resolveStableCardNumberForNewCard(member.member_number);
-      db.prepare(
-        `UPDATE membership_cards
-         SET card_number = ?, design_id = ?, issue_date = date('now'), expiry_date = ?, status = 'active', qr_token = ?, issued_by = ?
-         WHERE id = ?`
-      ).run(
-        stableCardNumber,
-        resolvedDesignId,
-        nextExpiry,
-        nextToken,
-        opts.issuedBy || existingCard.issued_by || '',
-        existingCard.id
-      );
-      const updated = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(existingCard.id);
-      recordCardHistory(
-        existingCard.id,
-        member.id,
-        stableCardNumber,
-        'reissued',
-        'إعادة إصدار الكارنيه وتحديث رمز التحقق QR',
-        opts.issuedBy || 'admin'
-      );
-      return {
-        card: updated,
-        created: false,
-        updatedDesign: true,
-        reissued: true,
-        message: 'تمت إعادة إصدار الكارنيه وتحديث بيانات التحقق بنجاح دون تكرار'
-      };
-    }
-
-    db.prepare(
-      `UPDATE membership_cards
-       SET design_id = ?, expiry_date = ?
-       WHERE id = ?`
-    ).run(resolvedDesignId, nextExpiry, existingCard.id);
-    const updated = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(existingCard.id);
-    return {
-      card: updated,
-      created: false,
-      updatedDesign: true,
-      reissued: false,
-      message: 'العضو لديه كارنيه مسجل بالفعل؛ تم تحديث تصميمه بدلًا من إنشاء نسخة مكررة'
-    };
-  }
-
-  const resolvedNewExpiry = isPermanent
-    ? ''
-    : opts.expiryDate !== undefined
-      ? String(opts.expiryDate)
-      : member.expires_at || (isPresident ? '' : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
-
-  const cardNumber = resolveStableCardNumberForNewCard(member.member_number);
-  const qrToken = crypto.randomBytes(12).toString('hex');
-
-  const info = db
-    .prepare(
-      `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-       VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?)`
-    )
-    .run(member.id, cardNumber, resolvedDesignId, resolvedNewExpiry, qrToken, opts.issuedBy || '');
-
-  const createdCard = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(info.lastInsertRowid);
-  recordCardHistory(
-    Number(info.lastInsertRowid),
-    member.id,
-    cardNumber,
-    'issued',
-    'إصدار الكارنيه الإلكتروني الرسمي للعضو',
-    opts.issuedBy || 'system'
-  );
-  return {
-    card: createdCard,
-    created: true,
-    updatedDesign: false,
-    reissued: false,
-    message: 'تم إصدار الكارنيه بنجاح'
-  };
-}
-
-function ensureTenthTrainingCommitteeAndHistory() {
-  // 1. Add the 10th Committee: "لجنة التدريب" (Certified Trainers Only) — non-destructive & independent from "لجنة التدريب والتثقيف"
-  const existsTraining = db
-    .prepare("SELECT id FROM committees WHERE slug = 'training' OR trim(name_ar) = 'لجنة التدريب' LIMIT 1")
-    .get() as { id: number } | undefined;
-
-  if (!existsTraining) {
-    const firstLogo = db.prepare("SELECT logo_url FROM committees WHERE logo_url != '' LIMIT 1").get() as { logo_url?: string } | undefined;
-    const logoUrl = firstLogo?.logo_url || OFFICIAL_SDG_LOGO;
-    db.prepare(
-      `INSERT INTO committees (slug, name_ar, name_en, logo_url, description_ar, description_en, tasks_ar, tasks_en, head_name, head_title, sort_order, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
-    ).run(
-      'training',
-      'لجنة التدريب',
-      'Training Committee (Certified Trainers)',
-      logoUrl,
-      'لجنة متخصصة في تقديم البرامج والحقائب التدريبية المتقدمة وتأهيل الكوادر عبر مدربين معتمدين فقط — مستقلة تنظيميًا وإداريًا عن لجنة التدريب والتثقيف.',
-      'Specialized committee delivering advanced technical and awareness training strictly via certified trainers.',
-      JSON.stringify([
-        'تقديم البرامج والورش التدريبية المتقدمة عبر مدربين معتمدين فقط',
-        'تصميم واعتماد الحقائب التدريبية والاختبارات العملية للشهادات المعتمدة',
-        'الإشراف على تأهيل وتقييم المدربين الجدد ومطابقة شهادات الاعتماد',
-        'التنسيق التام والاستقلال التنظيمي عن لجنة التدريب والتثقيف التوعوية'
-      ]),
-      JSON.stringify([
-        'Deliver specialized training programs exclusively through certified trainers',
-        'Design and accredit practical training curricula and certification assessments',
-        'Review and verify trainer credentials and ongoing trainer development'
-      ]),
-      '',
-      'رئيس اللجنة',
-      10
-    );
-  }
-
-  // 2. Initialize assignments history once for existing leadership/committee holders without modifying any member rows
-  const histCount = (db.prepare('SELECT COUNT(*) as c FROM admin_assignments_history').get() as { c: number }).c;
-  if (histCount === 0) {
-    const existingMembers = db
-      .prepare('SELECT id, committee_id, position_title, joined_at FROM members ORDER BY id ASC')
-      .all() as { id: number; committee_id: number | null; position_title: string; joined_at: string }[];
-    const insHist = db.prepare(
-      `INSERT INTO admin_assignments_history (member_id, scope_type, committee_id, position_title, role_key, action_type, assigned_by, started_at, is_current, notes)
-       VALUES (?, ?, ?, ?, ?, 'initial_seed', 'system', ?, 1, 'سجل ابتدائي محفوظ للمنصب الحالي')`
-    );
-    for (const m of existingMembers) {
-      const pos = String(m.position_title || 'عضو عامل').trim();
-      const scopeType = !m.committee_id || pos.includes('رئيس المبادرة') ? 'initiative' : 'committee';
-      const roleKey =
-        pos === 'رئيس المبادرة'
-          ? 'president'
-          : pos.includes('نائب رئيس المبادرة')
-            ? 'vice_president'
-            : pos.includes('مساعد رئيس المبادرة')
-              ? 'assistant_president'
-              : pos.includes('رئيس اللجنة') || pos === 'رئيس لجنة'
-                ? 'committee_head'
-                : pos.includes('نائب')
-                  ? 'committee_vp'
-                  : pos.includes('مساعد')
-                    ? 'committee_assistant'
-                    : 'committee_member';
-      insHist.run(m.id, scopeType, m.committee_id, pos, roleKey, m.joined_at || new Date().toISOString().slice(0, 10));
-    }
-  }
-
-  // 3. Initialize card issuance history once for existing issued cards
-  const cardHistCount = (db.prepare('SELECT COUNT(*) as c FROM card_issuance_history').get() as { c: number }).c;
-  if (cardHistCount === 0) {
-    const existingCards = db
-      .prepare('SELECT id, member_id, card_number, issue_date, issued_by FROM membership_cards ORDER BY id ASC')
-      .all() as { id: number; member_id: number; card_number: string; issue_date: string; issued_by: string }[];
-    const insCardHist = db.prepare(
-      `INSERT INTO card_issuance_history (card_id, member_id, card_number, event_type, details_ar, actor_email, created_at)
-       VALUES (?, ?, ?, 'issued', 'إصدار أساسي محفوظ من سجل الكارنيهات', ?, ?)`
-    );
-    for (const c of existingCards) {
-      insCardHist.run(c.id, c.member_id, c.card_number, c.issued_by || 'system', c.issue_date || new Date().toISOString().slice(0, 10));
-    }
-  }
-}
-
-function ensureBootstrappedAccounts() {
-  // 1. Ensure moazmahmoud586@gmail.com is strictly a regular membership user (no admin privileges)
-  const regularMemberEmail = 'moazmahmoud586@gmail.com';
-  const existingMoaz = db.prepare('SELECT id, role, name FROM users WHERE lower(email) = lower(?) LIMIT 1').get(regularMemberEmail) as
-    | { id: number; role: string; name: string }
-    | undefined;
-  let moazUid = existingMoaz?.id;
-  if (moazUid) {
-    db.prepare('DELETE FROM admins WHERE user_id = ?').run(moazUid);
-    if (existingMoaz!.role !== 'member' || String(existingMoaz!.name || '').includes('رئيس المبادرة')) {
-      db.prepare(
-        `UPDATE users
-         SET role = 'member',
-             name = CASE WHEN name LIKE '%رئيس المبادرة%' THEN 'معاذ محمود' ELSE name END
-         WHERE id = ?`
-      ).run(moazUid);
-    }
-  } else {
-    const randomHash = bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12);
-    const ins = db
-      .prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')")
-      .run('معاذ محمود', regularMemberEmail, randomHash);
-    moazUid = Number(ins.lastInsertRowid);
-  }
-  if (moazUid) {
-    db.prepare("UPDATE members SET user_id = ? WHERE lower(email) = lower(?) AND user_id IS NULL").run(moazUid, regularMemberEmail);
-  }
-
-  // 2. Non-destructively link member 000005 registered email ONLY if empty
-  const m000005 = db.prepare("SELECT id, full_name, email, user_id FROM members WHERE member_number = '000005' LIMIT 1").get() as
-    | { id: number; full_name: string; email: string; user_id: number | null }
-    | undefined;
-  if (m000005) {
-    const targetEmail = String(m000005.email || '').trim().toLowerCase() || 'a1yy33gemail.com@gmail.com';
-    if (!m000005.email) {
-      db.prepare("UPDATE members SET email = ? WHERE id = ? AND (email IS NULL OR email = '')").run(targetEmail, m000005.id);
-    }
-    let memberUser = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?) LIMIT 1').get(targetEmail) as
-      | { id: number }
-      | undefined;
-    if (!memberUser) {
-      const randomHash = bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12);
-      const uIns = db
-        .prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')")
-        .run(m000005.full_name || 'سوسنا ناصر مسعد ينس', targetEmail, randomHash);
-      memberUser = { id: Number(uIns.lastInsertRowid) };
-    }
-    if (!m000005.user_id && memberUser?.id) {
-      db.prepare('UPDATE members SET user_id = ? WHERE id = ? AND user_id IS NULL').run(memberUser.id, m000005.id);
-    }
-  }
-}
-

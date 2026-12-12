@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Award, Edit3, MapPin, Plus, Save, Trash2, Upload, Users, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { uploadAdminFile } from './adminHelpers';
-import { apiFetch, extractApiError } from '../../lib/authFetch';
+import { apiFetch } from '../../lib/authFetch';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 
 const LEADERSHIP_TIER_LABELS: Record<string, string> = {
@@ -18,64 +18,29 @@ const LEADERSHIP_TIER_LABELS: Record<string, string> = {
 };
 
 export const AdminLeadershipTab: React.FC = () => {
-  const { committees, refreshBootstrap, liveVersion } = useApp();
+  const { committees, refreshBootstrap } = useApp();
   const [items, setItems] = useState<any[]>([]);
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState({ name_ar: '', name_en: '', role_ar: '', role_en: '', tier: 'board', committee_id: '', governorate: '', avatar_url: '', bio_ar: '', joined_at: '', sort_order: 0, is_active: true });
 
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/leadership');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل قائمة القيادات'));
-        return false;
-      }
-      const d = await r.json();
-      setItems(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل القيادات');
-      return false;
-    }
-  };
+  const load = () => apiFetch('/api/admin/leadership').then((r) => r.json()).then((d) => setItems(Array.isArray(d) ? d : []));
   useEffect(() => { load(); }, []);
-  useEffect(() => {
-    if (liveVersion > 0 && !modal) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const url = editing ? `/api/admin/leadership/${editing.id}` : '/api/admin/leadership';
-      const res = await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ بيانات القيادي'));
-        return;
-      }
-      setModal(false);
-      await load();
-      await refreshBootstrap();
-      flash(editing ? 'تم حفظ تعديلات القيادي بنجاح ✓' : 'تمت إضافة وحفظ القيادي بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ بيانات القيادي');
-    }
+    const url = editing ? `/api/admin/leadership/${editing.id}` : '/api/admin/leadership';
+    await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+    setModal(false);
+    await load();
+    await refreshBootstrap();
+    flash(editing ? 'تم حفظ تعديلات القيادي بنجاح ✓' : 'تمت إضافة وحفظ القيادي بنجاح ✓');
   };
 
   return (
@@ -83,12 +48,10 @@ export const AdminLeadershipTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="قيادات المبادرة"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
+          await load();
           await refreshBootstrap();
-          if (ok) flash('تم حفظ ومزامنة قائمة القيادات بنجاح ✓');
-          return ok;
+          flash('تم حفظ ومزامنة قائمة القيادات بنجاح ✓');
         }}
       />
 
@@ -144,18 +107,10 @@ export const AdminLeadershipTab: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  try {
-                    const res = await apiFetch(`/api/admin/leadership/${l.id}`, { method: 'DELETE' });
-                    if (!res.ok) {
-                      flashError(await extractApiError(res, 'تعذر حذف القيادي'));
-                      return;
-                    }
-                    await load();
-                    await refreshBootstrap();
-                    flash('تم حذف القيادي بنجاح ✓');
-                  } catch {
-                    flashError('تعذر الاتصال بالخادم أثناء الحذف');
-                  }
+                  await apiFetch(`/api/admin/leadership/${l.id}`, { method: 'DELETE' });
+                  await load();
+                  await refreshBootstrap();
+                  flash('تم حذف القيادي بنجاح ✓');
                 }}
                 className="text-red-600 hover:underline"
               >
@@ -174,9 +129,6 @@ export const AdminLeadershipTab: React.FC = () => {
               <button type="button" onClick={() => setModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={save} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input required placeholder="الاسم بالعربية *" value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                 <input placeholder="الاسم بالإنجليزية (اختياري)" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
@@ -215,17 +167,7 @@ export const AdminLeadershipTab: React.FC = () => {
               <label className="flex items-center justify-center gap-1.5 border border-dashed border-slate-300 rounded-lg cursor-pointer py-2">
                 <Upload className="w-3.5 h-3.5 text-blue-700" />
                 <span>{form.avatar_url ? 'تم رفع الصورة ✓' : 'رفع الصورة الشخصية'}</span>
-                <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    try {
-                      const uploaded = await uploadAdminFile(f, 'avatars');
-                      setForm((prev) => ({ ...prev, avatar_url: uploaded }));
-                    } catch (err: any) {
-                      flashError(err?.message || 'تعذر رفع الصورة');
-                    }
-                  }
-                }} />
+                <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, avatar_url: await uploadAdminFile(f, 'avatars') }); }} />
               </label>
               <button type="submit" className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5">
                 <Save className="w-4 h-4" /> حفظ بيانات القيادي
@@ -239,48 +181,21 @@ export const AdminLeadershipTab: React.FC = () => {
 };
 
 export const AdminCommitteesTab: React.FC = () => {
-  const { refreshBootstrap, liveVersion } = useApp();
+  const { refreshBootstrap } = useApp();
   const [committees, setCommittees] = useState<any[]>([]);
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState({ name_ar: '', name_en: '', slug: '', description_ar: '', head_name: '', deputy_head_name: '', coordinator_name: '', tasksText: '', logo_url: '', sort_order: 10, is_active: true });
   const [memberAdd, setMemberAdd] = useState<{ id?: number; committeeId: number; person_name: string; role_title: string; is_head: boolean } | null>(null);
 
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/committees');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل اللجان'));
-        return false;
-      }
-      const d = await r.json();
-      setCommittees(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل اللجان');
-      return false;
-    }
-  };
+  const load = () => apiFetch('/api/admin/committees').then((r) => r.json()).then((d) => setCommittees(Array.isArray(d) ? d : []));
   useEffect(() => { load(); }, []);
-  useEffect(() => {
-    if (liveVersion > 0 && !modal && !memberAdd) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const saveCommittee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -288,79 +203,49 @@ export const AdminCommitteesTab: React.FC = () => {
       ...form,
       tasks_ar: form.tasksText.split('\n').map((s) => s.trim()).filter(Boolean)
     };
-    try {
-      const url = editing ? `/api/admin/committees/${editing.id}` : '/api/admin/committees';
-      const res = await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ بيانات اللجنة'));
-        return;
-      }
-      setModal(false);
-      await load();
-      await refreshBootstrap();
-      flash(editing ? 'تم حفظ تعديلات اللجنة بنجاح ✓' : 'تمت إضافة وحفظ اللجنة بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ اللجنة');
-    }
+    const url = editing ? `/api/admin/committees/${editing.id}` : '/api/admin/committees';
+    await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    setModal(false);
+    await load();
+    await refreshBootstrap();
+    flash(editing ? 'تم حفظ تعديلات اللجنة بنجاح ✓' : 'تمت إضافة وحفظ اللجنة بنجاح ✓');
   };
 
   const saveCommitteeMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberAdd) return;
-    try {
-      if (memberAdd.id) {
-        const res = await apiFetch(`/api/admin/committee-members/${memberAdd.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            committee_id: memberAdd.committeeId,
-            person_name: memberAdd.person_name,
-            role_title: memberAdd.role_title,
-            is_head: memberAdd.is_head
-          })
-        });
-        if (!res.ok) {
-          flashError(await extractApiError(res, 'تعذر تعديل عضو اللجنة'));
-          return;
-        }
-        flash('تم حفظ تعديل بيانات عضو اللجنة بنجاح ✓');
-      } else {
-        const res = await apiFetch(`/api/admin/committees/${memberAdd.committeeId}/members`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(memberAdd)
-        });
-        if (!res.ok) {
-          flashError(await extractApiError(res, 'تعذر إضافة عضو اللجنة'));
-          return;
-        }
-        flash('تمت إضافة وحفظ عضو اللجنة بنجاح ✓');
-      }
-      setMemberAdd(null);
-      await load();
-      await refreshBootstrap();
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ عضو اللجنة');
+    if (memberAdd.id) {
+      await apiFetch(`/api/admin/committee-members/${memberAdd.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          committee_id: memberAdd.committeeId,
+          person_name: memberAdd.person_name,
+          role_title: memberAdd.role_title,
+          is_head: memberAdd.is_head
+        })
+      });
+      flash('تم حفظ تعديل بيانات عضو اللجنة بنجاح ✓');
+    } else {
+      await apiFetch(`/api/admin/committees/${memberAdd.committeeId}/members`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(memberAdd)
+      });
+      flash('تمت إضافة وحفظ عضو اللجنة بنجاح ✓');
     }
+    setMemberAdd(null);
+    await load();
   };
 
   const moveMember = async (cmId: number, newCommitteeId: number) => {
-    try {
-      const res = await apiFetch(`/api/admin/committee-members/${cmId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ committee_id: newCommitteeId })
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر نقل العضو'));
-        return;
-      }
-      await load();
-      await refreshBootstrap();
-      flash('تم نقل العضو وحفظ التعديل بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم');
-    }
+    await apiFetch(`/api/admin/committee-members/${cmId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ committee_id: newCommitteeId })
+    });
+    await load();
+    flash('تم نقل العضو وحفظ التعديل بنجاح ✓');
   };
 
   return (
@@ -368,12 +253,10 @@ export const AdminCommitteesTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="اللجان التخصصية"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
+          await load();
           await refreshBootstrap();
-          if (ok) flash('تم حفظ ومزامنة اللجان والأعضاء بنجاح ✓');
-          return ok;
+          flash('تم حفظ ومزامنة اللجان والأعضاء بنجاح ✓');
         }}
       />
 
@@ -441,18 +324,10 @@ export const AdminCommitteesTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    try {
-                      const res = await apiFetch(`/api/admin/committees/${c.id}`, { method: 'DELETE' });
-                      if (!res.ok) {
-                        flashError(await extractApiError(res, 'تعذر حذف اللجنة'));
-                        return;
-                      }
-                      await load();
-                      await refreshBootstrap();
-                      flash('تم حذف اللجنة بنجاح ✓');
-                    } catch {
-                      flashError('تعذر الاتصال بالخادم');
-                    }
+                    await apiFetch(`/api/admin/committees/${c.id}`, { method: 'DELETE' });
+                    await load();
+                    await refreshBootstrap();
+                    flash('تم حذف اللجنة بنجاح ✓');
                   }}
                   className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
                 >
@@ -497,18 +372,9 @@ export const AdminCommitteesTab: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
-                          try {
-                            const res = await apiFetch(`/api/admin/committee-members/${m.id}`, { method: 'DELETE' });
-                            if (!res.ok) {
-                              flashError(await extractApiError(res, 'تعذر حذف عضو اللجنة'));
-                              return;
-                            }
-                            await load();
-                            await refreshBootstrap();
-                            flash('تم حذف عضو اللجنة بنجاح ✓');
-                          } catch {
-                            flashError('تعذر الاتصال بالخادم');
-                          }
+                          await apiFetch(`/api/admin/committee-members/${m.id}`, { method: 'DELETE' });
+                          await load();
+                          flash('تم حذف عضو اللجنة بنجاح ✓');
                         }}
                         className="text-red-600 p-1"
                       >
@@ -531,9 +397,6 @@ export const AdminCommitteesTab: React.FC = () => {
               <button type="button" onClick={() => setModal(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={saveCommittee} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <input required placeholder="اسم اللجنة بالعربية" value={form.name_ar} onChange={(e) => setForm({ ...form, name_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <div className="grid grid-cols-2 gap-3">
                 <input placeholder="الاسم بالإنجليزية" value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
@@ -551,17 +414,7 @@ export const AdminCommitteesTab: React.FC = () => {
               <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-lg py-2 cursor-pointer">
                 <Upload className="w-4 h-4 text-blue-700" />
                 <span>{form.logo_url ? 'تغيير شعار اللجنة' : 'رفع شعار اللجنة'}</span>
-                <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    try {
-                      const uploaded = await uploadAdminFile(f, 'logos');
-                      setForm((prev) => ({ ...prev, logo_url: uploaded }));
-                    } catch (err: any) {
-                      flashError(err?.message || 'تعذر رفع شعار اللجنة');
-                    }
-                  }
-                }} />
+                <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, logo_url: await uploadAdminFile(f, 'logos') }); }} />
               </label>
               <button type="submit" className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5">
                 <Save className="w-4 h-4" /> حفظ بيانات اللجنة
@@ -579,9 +432,6 @@ export const AdminCommitteesTab: React.FC = () => {
               <button type="button" onClick={() => setMemberAdd(null)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={saveCommitteeMember} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <input required placeholder="الاسم" value={memberAdd.person_name} onChange={(e) => setMemberAdd({ ...memberAdd, person_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <input placeholder="المسمى داخل اللجنة" value={memberAdd.role_title} onChange={(e) => setMemberAdd({ ...memberAdd, role_title: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <select value={memberAdd.committeeId} onChange={(e) => setMemberAdd({ ...memberAdd, committeeId: Number(e.target.value) })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
@@ -633,7 +483,6 @@ const EntityMediaEditor: React.FC<{
   logoUrl: string;
   gallery: MediaGalleryEntry[];
   brandLogos: { id: number; title_ar: string; logo_url: string }[];
-  onError?: (msg: string) => void;
   onChange: (patch: {
     cover_image?: string;
     cover_alt?: string;
@@ -641,18 +490,10 @@ const EntityMediaEditor: React.FC<{
     logo_url?: string;
     gallery?: MediaGalleryEntry[];
   }) => void;
-}> = ({ coverImage, coverAlt, shareImageUrl, logoUrl, gallery, brandLogos, onError, onChange }) => {
-  const [uploadErr, setUploadErr] = useState('');
-  const reportErr = (msg: string) => {
-    setUploadErr(msg);
-    onError?.(msg);
-    setTimeout(() => setUploadErr(''), 5000);
-  };
-
+}> = ({ coverImage, coverAlt, shareImageUrl, logoUrl, gallery, brandLogos, onChange }) => {
   return (
     <div className="space-y-4 p-4 bg-slate-50 border border-slate-200 rounded-xl">
       <p className="font-bold text-slate-900">إدارة الصور والشعار الخاص بالمحتوى</p>
-      {uploadErr && <div className="p-2 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold text-xs">{uploadErr}</div>}
 
       {/* Main Cover */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-white border border-slate-200 rounded-xl p-3">
@@ -674,13 +515,7 @@ const EntityMediaEditor: React.FC<{
                 className="hidden"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) {
-                    try {
-                      onChange({ cover_image: await uploadAdminFile(f, 'images') });
-                    } catch (err: any) {
-                      reportErr(err?.message || 'تعذر رفع الصورة الرئيسية');
-                    }
-                  }
+                  if (f) onChange({ cover_image: await uploadAdminFile(f, 'images') });
                 }}
               />
             </label>
@@ -728,13 +563,7 @@ const EntityMediaEditor: React.FC<{
               className="hidden"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
-                if (f) {
-                  try {
-                    onChange({ logo_url: await uploadAdminFile(f, 'logos') });
-                  } catch (err: any) {
-                    reportErr(err?.message || 'تعذر رفع الشعار المخصص');
-                  }
-                }
+                if (f) onChange({ logo_url: await uploadAdminFile(f, 'logos') });
               }}
             />
           </label>
@@ -752,13 +581,7 @@ const EntityMediaEditor: React.FC<{
                 className="hidden"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) {
-                    try {
-                      onChange({ share_image_url: await uploadAdminFile(f, 'images') });
-                    } catch (err: any) {
-                      reportErr(err?.message || 'تعذر رفع صورة المشاركة');
-                    }
-                  }
+                  if (f) onChange({ share_image_url: await uploadAdminFile(f, 'images') });
                 }}
               />
             </label>
@@ -787,16 +610,12 @@ const EntityMediaEditor: React.FC<{
               onChange={async (e) => {
                 const files = Array.from(e.target.files || []);
                 if (!files.length) return;
-                try {
-                  const uploaded: MediaGalleryEntry[] = [];
-                  for (const file of files) {
-                    const url = await uploadAdminFile(file, 'images');
-                    uploaded.push({ url, alt: '', caption: '' });
-                  }
-                  onChange({ gallery: [...gallery, ...uploaded] });
-                } catch (err: any) {
-                  reportErr(err?.message || 'تعذر رفع الصور الإضافية');
+                const uploaded: MediaGalleryEntry[] = [];
+                for (const file of files) {
+                  const url = await uploadAdminFile(file, 'images');
+                  uploaded.push({ url, alt: '', caption: '' });
                 }
+                onChange({ gallery: [...gallery, ...uploaded] });
               }}
             />
           </label>
@@ -825,14 +644,10 @@ const EntityMediaEditor: React.FC<{
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
                           if (!f) return;
-                          try {
-                            const url = await uploadAdminFile(f, 'images');
-                            const copy = [...gallery];
-                            copy[idx] = { ...copy[idx], url };
-                            onChange({ gallery: copy });
-                          } catch (err: any) {
-                            reportErr(err?.message || 'تعذر استبدال الصورة');
-                          }
+                          const url = await uploadAdminFile(f, 'images');
+                          const copy = [...gallery];
+                          copy[idx] = { ...copy[idx], url };
+                          onChange({ gallery: copy });
                         }}
                       />
                     </label>
@@ -875,12 +690,11 @@ const EntityMediaEditor: React.FC<{
 };
 
 export const AdminNewsTab: React.FC = () => {
-  const { brandLogos, refreshBootstrap, liveVersion } = useApp();
+  const { brandLogos } = useApp();
   const [items, setItems] = useState<any[]>([]);
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState<any>({
     title_ar: '',
     excerpt_ar: '',
@@ -899,61 +713,26 @@ export const AdminNewsTab: React.FC = () => {
   });
 
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/news');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل الأخبار'));
-        return false;
-      }
-      const d = await r.json();
-      setItems(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الأخبار');
-      return false;
-    }
-  };
+  const load = () => apiFetch('/api/admin/news').then((r) => r.json()).then((d) => setItems(Array.isArray(d) ? d : []));
   useEffect(() => {
     load();
   }, []);
-  useEffect(() => {
-    if (liveVersion > 0 && !modal) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const url = editing ? `/api/admin/news/${editing.id}` : '/api/admin/news';
-      const res = await apiFetch(url, {
-        method: editing ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
-      });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ الخبر'));
-        return;
-      }
-      setModal(false);
-      await load();
-      await refreshBootstrap();
-      flash(editing ? 'تم حفظ تعديلات الخبر بنجاح ✓' : 'تم نشر وحفظ الخبر بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ الخبر');
-    }
+    const url = editing ? `/api/admin/news/${editing.id}` : '/api/admin/news';
+    await apiFetch(url, {
+      method: editing ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form)
+    });
+    setModal(false);
+    await load();
+    flash(editing ? 'تم حفظ تعديلات الخبر بنجاح ✓' : 'تم نشر وحفظ الخبر بنجاح ✓');
   };
 
   return (
@@ -961,12 +740,9 @@ export const AdminNewsTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الأخبار والمقالات"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
-          await refreshBootstrap();
-          if (ok) flash('تم حفظ ومزامنة الأخبار بنجاح ✓');
-          return ok;
+          await load();
+          flash('تم حفظ ومزامنة الأخبار بنجاح ✓');
         }}
       />
 
@@ -1052,18 +828,9 @@ export const AdminNewsTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        const res = await apiFetch(`/api/admin/news/${n.id}`, { method: 'DELETE' });
-                        if (!res.ok) {
-                          flashError(await extractApiError(res, 'تعذر حذف الخبر'));
-                          return;
-                        }
-                        await load();
-                        await refreshBootstrap();
-                        flash('تم حذف الخبر بنجاح ✓');
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم أثناء الحذف');
-                      }
+                      await apiFetch(`/api/admin/news/${n.id}`, { method: 'DELETE' });
+                      await load();
+                      flash('تم حذف الخبر بنجاح ✓');
                     }}
                     className="text-red-600 hover:underline"
                   >
@@ -1086,9 +853,6 @@ export const AdminNewsTab: React.FC = () => {
               </button>
             </div>
             <form onSubmit={save} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <input
                 required
                 placeholder="عنوان الخبر"
@@ -1159,7 +923,6 @@ export const AdminNewsTab: React.FC = () => {
                 logoUrl={form.logo_url || ''}
                 gallery={Array.isArray(form.gallery) ? form.gallery : []}
                 brandLogos={brandLogos}
-                onError={flashError}
                 onChange={(patch) => setForm((prev: any) => ({ ...prev, ...patch }))}
               />
 
@@ -1175,14 +938,13 @@ export const AdminNewsTab: React.FC = () => {
 };
 
 export const AdminEventsTab: React.FC = () => {
-  const { brandLogos, settings, refreshBootstrap, liveVersion } = useApp();
+  const { brandLogos, settings } = useApp();
   const defaultMapUrl = settings.location_url || 'https://maps.app.goo.gl/7YnZ5SLon7hEydpo8';
   const [items, setItems] = useState<any[]>([]);
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [regs, setRegs] = useState<{ eventId: number; title: string; list: any[] } | null>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState<any>({
     title_ar: '',
     title_en: '',
@@ -1204,57 +966,22 @@ export const AdminEventsTab: React.FC = () => {
   });
 
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch('/api/admin/events');
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل الأنشطة'));
-        return false;
-      }
-      const d = await r.json();
-      setItems(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل الأنشطة');
-      return false;
-    }
-  };
+  const load = () => apiFetch('/api/admin/events').then((r) => r.json()).then((d) => setItems(Array.isArray(d) ? d : []));
   useEffect(() => {
     load();
   }, []);
-  useEffect(() => {
-    if (liveVersion > 0 && !modal && !regs) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const url = editing ? `/api/admin/events/${editing.id}` : '/api/admin/events';
-      const res = await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ النشاط'));
-        return;
-      }
-      setModal(false);
-      await load();
-      await refreshBootstrap();
-      flash(editing ? 'تم حفظ تعديلات النشاط بنجاح ✓' : 'تمت إضافة وحفظ النشاط بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء حفظ النشاط');
-    }
+    const url = editing ? `/api/admin/events/${editing.id}` : '/api/admin/events';
+    await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+    setModal(false);
+    await load();
+    flash(editing ? 'تم حفظ تعديلات النشاط بنجاح ✓' : 'تمت إضافة وحفظ النشاط بنجاح ✓');
   };
 
   return (
@@ -1262,12 +989,9 @@ export const AdminEventsTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الأنشطة والفعاليات"
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
-          await refreshBootstrap();
-          if (ok) flash('تم حفظ ومزامنة الأنشطة بنجاح ✓');
-          return ok;
+          await load();
+          flash('تم حفظ ومزامنة الأنشطة بنجاح ✓');
         }}
       />
 
@@ -1328,17 +1052,8 @@ export const AdminEventsTab: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  try {
-                    const r = await apiFetch(`/api/admin/events/${ev.id}/registrations`);
-                    if (!r.ok) {
-                      flashError(await extractApiError(r, 'تعذر تحميل المسجلين'));
-                      return;
-                    }
-                    const list = await r.json();
-                    setRegs({ eventId: ev.id, title: ev.title_ar, list: Array.isArray(list) ? list : [] });
-                  } catch {
-                    flashError('تعذر الاتصال بالخادم');
-                  }
+                  const list = await apiFetch(`/api/admin/events/${ev.id}/registrations`).then((r) => r.json());
+                  setRegs({ eventId: ev.id, title: ev.title_ar, list: Array.isArray(list) ? list : [] });
                 }}
                 className="inline-flex items-center gap-1 text-slate-700 hover:underline font-semibold"
               >
@@ -1371,18 +1086,9 @@ export const AdminEventsTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    try {
-                      const res = await apiFetch(`/api/admin/events/${ev.id}`, { method: 'DELETE' });
-                      if (!res.ok) {
-                        flashError(await extractApiError(res, 'تعذر حذف النشاط'));
-                        return;
-                      }
-                      await load();
-                      await refreshBootstrap();
-                      flash('تم حذف النشاط بنجاح ✓');
-                    } catch {
-                      flashError('تعذر الاتصال بالخادم أثناء الحذف');
-                    }
+                    await apiFetch(`/api/admin/events/${ev.id}`, { method: 'DELETE' });
+                    await load();
+                    flash('تم حذف النشاط بنجاح ✓');
                   }}
                   className="text-red-600"
                 >
@@ -1404,9 +1110,6 @@ export const AdminEventsTab: React.FC = () => {
               </button>
             </div>
             <form onSubmit={save} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input required placeholder="عنوان النشاط *" value={form.title_ar} onChange={(e) => setForm({ ...form, title_ar: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                 <input placeholder="العنوان بالإنجليزية (اختياري)" value={form.title_en || ''} onChange={(e) => setForm({ ...form, title_en: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
@@ -1484,7 +1187,6 @@ export const AdminEventsTab: React.FC = () => {
                 logoUrl={form.logo_url || ''}
                 gallery={Array.isArray(form.gallery) ? form.gallery : []}
                 brandLogos={brandLogos}
-                onError={flashError}
                 onChange={(patch) => setForm((prev: any) => ({ ...prev, ...patch }))}
               />
 
@@ -1509,22 +1211,17 @@ export const AdminEventsTab: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  try {
-                    const res = await apiFetch('/api/admin/certificates/award-from-program', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ source_type: 'event', source_id: regs.eventId })
-                    });
-                    if (res.ok) {
-                      const data = await res.json();
-                      await refreshBootstrap();
-                      flash(`تم منح ${data.count} شهادة لمشاركي الورشة/الفعالية بنجاح ✓`);
-                      setRegs(null);
-                    } else {
-                      flashError(await extractApiError(res, 'تعذر منح الشهادات'));
-                    }
-                  } catch {
-                    flashError('تعذر الاتصال بالخادم');
+                  const res = await apiFetch('/api/admin/certificates/award-from-program', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ source_type: 'event', source_id: regs.eventId })
+                  });
+                  const data = await res.json();
+                  if (res.ok) {
+                    flash(`تم منح ${data.count} شهادة لمشاركي الورشة/الفعالية بنجاح ✓`);
+                    setRegs(null);
+                  } else {
+                    flash(data.error || 'تعذر منح الشهادات');
                   }
                 }}
                 className="w-full py-2 px-3 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5"
@@ -1552,111 +1249,49 @@ export const AdminEventsTab: React.FC = () => {
 };
 
 export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects' }> = ({ mode }) => {
-  const { brandLogos, settings, refreshBootstrap, liveVersion } = useApp();
+  const { brandLogos, settings } = useApp();
   const defaultMapUrl = settings.location_url || 'https://maps.app.goo.gl/7YnZ5SLon7hEydpo8';
   const [items, setItems] = useState<any[]>([]);
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<any>(null);
-  const [traineesModal, setTraineesModal] = useState<{ trainingId: number; title: string; list: any[]; fieldLabels?: Record<string, string> } | null>(null);
-  const [questionsModal, setQuestionsModal] = useState<{ trainingId: number; title: string; fields: any[] } | null>(null);
-  const [newQuestion, setNewQuestion] = useState({
-    label_ar: '',
-    field_type: 'text',
-    placeholder_ar: '',
-    options_text: '',
-    is_required: false
-  });
-  const [savingQuestion, setSavingQuestion] = useState(false);
+  const [traineesModal, setTraineesModal] = useState<{ trainingId: number; title: string; list: any[] } | null>(null);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [form, setForm] = useState<any>({});
 
-  const openQuestionsModal = async (trainingId: number, title: string) => {
-    try {
-      const r = await apiFetch(`/api/lms/admin/courses/${trainingId}/form-fields`);
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل أسئلة الاستمارة'));
-        return;
-      }
-      const d = await r.json();
-      setQuestionsModal({ trainingId, title, fields: Array.isArray(d.items) ? d.items : [] });
-    } catch {
-      flashError('تعذر الاتصال بالخادم');
-    }
-  };
-
   const flash = (msg: string) => {
-    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
 
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
-  };
-
   const endpoint = mode === 'trainings' ? '/api/admin/trainings' : '/api/admin/projects';
-  const load = async (): Promise<boolean> => {
-    try {
-      const r = await apiFetch(endpoint);
-      if (!r.ok) {
-        flashError(await extractApiError(r, 'تعذر تحميل البيانات'));
-        return false;
-      }
-      const d = await r.json();
-      setItems(Array.isArray(d) ? d : []);
-      return true;
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء تحميل البيانات');
-      return false;
-    }
-  };
+  const load = () => apiFetch(endpoint).then((r) => r.json()).then((d) => setItems(Array.isArray(d) ? d : []));
   useEffect(() => {
     load();
   }, [mode]);
-  useEffect(() => {
-    if (liveVersion > 0 && !modal && !traineesModal) {
-      void load();
-    }
-  }, [liveVersion]);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      const url = editing ? `${endpoint}/${editing.id}` : endpoint;
-      const res = await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-      if (!res.ok) {
-        flashError(await extractApiError(res, 'تعذر حفظ التعديلات'));
-        return;
-      }
-      setModal(false);
-      await load();
-      await refreshBootstrap();
-      flash(editing ? 'تم حفظ التعديلات بنجاح ✓' : 'تمت الإضافة والحفظ بنجاح ✓');
-    } catch {
-      flashError('تعذر الاتصال بالخادم أثناء الحفظ');
-    }
+    const url = editing ? `${endpoint}/${editing.id}` : endpoint;
+    await apiFetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+    setModal(false);
+    await load();
+    flash(editing ? 'تم حفظ التعديلات بنجاح ✓' : 'تمت الإضافة والحفظ بنجاح ✓');
   };
 
   return (
     <div className="space-y-4">
       <AdminSectionSaveBar
-        sectionName={mode === 'trainings' ? 'البرامج التدريبية' : 'المشروعات'}
+        sectionName={mode === 'trainings' ? 'البرامج التدريبية' : 'المبادرات والمشروعات'}
         notice={notice}
-        error={errorMsg}
         onSave={async () => {
-          const ok = await load();
-          await refreshBootstrap();
-          if (ok) flash('تم حفظ ومزامنة البيانات بنجاح ✓');
-          return ok;
+          await load();
+          flash('تم حفظ ومزامنة البيانات بنجاح ✓');
         }}
       />
 
       <div className="flex justify-between items-center bg-white border border-slate-200 rounded-xl p-4">
         <h3 className="font-bold text-slate-900">
-          {mode === 'trainings' ? 'إدارة البرامج التدريبية' : 'إدارة المشروعات'} ({items.length})
+          {mode === 'trainings' ? 'إدارة البرامج التدريبية' : 'إدارة المبادرات والمشروعات'} ({items.length})
         </h3>
         <button
           type="button"
@@ -1664,7 +1299,7 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
             setEditing(null);
             setForm(
               mode === 'trainings'
-                ? { title_ar: '', track: 'cybersecurity', trainer_name: '', description_ar: '', cover_image: '', start_date: '', hours: 16, delivery_mode: 'hybrid', location: '', location_url: '', seats_total: 0, external_registration_url: '', registration_status: 'open' }
+                ? { title_ar: '', track: 'cybersecurity', trainer_name: '', description_ar: '', cover_image: '', start_date: '', hours: 16, delivery_mode: 'hybrid', location: '', location_url: '', seats_total: 50, external_registration_url: '', registration_status: 'open' }
                 : { title_ar: '', description_ar: '', objectives_ar: '', target_audience_ar: '', cover_image: '', cover_alt: '', share_image_url: '', logo_url: '', execution_date: '2026', attendance_mode: 'onsite', location: '', location_url: '', external_url: '', partners_text: '', results_ar: '', status: 'active', gallery: [] }
             );
             setModal(true);
@@ -1692,42 +1327,16 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
             </div>
             <div className="flex items-center justify-between pt-2 border-t border-slate-100">
               {mode === 'trainings' ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const [r, fr] = await Promise.all([
-                          apiFetch(`/api/admin/trainings/${item.id}/registrations`),
-                          apiFetch(`/api/lms/admin/courses/${item.id}/form-fields`)
-                        ]);
-                        if (!r.ok) {
-                          flashError(await extractApiError(r, 'تعذر تحميل طلبات التسجيل'));
-                          return;
-                        }
-                        const list = await r.json();
-                        const fData = fr.ok ? await fr.json() : { items: [] };
-                        const fieldLabels: Record<string, string> = {};
-                        for (const f of fData.items || []) fieldLabels[f.field_key] = f.label_ar;
-                        setTraineesModal({ trainingId: item.id, title: item.title_ar, list: Array.isArray(list) ? list : [], fieldLabels });
-                      } catch {
-                        flashError('تعذر الاتصال بالخادم');
-                      }
-                    }}
-                    className="text-slate-700 font-semibold hover:underline inline-flex items-center gap-1"
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>طلبات التسجيل</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openQuestionsModal(item.id, item.title_ar)}
-                    className="text-blue-700 font-semibold hover:underline inline-flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة أسئلة الاستمارة</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const list = await apiFetch(`/api/admin/trainings/${item.id}/registrations`).then((r) => r.json());
+                    setTraineesModal({ trainingId: item.id, title: item.title_ar, list: Array.isArray(list) ? list : [] });
+                  }}
+                  className="text-slate-700 font-semibold hover:underline"
+                >
+                  المتدربون ({item.seats_taken}/{item.seats_total})
+                </button>
               ) : (
                 <span className="text-slate-500 font-mono-num">{item.execution_date}</span>
               )}
@@ -1757,18 +1366,9 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                 <button
                   type="button"
                   onClick={async () => {
-                    try {
-                      const res = await apiFetch(`${endpoint}/${item.id}`, { method: 'DELETE' });
-                      if (!res.ok) {
-                        flashError(await extractApiError(res, 'تعذر الحذف'));
-                        return;
-                      }
-                      await load();
-                      await refreshBootstrap();
-                      flash('تم الحذف بنجاح ✓');
-                    } catch {
-                      flashError('تعذر الاتصال بالخادم أثناء الحذف');
-                    }
+                    await apiFetch(`${endpoint}/${item.id}`, { method: 'DELETE' });
+                    await load();
+                    flash('تم الحذف بنجاح ✓');
                   }}
                   className="text-red-600"
                 >
@@ -1790,9 +1390,6 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
               </button>
             </div>
             <form onSubmit={save} className="space-y-3 text-xs">
-              {errorMsg && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg font-semibold">{errorMsg}</div>
-              )}
               <input required placeholder="العنوان" value={form.title_ar || ''} onChange={(e) => setForm({ ...form, title_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               {mode === 'trainings' ? (
                 <>
@@ -1810,9 +1407,10 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                     </select>
                     <input placeholder="اسم المدرب" value={form.trainer_name || ''} onChange={(e) => setForm({ ...form, trainer_name: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-3 gap-2">
                     <input type="date" value={form.start_date || ''} onChange={(e) => setForm({ ...form, start_date: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                     <input type="number" placeholder="الساعات" value={form.hours || 12} onChange={(e) => setForm({ ...form, hours: Number(e.target.value) })} className="px-3 py-2 border border-slate-300 rounded-lg" />
+                    <input type="number" placeholder="المقاعد" value={form.seats_total || 50} onChange={(e) => setForm({ ...form, seats_total: Number(e.target.value) })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <select value={form.delivery_mode} onChange={(e) => setForm({ ...form, delivery_mode: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold">
@@ -1860,17 +1458,7 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                   <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-lg py-2 cursor-pointer">
                     <Upload className="w-4 h-4 text-blue-700" />
                     <span>{form.cover_image ? 'تم رفع الصورة ✓' : 'رفع صورة الغلاف'}</span>
-                    <input type="file" accept="image/*" className="hidden" onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        try {
-                          const uploaded = await uploadAdminFile(f, 'images');
-                          setForm((prev: any) => ({ ...prev, cover_image: uploaded }));
-                        } catch (err: any) {
-                          flashError(err?.message || 'تعذر رفع صورة الغلاف');
-                        }
-                      }
-                    }} />
+                    <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, cover_image: await uploadAdminFile(f, 'images') }); }} />
                   </label>
                 </>
               ) : (
@@ -1936,7 +1524,6 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                     logoUrl={form.logo_url || ''}
                     gallery={Array.isArray(form.gallery) ? form.gallery : []}
                     brandLogos={brandLogos}
-                    onError={flashError}
                     onChange={(patch) => setForm((prev: any) => ({ ...prev, ...patch }))}
                   />
                 </>
@@ -1957,22 +1544,17 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
               <button
                 type="button"
                 onClick={async () => {
-                  try {
-                    const res = await apiFetch('/api/admin/certificates/award-from-program', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ source_type: 'training', source_id: traineesModal.trainingId, only_completed: false })
-                    });
-                    if (res.ok) {
-                      const data = await res.json();
-                      await refreshBootstrap();
-                      flash(`تم منح ${data.count} شهادة للمتدربين بنجاح ✓`);
-                      setTraineesModal(null);
-                    } else {
-                      flashError(await extractApiError(res, 'تعذر منح الشهادات'));
-                    }
-                  } catch {
-                    flashError('تعذر الاتصال بالخادم');
+                  const res = await apiFetch('/api/admin/certificates/award-from-program', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ source_type: 'training', source_id: traineesModal.trainingId, only_completed: false })
+                  });
+                  const data = await res.json();
+                  if (res.ok) {
+                    flash(`تم منح ${data.count} شهادة للمتدربين بنجاح ✓`);
+                    setTraineesModal(null);
+                  } else {
+                    flash(data.error || 'تعذر منح الشهادات');
                   }
                 }}
                 className="w-full py-2 px-3 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5"
@@ -1980,197 +1562,30 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                 <Award className="w-4 h-4" /> إصدار ومنح شهادات إتمام التدريب للمتدربين
               </button>
             )}
-            {traineesModal.list.length === 0 ? <p className="text-xs text-slate-500">لا توجد طلبات تسجيل بعد</p> : traineesModal.list.map((tr) => {
-              let parsedAnswers: Record<string, unknown> = {};
-              try {
-                if (tr.custom_answers_json) parsedAnswers = JSON.parse(tr.custom_answers_json) || {};
-              } catch {
-                parsedAnswers = {};
-              }
-              const answerEntries = Object.entries(parsedAnswers).filter(([, v]) => String(v ?? '').trim() !== '');
-              return (
-                <div key={tr.id} className="p-2.5 border border-slate-200 rounded-lg space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-bold">{tr.full_name}</p>
-                      <p className="font-mono-num text-slate-500">{tr.phone} · {tr.email}</p>
-                    </div>
-                    <select
-                      value={tr.status}
-                      onChange={async (e) => {
-                        const nextStatus = e.target.value;
-                        try {
-                          const res = await apiFetch(`/api/admin/training-registrations/${tr.id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ status: nextStatus })
-                          });
-                          if (!res.ok) {
-                            flashError(await extractApiError(res, 'تعذر تحديث الحالة'));
-                            return;
-                          }
-                          setTraineesModal((prev) => prev ? { ...prev, list: prev.list.map((x) => x.id === tr.id ? { ...x, status: nextStatus } : x) } : null);
-                          flash('تم تحديث الحالة بنجاح ✓');
-                        } catch {
-                          flashError('تعذر الاتصال بالخادم');
-                        }
-                      }}
-                      className="px-2 py-1 border border-slate-200 rounded"
-                    >
-                      <option value="pending">قيد الانتظار</option>
-                      <option value="confirmed">مقبول</option>
-                      <option value="completed">أتم الدورة</option>
-                    </select>
-                  </div>
-                  {answerEntries.length > 0 && (
-                    <div className="pt-2 border-t border-slate-100 space-y-1 text-[11px] bg-slate-50 rounded p-2">
-                      {answerEntries.map(([k, v]) => (
-                        <p key={k} className="text-slate-700">
-                          <span className="font-semibold text-slate-900">{traineesModal.fieldLabels?.[k] || k}:</span> {String(v)}
-                        </p>
-                      ))}
-                    </div>
-                  )}
+            {traineesModal.list.length === 0 ? <p className="text-xs text-slate-500">لا يوجد متدربون مسجلون بعد</p> : traineesModal.list.map((tr) => (
+              <div key={tr.id} className="p-2.5 border border-slate-200 rounded-lg flex items-center justify-between text-xs">
+                <div>
+                  <p className="font-bold">{tr.full_name}</p>
+                  <p className="font-mono-num text-slate-500">{tr.phone} · {tr.email}</p>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {questionsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" onClick={() => setQuestionsModal(null)}>
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 max-h-[88vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-between items-center border-b border-slate-200 pb-3">
-              <div>
-                <h3 className="font-bold text-sm text-slate-950">أسئلة استمارة التسجيل ({questionsModal.fields.length})</h3>
-                <p className="text-xs text-slate-500">{questionsModal.title}</p>
-              </div>
-              <button type="button" onClick={() => setQuestionsModal(null)}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!newQuestion.label_ar.trim()) return;
-                setSavingQuestion(true);
-                try {
-                  const res = await apiFetch(`/api/lms/admin/courses/${questionsModal.trainingId}/form-fields`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      ...newQuestion,
-                      sort_order: questionsModal.fields.length + 1
-                    })
-                  });
-                  if (!res.ok) {
-                    flashError(await extractApiError(res, 'تعذر إضافة السؤال'));
-                    return;
-                  }
-                  setNewQuestion({ label_ar: '', field_type: 'text', placeholder_ar: '', options_text: '', is_required: false });
-                  await openQuestionsModal(questionsModal.trainingId, questionsModal.title);
-                  flash('تمت إضافة السؤال بنجاح ✓ يمكنك إضافة سؤال آخر مباشرة');
-                } catch {
-                  flashError('تعذر الاتصال بالخادم');
-                } finally {
-                  setSavingQuestion(false);
-                }
-              }}
-              className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs"
-            >
-              <p className="font-bold text-slate-800">أضف سؤالاً جديداً (يمكنك إضافة أي عدد من الأسئلة)</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input
-                  required
-                  placeholder="نص السؤال (مثال: ما مستواك الحالي؟)"
-                  value={newQuestion.label_ar}
-                  onChange={(e) => setNewQuestion({ ...newQuestion, label_ar: e.target.value })}
-                  className="sm:col-span-2 px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                />
                 <select
-                  value={newQuestion.field_type}
-                  onChange={(e) => setNewQuestion({ ...newQuestion, field_type: e.target.value })}
-                  className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                  value={tr.status}
+                  onChange={async (e) => {
+                    await apiFetch(`/api/admin/training-registrations/${tr.id}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ status: e.target.value })
+                    });
+                    setTraineesModal((prev) => prev ? { ...prev, list: prev.list.map((x) => x.id === tr.id ? { ...x, status: e.target.value } : x) } : null);
+                  }}
+                  className="px-2 py-1 border border-slate-200 rounded"
                 >
-                  <option value="text">إجابة قصيرة</option>
-                  <option value="textarea">إجابة طويلة / فقرة</option>
-                  <option value="select">قائمة منسدلة</option>
-                  <option value="radio">اختيار واحد</option>
-                  <option value="checkbox">نعم / لا (موافقة)</option>
-                  <option value="number">رقم</option>
-                  <option value="date">تاريخ</option>
-                  <option value="url">رابط إلكتروني</option>
+                  <option value="pending">قيد الانتظار</option>
+                  <option value="confirmed">مقبول</option>
+                  <option value="completed">أتم الدورة</option>
                 </select>
               </div>
-              {['select', 'radio'].includes(newQuestion.field_type) && (
-                <input
-                  required
-                  placeholder="اكتب الاختيارات مفصولة بفاصلة (مثال: مبتدئ, متوسط, متقدم)"
-                  value={newQuestion.options_text}
-                  onChange={(e) => setNewQuestion({ ...newQuestion, options_text: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                />
-              )}
-              <input
-                placeholder="نص توضيحي داخل الحقل (اختياري)"
-                value={newQuestion.placeholder_ar}
-                onChange={(e) => setNewQuestion({ ...newQuestion, placeholder_ar: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={newQuestion.is_required}
-                    onChange={(e) => setNewQuestion({ ...newQuestion, is_required: e.target.checked })}
-                  />
-                  <span>سؤال إجباري</span>
-                </label>
-                <button
-                  type="submit"
-                  disabled={savingQuestion}
-                  className="px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white rounded-lg font-semibold inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{savingQuestion ? 'جارٍ الإضافة...' : 'إضافة السؤال'}</span>
-                </button>
-              </div>
-            </form>
-
-            <div className="divide-y divide-slate-100 text-xs">
-              {questionsModal.fields.length === 0 ? (
-                <p className="py-5 text-center text-slate-500">لم تُضف أسئلة إضافية بعد. الحقول الأساسية (الاسم، البريد، الهاتف، المحافظة، رقم العضوية) تظهر تلقائياً.</p>
-              ) : (
-                questionsModal.fields.map((f: any, idx: number) => (
-                  <div key={f.id} className="py-2.5 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="font-bold text-slate-900">
-                        {idx + 1}. {f.label_ar} {f.is_required ? <span className="text-rose-600">*</span> : null}
-                      </p>
-                      <p className="text-slate-500">
-                        النوع: {f.field_type}{Array.isArray(f.options) && f.options.length > 0 ? ` · الاختيارات: ${f.options.join(' / ')}` : ''}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await apiFetch(`/api/lms/admin/form-fields/${f.id}`, { method: 'DELETE' });
-                        if (res.ok) {
-                          await openQuestionsModal(questionsModal.trainingId, questionsModal.title);
-                          flash('تم حذف السؤال ✓');
-                        }
-                      }}
-                      className="text-rose-600 hover:underline inline-flex items-center gap-1 shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>حذف</span>
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
+            ))}
           </div>
         </div>
       )}
