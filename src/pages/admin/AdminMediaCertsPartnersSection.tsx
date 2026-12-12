@@ -108,7 +108,7 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <div>
             <h3 className="text-base font-bold text-slate-950 font-display flex items-center gap-2">
               <ImageIcon className="w-5 h-5 text-blue-700" />
-              <span>إدارة صور الأخبار والمبادرات وألبومات المعرض</span>
+              <span>إدارة صور الأخبار والأنشطة وألبومات المعرض</span>
             </h3>
             <p className="text-xs text-slate-500 mt-1">
               ارفع صورًا من الهاتف أو الكمبيوتر، عدّل النصوص البديلة والوصف والألبومات، واربط الصورة بأي خبر أو مبادرة أو فعالية.

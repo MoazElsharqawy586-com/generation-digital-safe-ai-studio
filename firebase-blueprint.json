@@ -1,0 +1,437 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized Firestore administrator account mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "CloudMetaRecord": {
+      "title": "CloudMetaRecord",
+      "description": "Summary metadata of the latest verified SQLite-to-Firestore Cloud Vault sync.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "membersCount": { "type": "number" },
+        "cardsCount": { "type": "number" },
+        "applicationsCount": { "type": "number" },
+        "auditCount": { "type": "number" },
+        "committeesCount": { "type": "number" },
+        "schemaVersion": { "type": "number" },
+        "cmsSectionsCount": { "type": "number" },
+        "sourceOrigin": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "updatedByEmail",
+        "membersCount",
+        "cardsCount",
+        "applicationsCount",
+        "auditCount",
+        "committeesCount",
+        "schemaVersion",
+        "updatedAt"
+      ]
+    },
+    "CloudCommitteeRecord": {
+      "title": "CloudCommitteeRecord",
+      "description": "Initiative committee reference synced to preserve committee_id integrity across container restarts.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "committeeId": { "type": "number" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "nameEn": { "type": "string", "maxLength": 180 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "committeeId", "slug", "nameAr", "nameEn", "sortOrder", "isActive", "updatedAt"]
+    },
+    "CloudMemberRecord": {
+      "title": "CloudMemberRecord",
+      "description": "Persistent cloud replica of an initiative member including training/admin-role review fields and archive metadata.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberNumber": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fullNameEn": { "type": "string", "maxLength": 200 },
+        "age": { "type": "string", "maxLength": 16 },
+        "governorate": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "nationalIdNumber": { "type": "string", "maxLength": 32 },
+        "qualification": { "type": "string", "maxLength": 160 },
+        "universitySchool": { "type": "string", "maxLength": 200 },
+        "major": { "type": "string", "maxLength": 160 },
+        "graduationYear": { "type": "string", "maxLength": 40 },
+        "committeeId": { "type": "number" },
+        "committeeName": { "type": "string", "maxLength": 180 },
+        "positionTitle": { "type": "string", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "suspended", "expired", "archived"] },
+        "joinedAt": { "type": "string", "maxLength": 40 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "wantsTrainingTeam": { "type": "boolean" },
+        "trainingSpecialization": { "type": "string", "maxLength": 240 },
+        "trainingExperienceYears": { "type": "string", "maxLength": 60 },
+        "trainerRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "trainerReviewNotes": { "type": "string", "maxLength": 500 },
+        "wantsAdminRole": { "type": "boolean" },
+        "requestedAdminRole": { "type": "string", "maxLength": 180 },
+        "requestedAdminDepartment": { "type": "string", "maxLength": 180 },
+        "requestedAdminGovernorate": { "type": "string", "maxLength": 120 },
+        "adminLeadershipExperience": { "type": "string", "maxLength": 2000 },
+        "adminSkillsSummary": { "type": "string", "maxLength": 2000 },
+        "adminRoleMotivation": { "type": "string", "maxLength": 2000 },
+        "adminRoleRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "approvedAdminRole": { "type": "string", "maxLength": 180 },
+        "archivedAt": { "type": "string", "maxLength": 40 },
+        "archivedBy": { "type": "string", "maxLength": 160 },
+        "archiveReason": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "memberNumber",
+        "fullName",
+        "status",
+        "joinedAt",
+        "wantsTrainingTeam",
+        "trainerRequestStatus",
+        "wantsAdminRole",
+        "adminRoleRequestStatus",
+        "updatedAt"
+      ]
+    },
+    "CloudCardRecord": {
+      "title": "CloudCardRecord",
+      "description": "Persistent cloud replica of an official membership card (strictly 1 card per member).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cardNumber": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberNumber": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issueDate": { "type": "string", "maxLength": 40 },
+        "expiryDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "suspended", "archived"] },
+        "qrToken": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "issuedBy": { "type": "string", "maxLength": 160 },
+        "designId": { "type": "number" },
+        "archivedAt": { "type": "string", "maxLength": 40 },
+        "archivedBy": { "type": "string", "maxLength": 160 },
+        "archiveReason": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "cardNumber",
+        "memberNumber",
+        "issueDate",
+        "expiryDate",
+        "status",
+        "qrToken",
+        "issuedBy",
+        "designId",
+        "updatedAt"
+      ]
+    },
+    "CloudApplicationRecord": {
+      "title": "CloudApplicationRecord",
+      "description": "Persistent cloud replica of a membership join application including evaluation answers, training/admin tracks, and archive metadata.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "applicationNumber": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "age": { "type": "string", "maxLength": 16 },
+        "governorate": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "nationalIdNumber": { "type": "string", "maxLength": 32 },
+        "qualification": { "type": "string", "maxLength": 160 },
+        "universitySchool": { "type": "string", "maxLength": 200 },
+        "major": { "type": "string", "maxLength": 160 },
+        "graduationYear": { "type": "string", "maxLength": 40 },
+        "preferredCommitteeId": { "type": "number" },
+        "assignedCommitteeId": { "type": "number" },
+        "experiences": { "type": "string", "maxLength": 2500 },
+        "skills": { "type": "string", "maxLength": 2500 },
+        "reason": { "type": "string", "maxLength": 2500 },
+        "availability": { "type": "string", "maxLength": 200 },
+        "aboutYourself": { "type": "string", "maxLength": 2500 },
+        "aboutInitiative": { "type": "string", "maxLength": 2500 },
+        "learningGoals": { "type": "string", "maxLength": 2500 },
+        "commitmentLevel": { "type": "string", "maxLength": 160 },
+        "previousInitiatives": { "type": "string", "maxLength": 2500 },
+        "conflictHandling": { "type": "string", "maxLength": 2500 },
+        "distinctiveQualities": { "type": "string", "maxLength": 2500 },
+        "inquiriesNotes": { "type": "string", "maxLength": 2500 },
+        "wantsTrainingTeam": { "type": "boolean" },
+        "trainingSpecialization": { "type": "string", "maxLength": 240 },
+        "trainingExperienceYears": { "type": "string", "maxLength": 60 },
+        "trainerRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "trainerReviewNotes": { "type": "string", "maxLength": 500 },
+        "wantsAdminRole": { "type": "boolean" },
+        "requestedAdminRole": { "type": "string", "maxLength": 180 },
+        "requestedAdminDepartment": { "type": "string", "maxLength": 180 },
+        "requestedAdminGovernorate": { "type": "string", "maxLength": 120 },
+        "adminLeadershipExperience": { "type": "string", "maxLength": 2000 },
+        "adminSkillsSummary": { "type": "string", "maxLength": 2000 },
+        "adminRoleMotivation": { "type": "string", "maxLength": 2000 },
+        "adminRoleRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "approvedAdminRole": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "enum": ["new", "pending", "accepted", "rejected", "needs_info"] },
+        "adminNotes": { "type": "string", "maxLength": 2000 },
+        "reviewedBy": { "type": "string", "maxLength": 160 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "createdAtStr": { "type": "string", "maxLength": 40 },
+        "isArchived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "maxLength": 40 },
+        "archivedBy": { "type": "string", "maxLength": 160 },
+        "archiveReason": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "applicationNumber",
+        "fullName",
+        "status",
+        "createdAtStr",
+        "isArchived",
+        "wantsTrainingTeam",
+        "trainerRequestStatus",
+        "wantsAdminRole",
+        "adminRoleRequestStatus",
+        "updatedAt"
+      ]
+    },
+    "CloudAuditRecord": {
+      "title": "CloudAuditRecord",
+      "description": "Immutable append-only audit log entry replicated to Cloud Vault.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "auditId": { "type": "number" },
+        "adminEmail": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entityId": { "type": "string", "maxLength": 120 },
+        "detailsSummary": { "type": "string", "maxLength": 2000 },
+        "ipAddress": { "type": "string", "maxLength": 80 },
+        "createdAtStr": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "auditId",
+        "adminEmail",
+        "action",
+        "entityType",
+        "entityId",
+        "detailsSummary",
+        "ipAddress",
+        "createdAtStr",
+        "syncedAt"
+      ]
+    },
+    "PublicJoinSubmissionRecord": {
+      "title": "PublicJoinSubmissionRecord",
+      "description": "Write-once public join submission intake record pushed from external/internal /join form so both sites sync new applicants automatically.",
+      "type": "object",
+      "properties": {
+        "applicationNumber": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberNumber": { "type": "string", "maxLength": 64 },
+        "cardNumber": { "type": "string", "maxLength": 80 },
+        "qrToken": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "age": { "type": "string", "maxLength": 16 },
+        "governorate": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "nationalIdNumber": { "type": "string", "maxLength": 32 },
+        "qualification": { "type": "string", "maxLength": 160 },
+        "universitySchool": { "type": "string", "maxLength": 200 },
+        "major": { "type": "string", "maxLength": 160 },
+        "graduationYear": { "type": "string", "maxLength": 40 },
+        "preferredCommitteeId": { "type": "number" },
+        "committeeName": { "type": "string", "maxLength": 180 },
+        "experiences": { "type": "string", "maxLength": 2500 },
+        "skills": { "type": "string", "maxLength": 2500 },
+        "reason": { "type": "string", "maxLength": 2500 },
+        "availability": { "type": "string", "maxLength": 200 },
+        "aboutYourself": { "type": "string", "maxLength": 2500 },
+        "aboutInitiative": { "type": "string", "maxLength": 2500 },
+        "learningGoals": { "type": "string", "maxLength": 2500 },
+        "commitmentLevel": { "type": "string", "maxLength": 160 },
+        "previousInitiatives": { "type": "string", "maxLength": 2500 },
+        "conflictHandling": { "type": "string", "maxLength": 2500 },
+        "distinctiveQualities": { "type": "string", "maxLength": 2500 },
+        "inquiriesNotes": { "type": "string", "maxLength": 2500 },
+        "wantsTrainingTeam": { "type": "boolean" },
+        "trainingSpecialization": { "type": "string", "maxLength": 240 },
+        "trainingExperienceYears": { "type": "string", "maxLength": 60 },
+        "trainerRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "wantsAdminRole": { "type": "boolean" },
+        "requestedAdminRole": { "type": "string", "maxLength": 180 },
+        "requestedAdminDepartment": { "type": "string", "maxLength": 180 },
+        "requestedAdminGovernorate": { "type": "string", "maxLength": 120 },
+        "adminLeadershipExperience": { "type": "string", "maxLength": 2000 },
+        "adminSkillsSummary": { "type": "string", "maxLength": 2000 },
+        "adminRoleMotivation": { "type": "string", "maxLength": 2000 },
+        "adminRoleRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["new", "pending", "accepted", "rejected", "needs_info"] },
+        "originSite": { "type": "string", "maxLength": 200 },
+        "createdAtStr": { "type": "string", "maxLength": 40 },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "applicationNumber",
+        "fullName",
+        "status",
+        "wantsTrainingTeam",
+        "trainerRequestStatus",
+        "wantsAdminRole",
+        "adminRoleRequestStatus",
+        "createdAtStr",
+        "submittedAt"
+      ]
+    },
+    "PublicCardIndexRecord": {
+      "title": "PublicCardIndexRecord",
+      "description": "Non-PII public verification mirror for official membership cards (no phone/email/nationalId; single-doc get only).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cardNumber": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberNumber": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fullNameEn": { "type": "string", "maxLength": 200 },
+        "committeeName": { "type": "string", "maxLength": 180 },
+        "positionTitle": { "type": "string", "maxLength": 160 },
+        "governorate": { "type": "string", "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "issueDate": { "type": "string", "maxLength": 40 },
+        "expiryDate": { "type": "string", "maxLength": 40 },
+        "cardStatus": { "type": "string", "enum": ["active", "suspended", "archived"] },
+        "memberStatus": { "type": "string", "enum": ["active", "suspended", "expired", "archived"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "cardNumber",
+        "memberNumber",
+        "fullName",
+        "cardStatus",
+        "memberStatus",
+        "issueDate",
+        "expiryDate",
+        "updatedAt"
+      ]
+    },
+    "CloudSiteContentRecord": {
+      "title": "CloudSiteContentRecord",
+      "description": "Serialized snapshot of a CMS or site content table (settings, leadership, committees, partners, join_questions, news, events, trainings, projects, gallery, digital_library, card_designs, card_logos, certificates, contact_messages) for full bidirectional sync between external and preview sites.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sectionKey": {
+          "type": "string",
+          "enum": [
+            "settings",
+            "leadership",
+            "committees_full",
+            "partners",
+            "join_questions",
+            "news",
+            "events",
+            "trainings",
+            "projects",
+            "gallery",
+            "digital_library",
+            "card_designs",
+            "card_logos",
+            "certificates",
+            "contact_messages"
+          ]
+        },
+        "itemsJson": { "type": "string", "minLength": 2, "maxLength": 350000 },
+        "itemCount": { "type": "number", "minimum": 0, "maximum": 5000 },
+        "contentHash": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "sectionKey", "itemsJson", "itemCount", "contentHash", "updatedAt"]
+    },
+    "TestConnectionRecord": {
+      "title": "TestConnectionRecord",
+      "description": "Read-only connectivity probe document path used by Firestore SDK health verification.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized admin UID registry."
+    },
+    "/cloud_meta/{docId}": {
+      "schema": { "$ref": "#/entities/CloudMetaRecord" },
+      "description": "Cloud Vault sync metadata summary."
+    },
+    "/cloud_committees/{committeeKey}": {
+      "schema": { "$ref": "#/entities/CloudCommitteeRecord" },
+      "description": "Synced committees mapping."
+    },
+    "/cloud_members/{memberKey}": {
+      "schema": { "$ref": "#/entities/CloudMemberRecord" },
+      "description": "Persistent member records keyed by member number."
+    },
+    "/cloud_cards/{cardKey}": {
+      "schema": { "$ref": "#/entities/CloudCardRecord" },
+      "description": "Persistent membership card records keyed by card number."
+    },
+    "/cloud_applications/{appKey}": {
+      "schema": { "$ref": "#/entities/CloudApplicationRecord" },
+      "description": "Persistent join application records keyed by application number."
+    },
+    "/cloud_audit/{auditKey}": {
+      "schema": { "$ref": "#/entities/CloudAuditRecord" },
+      "description": "Immutable append-only audit logs."
+    },
+    "/public_join_inbox/{submissionKey}": {
+      "schema": { "$ref": "#/entities/PublicJoinSubmissionRecord" },
+      "description": "Write-once public join submission intake queue for cross-site sync."
+    },
+    "/public_cards_index/{lookupKey}": {
+      "schema": { "$ref": "#/entities/PublicCardIndexRecord" },
+      "description": "Non-PII public card verification index keyed by cardNumber or memberNumber."
+    },
+    "/cloud_site_content/{sectionKey}": {
+      "schema": { "$ref": "#/entities/CloudSiteContentRecord" },
+      "description": "Admin-only full CMS section snapshots keyed by allowlisted sectionKey."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/TestConnectionRecord" },
+      "description": "Connectivity verification probe."
+    }
+  }
+}

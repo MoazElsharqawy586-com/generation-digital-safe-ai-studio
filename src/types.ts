@@ -4,6 +4,10 @@ export interface UserSession {
   name: string;
   role: string;
   adminRole?: string;
+  committeeId?: number | null;
+  committeeName?: string;
+  scopeType?: 'global' | 'committee';
+  adminTitleAr?: string;
   permissions: string[];
 }
 
@@ -251,6 +255,8 @@ export interface CardDesign {
   whatsapp_number?: string;
   back_title_ar?: string;
   back_slogan_ar?: string;
+  founder_title_ar?: string;
+  founder_name_ar?: string;
   extra_rows_json?: string;
 }
 
@@ -312,3 +318,23 @@ export interface SiteStats {
   partnersCount: number;
   certificatesCount: number;
 }
+
+export type TrackRequestStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export const ADMIN_STRUCTURE_ROLES = [
+  'نائب رئيس المبادرة',
+  'مساعد رئيس المبادرة',
+  'نائب مسؤول إدارة',
+  'مساعد مسؤول إدارة',
+  'مسؤول محافظة',
+  'نائب مسؤول محافظة',
+  'مساعد مسؤول محافظة'
+] as const;
+
+export const EGYPT_GOVERNORATES_LIST = [
+  'القاهرة', 'الجيزة', 'الإسكندرية', 'الدقهلية', 'الشرقية', 'المنوفية', 'القليوبية',
+  'البحيرة', 'الغربية', 'بورسعيد', 'دمياط', 'الإسماعيلية', 'السويس', 'كفر الشيخ',
+  'الفيوم', 'بني سويف', 'المنيا', 'أسيوط', 'سوهاج', 'قنا', 'الأقصر', 'أسوان',
+  'البحر الأحمر', 'الوادي الجديد', 'مطروح', 'شمال سيناء', 'جنوب سيناء'
+] as const;
+

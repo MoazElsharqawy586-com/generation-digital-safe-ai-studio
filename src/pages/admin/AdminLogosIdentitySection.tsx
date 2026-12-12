@@ -29,7 +29,7 @@ const ROLE_OPTIONS = [
   { value: 'umbrella', label: 'شعار المظلة الرسمية / الاتحاد' },
   { value: 'ministry', label: 'شعار وزارة / جهة إشرافية' },
   { value: 'partner', label: 'شعار جهة شريكة' },
-  { value: 'custom', label: 'شعار مخصص للأخبار أو المبادرات' }
+  { value: 'custom', label: 'شعار مخصص للأخبار أو المشروعات' }
 ];
 
 const PLACEMENT_OPTIONS = [
@@ -37,7 +37,7 @@ const PLACEMENT_OPTIONS = [
   { value: 'footer_home_partners', label: 'الرئيسية + الفوتر + الشركاء' },
   { value: 'home_featured', label: 'الصفحة الرئيسية فقط' },
   { value: 'partners_strip', label: 'شريط الجهات الشريكة والوزارات' },
-  { value: 'news_initiatives', label: 'الأخبار والمبادرات' },
+  { value: 'news_initiatives', label: 'الأخبار والمشروعات' },
   { value: 'general', label: 'عام / أرشيف الشعارات' }
 ];
 

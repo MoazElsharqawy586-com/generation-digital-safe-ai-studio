@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, CheckCircle2, Edit3, Eye, Infinity as InfinityIcon, Plus, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Award, CheckCircle2, Edit3, Eye, Infinity as InfinityIcon, Plus, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
 import { ElectronicCardView, type ExtraCardField } from '../../components/ElectronicCardView';
 import { useApp } from '../../context/AppContext';
+import { useFirebaseVault } from '../../context/FirebaseVaultContext';
 import { uploadAdminFile } from './adminHelpers';
-import { apiFetch } from '../../lib/authFetch';
+import { apiFetch, extractApiError } from '../../lib/authFetch';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 import type { CardDesign, CardLogo } from '../../types';
 
@@ -28,8 +29,12 @@ const BUILTIN_LOGO_PRESETS: LogoPresetOption[] = [
 ];
 
 export const AdminCardDesignerSection: React.FC = () => {
-  const { committees } = useApp();
+  const { committees, liveVersion, refreshBootstrap } = useApp();
+  const { scheduleAutoSync } = useFirebaseVault();
   const [cards, setCards] = useState<any[]>([]);
+  const [showArchivedCards, setShowArchivedCards] = useState(false);
+  const [archiveConfirmCard, setArchiveConfirmCard] = useState<any>(null);
+  const [archiveReason, setArchiveReason] = useState('');
   const [designs, setDesigns] = useState<CardDesign[]>([]);
   const [logos, setLogos] = useState<CardLogo[]>([]);
   const [activeDesign, setActiveDesign] = useState<CardDesign | null>(null);
@@ -67,6 +72,7 @@ export const AdminCardDesignerSection: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const designDirtyRef = useRef(false);
   const activeDesignRef = useRef<CardDesign | null>(null);
+  const logosRef = useRef<CardLogo[]>([]);
   const dirtyLogosRef = useRef<Record<number, CardLogo>>({});
 
   // Live preview mode ('latest' | 'president' | 'vp' | 'selected') & Quick Leadership Card Issuance
@@ -95,32 +101,63 @@ export const AdminCardDesignerSection: React.FC = () => {
   const flashError = (msg: string) => {
     setSavedMsg('');
     setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 4500);
-  };
-
-  const load = async () => {
-    const [res, pRes] = await Promise.all([apiFetch('/api/admin/cards'), apiFetch('/api/public/partners')]);
-    const data = await res.json();
-    const partners = await pRes.json();
-    setCards(data.cards || []);
-    setDesigns(data.designs || []);
-    setLogos(data.logos || []);
-    if (data.designs?.[0]) {
-      const fresh = data.designs[0] as CardDesign;
-      setActiveDesign((prev) => {
-        const next = prev && designDirtyRef.current ? { ...fresh, ...prev, id: fresh.id } : fresh;
-        activeDesignRef.current = next;
-        return next;
-      });
-    }
-    setPartnersLibrary(Array.isArray(partners) ? partners : []);
+    setTimeout(() => setErrorMsg(''), 5500);
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    logosRef.current = logos;
+  }, [logos]);
 
-  const persistDesign = async (designToSave: CardDesign, message: string, keepalive = false) => {
+  const load = async (archivedFlag = showArchivedCards) => {
+    try {
+      const cardUrl = archivedFlag ? '/api/admin/cards?status=archived' : '/api/admin/cards';
+      const [res, pRes] = await Promise.all([
+        apiFetch(cardUrl),
+        fetch('/api/public/partners', { cache: 'no-store' })
+      ]);
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر تحميل بيانات الكارنيهات والتصميم'));
+        return;
+      }
+      const data = await res.json();
+      const partners = pRes.ok ? await pRes.json().catch(() => []) : [];
+      const loadedCards = Array.isArray(data.cards) ? data.cards : [];
+      setCards(loadedCards);
+      setDesigns(data.designs || []);
+      const loadedLogos = Array.isArray(data.logos) ? data.logos : [];
+      setLogos(loadedLogos);
+      logosRef.current = loadedLogos;
+
+      setSelectedCardPreview((prev: any) => {
+        if (!prev) return null;
+        return loadedCards.find((c: any) => c.id === prev.id) || null;
+      });
+
+      if (data.designs?.[0]) {
+        const fresh = data.designs[0] as CardDesign;
+        setActiveDesign((prev) => {
+          const next = prev && designDirtyRef.current ? { ...fresh, ...prev, id: fresh.id } : fresh;
+          activeDesignRef.current = next;
+          return next;
+        });
+      }
+      setPartnersLibrary(Array.isArray(partners) ? partners : []);
+    } catch {
+      flashError('تعذر الاتصال بالخادم لتحميل بيانات الكارنيه');
+    }
+  };
+
+  useEffect(() => {
+    void load(showArchivedCards);
+  }, [showArchivedCards]);
+
+  useEffect(() => {
+    if (liveVersion > 0 && !designDirtyRef.current && !editingCard && Object.keys(dirtyLogosRef.current).length === 0) {
+      void load();
+    }
+  }, [liveVersion]);
+
+  const persistDesign = async (designToSave: CardDesign, message: string, keepalive = false): Promise<boolean> => {
     setSaving(true);
     try {
       const res = await apiFetch(`/api/admin/card-designs/${designToSave.id}`, {
@@ -132,13 +169,22 @@ export const AdminCardDesignerSection: React.FC = () => {
       if (res.ok) {
         const updated = (await res.json()) as CardDesign;
         setDesigns((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+        if (!designDirtyRef.current) {
+          setActiveDesign(updated);
+          activeDesignRef.current = updated;
+        }
+        if (!keepalive) void refreshBootstrap();
         if (message) flashSaved(message);
+        return true;
       } else {
-        const err = await res.json().catch(() => ({}));
-        flashError(err.error || 'تعذر حفظ التعديلات على الكارنيه');
+        designDirtyRef.current = true;
+        flashError(await extractApiError(res, 'تعذر حفظ التعديلات على الكارنيه'));
+        return false;
       }
     } catch {
+      designDirtyRef.current = true;
       flashError('تعذر الاتصال بالخادم لحفظ تعديلات الكارنيه');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -239,11 +285,11 @@ export const AdminCardDesignerSection: React.FC = () => {
     );
   };
 
-  const saveDesign = async () => {
+  const saveDesign = async (): Promise<boolean> => {
     const target = activeDesignRef.current || activeDesign;
-    if (!target) return;
+    if (!target) return false;
     designDirtyRef.current = false;
-    await persistDesign(target, 'تم حفظ كافة التعديلات على تصميم الكارنيه وتطبيقها بنجاح ✓');
+    return await persistDesign(target, 'تم حفظ كافة التعديلات على تصميم الكارنيه وتطبيقها بنجاح ✓');
   };
 
   const addLogo = async (e: React.FormEvent) => {
@@ -260,12 +306,15 @@ export const AdminCardDesignerSection: React.FC = () => {
         body: JSON.stringify({ ...newLogo, name: trimmedName })
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        flashError(err.error || 'تعذر إضافة الشعار');
+        flashError(await extractApiError(res, 'تعذر إضافة الشعار'));
         return;
       }
       const created = (await res.json()) as CardLogo;
-      setLogos((prev) => [...prev, created].sort((a, b) => a.sort_order - b.sort_order));
+      setLogos((prev) => {
+        const next = [...prev, created].sort((a, b) => a.sort_order - b.sort_order);
+        logosRef.current = next;
+        return next;
+      });
       setNewLogo({
         name: '',
         logo_url: '',
@@ -277,34 +326,50 @@ export const AdminCardDesignerSection: React.FC = () => {
         height_px: 42,
         sort_order: 10
       });
+      void refreshBootstrap();
       flashSaved('تمت إضافة الشعار إلى الكارنيه وحفظه بنجاح ✓');
     } catch {
       flashError('حدث خطأ أثناء إضافة الشعار');
     }
   };
 
-  const updateLogo = async (logo: CardLogo, showFlash = false) => {
+  const updateLogo = async (logo: CardLogo, showFlash = false): Promise<boolean> => {
     delete dirtyLogosRef.current[logo.id];
-    const res = await apiFetch(`/api/admin/card-logos/${logo.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(logo)
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      flashError(err.error || 'تعذر حفظ تعديل الشعار');
-      return;
-    }
-    if (showFlash) {
-      flashSaved('تم حفظ تعديل شعار الكارنيه بنجاح ✓');
+    try {
+      const res = await apiFetch(`/api/admin/card-logos/${logo.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(logo)
+      });
+      if (!res.ok) {
+        dirtyLogosRef.current[logo.id] = logo;
+        flashError(await extractApiError(res, 'تعذر حفظ تعديل الشعار'));
+        return false;
+      }
+      const updated = (await res.json()) as CardLogo;
+      setLogos((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      void refreshBootstrap();
+      if (showFlash) {
+        flashSaved('تم حفظ تعديل شعار الكارنيه بنجاح ✓');
+      }
+      return true;
+    } catch {
+      dirtyLogosRef.current[logo.id] = logo;
+      flashError('تعذر الاتصال بالخادم لحفظ تعديل الشعار');
+      return false;
     }
   };
 
-  const saveAllLogos = async () => {
+  const saveAllLogos = async (): Promise<boolean> => {
     setSaving(true);
     try {
-      await Promise.all(logos.map((l) => updateLogo(l, false)));
+      const currentLogos = logosRef.current;
+      const results = await Promise.all(currentLogos.map((l) => updateLogo(l, false)));
+      if (results.some((ok) => !ok)) {
+        return false;
+      }
       flashSaved('تم حفظ جميع شعارات الكارنيه بنجاح ✓');
+      return true;
     } finally {
       setSaving(false);
     }
@@ -312,42 +377,80 @@ export const AdminCardDesignerSection: React.FC = () => {
 
   const deleteLogo = async (id: number) => {
     delete dirtyLogosRef.current[id];
-    const res = await apiFetch(`/api/admin/card-logos/${id}`, { method: 'DELETE' });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      flashError(err.error || 'تعذر حذف الشعار');
-      return;
+    try {
+      const res = await apiFetch(`/api/admin/card-logos/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر حذف الشعار'));
+        return;
+      }
+      setLogos((prev) => {
+        const next = prev.filter((l) => l.id !== id);
+        logosRef.current = next;
+        return next;
+      });
+      void refreshBootstrap();
+      flashSaved('تم حذف الشعار من الكارنيه نهائيًا ✓');
+    } catch {
+      flashError('تعذر الاتصال بالخادم لحذف الشعار');
     }
-    setLogos((prev) => prev.filter((l) => l.id !== id));
-    flashSaved('تم حذف الشعار من الكارنيه نهائيًا ✓');
   };
 
   const updateCardStatus = async (id: number, status: string) => {
-    await apiFetch(`/api/admin/cards/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status })
-    });
-    load();
+    try {
+      const res = await apiFetch(`/api/admin/cards/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      });
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر تحديث حالة الكارنيه'));
+        return;
+      }
+      await load();
+      void refreshBootstrap();
+      flashSaved(status === 'active' ? 'تم تفعيل الكارنيه بنجاح ✓' : 'تم إيقاف الكارنيه بنجاح ✓');
+    } catch {
+      flashError('تعذر الاتصال بالخادم لتحديث حالة الكارنيه');
+    }
   };
 
   const renewCard = async (id: number) => {
     const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    await apiFetch(`/api/admin/cards/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'active', expiry_date: nextYear })
-    });
-    load();
+    try {
+      const res = await apiFetch(`/api/admin/cards/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'active', expiry_date: nextYear })
+      });
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر تجديد الكارنيه'));
+        return;
+      }
+      await load();
+      void refreshBootstrap();
+      flashSaved('تم تجديد صلاحية الكارنيه لعام إضافي بنجاح ✓');
+    } catch {
+      flashError('تعذر الاتصال بالخادم لتجديد الكارنيه');
+    }
   };
 
   const makePermanent = async (id: number) => {
-    await apiFetch(`/api/admin/cards/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'active', expiry_date: '' })
-    });
-    load();
+    try {
+      const res = await apiFetch(`/api/admin/cards/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'active', expiry_date: '' })
+      });
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر تحديث صلاحية الكارنيه'));
+        return;
+      }
+      await load();
+      void refreshBootstrap();
+      flashSaved('تم تحويل الكارنيه إلى دائم بدون انتهاء بنجاح ✓');
+    } catch {
+      flashError('تعذر الاتصال بالخادم لتحديث الكارنيه');
+    }
   };
 
   const openEditCard = (c: any) => {
@@ -381,26 +484,66 @@ export const AdminCardDesignerSection: React.FC = () => {
           expiry_date: editCardForm.no_expiry ? '' : editCardForm.expiry_date
         })
       });
-      if (res.ok) {
-        const updated = await res.json();
-        setEditingCard(null);
-        if (selectedCardPreview?.id === updated.id) {
-          setSelectedCardPreview(updated);
-        }
-        await load();
-        setSavedMsg(`تم حفظ تعديلات الكارنيه (${updated.card_number}) بنجاح ✓`);
-        setTimeout(() => setSavedMsg(''), 3000);
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر حفظ تعديلات الكارنيه'));
+        return;
       }
+      const updated = await res.json();
+      setEditingCard(null);
+      setSelectedCardPreview(updated);
+      setPreviewMode('selected');
+      await load();
+      void refreshBootstrap();
+      scheduleAutoSync();
+      flashSaved(`تم حفظ تعديلات الكارنيه (${updated.card_number}) وتطبيقها في المعاينة ✓`);
+    } catch {
+      flashError('تعذر الاتصال بالخادم لحفظ تعديلات الكارنيه');
     } finally {
       setSavingCard(false);
     }
   };
 
-  const deleteCard = async (id: number) => {
-    await apiFetch(`/api/admin/cards/${id}`, { method: 'DELETE' });
-    await load();
-    setSavedMsg('تم حذف الكارنيه بنجاح ✓');
-    setTimeout(() => setSavedMsg(''), 3000);
+  const confirmArchiveCard = async () => {
+    if (!archiveConfirmCard) return;
+    try {
+      const res = await apiFetch(`/api/admin/cards/${archiveConfirmCard.id}/archive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: archiveReason.trim() })
+      });
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر أرشفة الكارنيه'));
+        return;
+      }
+      if (selectedCardPreview?.id === archiveConfirmCard.id) {
+        setSelectedCardPreview(null);
+        setPreviewMode('latest');
+      }
+      setArchiveConfirmCard(null);
+      setArchiveReason('');
+      await load();
+      void refreshBootstrap();
+      scheduleAutoSync();
+      flashSaved('تمت أرشفة الكارنيه مع الاحتفاظ بسجل العضو بنجاح ✓');
+    } catch {
+      flashError('تعذر الاتصال بالخادم لأرشفة الكارنيه');
+    }
+  };
+
+  const restoreCard = async (id: number) => {
+    try {
+      const res = await apiFetch(`/api/admin/cards/${id}/restore`, { method: 'POST' });
+      if (!res.ok) {
+        flashError(await extractApiError(res, 'تعذر استعادة الكارنيه'));
+        return;
+      }
+      await load();
+      void refreshBootstrap();
+      scheduleAutoSync();
+      flashSaved('تمت استعادة وتفعيل الكارنيه من الأرشيف بنجاح ✓');
+    } catch {
+      flashError('تعذر الاتصال بالخادم لاستعادة الكارنيه');
+    }
   };
 
   const issueLeadershipCard = async (e: React.FormEvent) => {
@@ -432,8 +575,14 @@ export const AdminCardDesignerSection: React.FC = () => {
         setSelectedCardPreview(data.card);
         setPreviewMode('selected');
       }
-      setLeaderMsg(`تم إصدار كارنيه (${positionTitle}) بنجاح لـ ${leaderForm.full_name} ✓`);
-      load();
+      setLeaderMsg(
+        data.updatedDesign
+          ? `العضو ${leaderForm.full_name} لديه كارنيه بالفعل — تم تحديث تصميمه دون تكرار ✓`
+          : `تم إصدار كارنيه (${positionTitle}) بنجاح لـ ${leaderForm.full_name} ✓`
+      );
+      await load();
+      void refreshBootstrap();
+      scheduleAutoSync();
     } catch (err: any) {
       setLeaderMsg(err.message || 'حدث خطأ أثناء الإصدار');
     } finally {
@@ -447,6 +596,11 @@ export const AdminCardDesignerSection: React.FC = () => {
     .filter(Boolean);
 
   const latestIssued = cards[0];
+  const presidentCard = cards.find(
+    (c) => String(c.position_title || '').includes('رئيس المبادرة') && !String(c.position_title || '').includes('نائب')
+  );
+  const vpCard = cards.find((c) => String(c.position_title || '').includes('نائب رئيس'));
+
   const sampleMember =
     previewMode === 'selected' && selectedCardPreview
       ? {
@@ -462,31 +616,57 @@ export const AdminCardDesignerSection: React.FC = () => {
           expiry_date: selectedCardPreview.expiry_date || ''
         }
       : previewMode === 'president'
-        ? {
-            full_name: activeDesign?.president_name_ar || 'أ. معاذ الشرقاوي',
-            member_number: '000001',
-            national_id_number: '',
-            card_number: 'CARD-PRES-001',
-            committee_name: 'القيادة العليا',
-            position_title: activeDesign?.president_title_ar || 'رئيس المبادرة',
-            governorate: '',
-            avatar_url: '',
-            issue_date: new Date().toISOString().slice(0, 10),
-            expiry_date: ''
-          }
-        : previewMode === 'vp'
+        ? presidentCard
           ? {
-              full_name: vpSuggestions[0] || 'نائب رئيس المبادرة',
-              member_number: '000002',
+              full_name: presidentCard.full_name,
+              member_number: presidentCard.member_number,
+              national_id_number: presidentCard.national_id_number || '',
+              card_number: presidentCard.card_number,
+              committee_name: presidentCard.committee_name || 'القيادة العليا',
+              position_title: presidentCard.position_title || activeDesign?.president_title_ar || 'رئيس المبادرة',
+              governorate: presidentCard.governorate || '',
+              avatar_url: presidentCard.avatar_url || '',
+              issue_date: presidentCard.issue_date || new Date().toISOString().slice(0, 10),
+              expiry_date: presidentCard.expiry_date || ''
+            }
+          : {
+              full_name: activeDesign?.president_name_ar || 'أ. معاذ الشرقاوي',
+              member_number: '000001',
               national_id_number: '',
-              card_number: 'CARD-VP-002',
+              card_number: 'CARD-2026-0001',
               committee_name: 'القيادة العليا',
-              position_title: activeDesign?.vp_title_ar || 'نائب رئيس المبادرة',
+              position_title: activeDesign?.president_title_ar || 'رئيس المبادرة',
               governorate: '',
               avatar_url: '',
               issue_date: new Date().toISOString().slice(0, 10),
               expiry_date: ''
             }
+        : previewMode === 'vp'
+          ? vpCard
+            ? {
+                full_name: vpCard.full_name,
+                member_number: vpCard.member_number,
+                national_id_number: vpCard.national_id_number || '',
+                card_number: vpCard.card_number,
+                committee_name: vpCard.committee_name || 'القيادة العليا',
+                position_title: vpCard.position_title || activeDesign?.vp_title_ar || 'نائب رئيس المبادرة',
+                governorate: vpCard.governorate || '',
+                avatar_url: vpCard.avatar_url || '',
+                issue_date: vpCard.issue_date || new Date().toISOString().slice(0, 10),
+                expiry_date: vpCard.expiry_date || ''
+              }
+            : {
+                full_name: vpSuggestions[0] || 'نائب رئيس المبادرة',
+                member_number: '000002',
+                national_id_number: '',
+                card_number: 'CARD-2026-0002',
+                committee_name: 'القيادة العليا',
+                position_title: activeDesign?.vp_title_ar || 'نائب رئيس المبادرة',
+                governorate: '',
+                avatar_url: '',
+                issue_date: new Date().toISOString().slice(0, 10),
+                expiry_date: ''
+              }
           : {
               full_name: latestIssued?.full_name || 'معاذ محمود فتحي أحمد',
               member_number: latestIssued?.member_number || '000001',
@@ -505,9 +685,11 @@ export const AdminCardDesignerSection: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الكارنيهات والشعارات"
         notice={savedMsg}
+        error={errorMsg}
         onSave={async () => {
-          await saveDesign();
-          await saveAllLogos();
+          const dOk = await saveDesign();
+          const lOk = await saveAllLogos();
+          return dOk && lOk;
         }}
         saving={saving}
         saveLabel="حفظ تصميم وشعارات الكارنيه"
@@ -556,14 +738,32 @@ export const AdminCardDesignerSection: React.FC = () => {
                   نائب رئيس المبادرة
                 </button>
                 {selectedCardPreview && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('selected')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold border ${
+                        previewMode === 'selected' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      المختار: {selectedCardPreview.full_name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditCard(selectedCardPreview)}
+                      className="px-3 py-1.5 rounded-lg font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 inline-flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> تعديل بياناته
+                    </button>
+                  </>
+                )}
+                {!selectedCardPreview && latestIssued && previewMode === 'latest' && (
                   <button
                     type="button"
-                    onClick={() => setPreviewMode('selected')}
-                    className={`px-3 py-1.5 rounded-lg font-semibold border ${
-                      previewMode === 'selected' ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
+                    onClick={() => openEditCard(latestIssued)}
+                    className="px-3 py-1.5 rounded-lg font-semibold border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 inline-flex items-center gap-1"
                   >
-                    المختار: {selectedCardPreview.full_name}
+                    <Edit3 className="w-3.5 h-3.5" /> تعديل بيانات هذا الكارنيه
                   </button>
                 )}
               </div>
@@ -735,8 +935,12 @@ export const AdminCardDesignerSection: React.FC = () => {
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (file) {
-                              const url = await uploadAdminFile(file, 'logos');
-                              await updateAndSaveDesignPatch({ stamp_url: url, show_stamp: 1 }, 'تم رفع وحفظ الختم الجديد ✓');
+                              try {
+                                const url = await uploadAdminFile(file, 'logos');
+                                await updateAndSaveDesignPatch({ stamp_url: url, show_stamp: 1 }, 'تم رفع وحفظ الختم الجديد ✓');
+                              } catch (err: any) {
+                                flashError(err?.message || 'فشل رفع صورة الختم');
+                              }
                             }
                           }}
                         />
@@ -828,8 +1032,12 @@ export const AdminCardDesignerSection: React.FC = () => {
                             onChange={async (e) => {
                               const file = e.target.files?.[0];
                               if (file) {
-                                const url = await uploadAdminFile(file, 'logos');
-                                await updateAndSaveDesignPatch({ president_signature_url: url }, 'تم رفع وحفظ صورة التوقيع ✓');
+                                try {
+                                  const url = await uploadAdminFile(file, 'logos');
+                                  await updateAndSaveDesignPatch({ president_signature_url: url }, 'تم رفع وحفظ صورة التوقيع ✓');
+                                } catch (err: any) {
+                                  flashError(err?.message || 'فشل رفع صورة التوقيع');
+                                }
                               }
                             }}
                           />
@@ -884,8 +1092,24 @@ export const AdminCardDesignerSection: React.FC = () => {
                   <label className="block space-y-1">
                     <span className="font-semibold text-slate-700">شعار الشريط الذهبي السفلي</span>
                     <input
-                      value={activeDesign.back_slogan_ar ?? 'معاً ... نبني مجتمعاً رقمياً آمناً'}
+                      value={activeDesign.back_slogan_ar ?? 'معاً لمستقبل رقمي آمن'}
                       onChange={(e) => updateDesignField('back_slogan_ar', e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-700">صفة مؤسس المبادرة (أعلى الاسم بالخلف)</span>
+                    <input
+                      value={activeDesign.founder_title_ar ?? 'مؤسس المبادرة'}
+                      onChange={(e) => updateDesignField('founder_title_ar', e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-700">اسم مؤسس المبادرة (بالخلف)</span>
+                    <input
+                      value={activeDesign.founder_name_ar ?? 'م / معاذ محمود الشرقاوي'}
+                      onChange={(e) => updateDesignField('founder_name_ar', e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
                     />
                   </label>
@@ -1059,13 +1283,17 @@ export const AdminCardDesignerSection: React.FC = () => {
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (file) {
-                        const url = await uploadAdminFile(file, 'logos');
-                        const baseName = file.name.replace(/\.[^.]+$/, '');
-                        setNewLogo((prev) => ({
-                          ...prev,
-                          logo_url: url,
-                          name: prev.name.trim() ? prev.name : baseName
-                        }));
+                        try {
+                          const url = await uploadAdminFile(file, 'logos');
+                          const baseName = file.name.replace(/\.[^.]+$/, '');
+                          setNewLogo((prev) => ({
+                            ...prev,
+                            logo_url: url,
+                            name: prev.name.trim() ? prev.name : baseName
+                          }));
+                        } catch (err: any) {
+                          flashError(err?.message || 'فشل رفع صورة الشعار');
+                        }
                       }
                     }}
                   />
@@ -1138,7 +1366,12 @@ export const AdminCardDesignerSection: React.FC = () => {
                           dirtyLogosRef.current[l.id] = updated;
                           setLogos((prev) => prev.map((x) => (x.id === l.id ? updated : x)));
                         }}
-                        onBlur={() => updateLogo(l)}
+                        onBlur={() => {
+                          if (dirtyLogosRef.current[l.id]) {
+                            const latest = logosRef.current.find((x) => x.id === l.id) || l;
+                            updateLogo(latest);
+                          }
+                        }}
                         className="font-bold text-slate-900 px-2 py-1 border border-slate-200 rounded w-full min-w-0"
                       />
                     </div>
@@ -1155,7 +1388,7 @@ export const AdminCardDesignerSection: React.FC = () => {
                         />
                         <span>مفعل</span>
                       </label>
-                      <button type="button" onClick={() => updateLogo(l, true)} className="px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded font-semibold inline-flex items-center gap-1">
+                      <button type="button" onClick={() => updateLogo(logosRef.current.find((x) => x.id === l.id) || l, true)} className="px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded font-semibold inline-flex items-center gap-1">
                         <Save className="w-3 h-3" /> حفظ
                       </button>
                       <button type="button" onClick={() => deleteLogo(l.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="حذف الشعار">
@@ -1187,7 +1420,12 @@ export const AdminCardDesignerSection: React.FC = () => {
                         dirtyLogosRef.current[l.id] = updated;
                         setLogos((prev) => prev.map((x) => (x.id === l.id ? updated : x)));
                       }}
-                      onBlur={() => updateLogo(l)}
+                      onBlur={() => {
+                        if (dirtyLogosRef.current[l.id]) {
+                          const latest = logosRef.current.find((x) => x.id === l.id) || l;
+                          updateLogo(latest);
+                        }
+                      }}
                       className="px-2 py-1 border border-slate-200 rounded font-mono-num"
                     />
                     <input
@@ -1200,7 +1438,12 @@ export const AdminCardDesignerSection: React.FC = () => {
                         dirtyLogosRef.current[l.id] = updated;
                         setLogos((prev) => prev.map((x) => (x.id === l.id ? updated : x)));
                       }}
-                      onBlur={() => updateLogo(l)}
+                      onBlur={() => {
+                        if (dirtyLogosRef.current[l.id]) {
+                          const latest = logosRef.current.find((x) => x.id === l.id) || l;
+                          updateLogo(latest);
+                        }
+                      }}
                       className="px-2 py-1 border border-slate-200 rounded font-mono-num"
                     />
                     <label className="text-center px-2 py-1 border border-slate-200 rounded cursor-pointer hover:bg-slate-50">
@@ -1212,10 +1455,14 @@ export const AdminCardDesignerSection: React.FC = () => {
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (file) {
-                            const url = await uploadAdminFile(file, 'logos');
-                            const updated = { ...l, logo_url: url };
-                            setLogos((prev) => prev.map((x) => (x.id === l.id ? updated : x)));
-                            updateLogo(updated, true);
+                            try {
+                              const url = await uploadAdminFile(file, 'logos');
+                              const updated = { ...l, logo_url: url };
+                              setLogos((prev) => prev.map((x) => (x.id === l.id ? updated : x)));
+                              await updateLogo(updated, true);
+                            } catch (err: any) {
+                              flashError(err?.message || 'فشل رفع الشعار البديل');
+                            }
                           }
                         }}
                       />
@@ -1295,7 +1542,7 @@ export const AdminCardDesignerSection: React.FC = () => {
             <input
               inputMode="numeric"
               maxLength={14}
-              placeholder="يظهر تحت الاسم اختياريًا"
+              placeholder="للحفظ بالسجل فقط (لا يظهر على الكارنيه)"
               value={leaderForm.national_id_number}
               onChange={(e) => setLeaderForm({ ...leaderForm, national_id_number: e.target.value })}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-num"
@@ -1313,7 +1560,14 @@ export const AdminCardDesignerSection: React.FC = () => {
                 className="hidden"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file) setLeaderForm({ ...leaderForm, avatar_url: await uploadAdminFile(file, 'avatars') });
+                  if (file) {
+                    try {
+                      const url = await uploadAdminFile(file, 'avatars');
+                      setLeaderForm((prev) => ({ ...prev, avatar_url: url }));
+                    } catch (err: any) {
+                      flashError(err?.message || 'فشل رفع الصورة الشخصية');
+                    }
+                  }
                 }}
               />
             </label>
@@ -1378,7 +1632,23 @@ export const AdminCardDesignerSection: React.FC = () => {
 
       {/* Issued Membership Cards Table */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-        <h3 className="text-base font-bold text-slate-950 font-display">الكارنيهات الإلكترونية الصادرة ({cards.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-base font-bold text-slate-950 font-display">
+            {showArchivedCards ? `الكارنيهات المؤرشفة (${cards.length})` : `الكارنيهات الإلكترونية الصادرة (${cards.length})`}
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowArchivedCards((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border ${
+              showArchivedCards
+                ? 'bg-amber-600 text-white border-amber-600'
+                : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5" />
+            <span>{showArchivedCards ? 'عرض الكارنيهات النشطة' : 'أرشيف الكارنيهات'}</span>
+          </button>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-start">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -1395,7 +1665,9 @@ export const AdminCardDesignerSection: React.FC = () => {
               {cards.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-slate-500">
-                    لم تُصدر كارنيهات بعد. عند قبول طلب عضوية أو الضغط على إصدار كارنيه قيادي أو لعضو سيظهر هنا.
+                    {showArchivedCards
+                      ? 'لا توجد كارنيهات مؤرشفة حاليًا.'
+                      : 'لم تُصدر كارنيهات بعد. عند قبول طلب عضوية أو الضغط على إصدار كارنيه قيادي أو لعضو سيظهر هنا.'}
                   </td>
                 </tr>
               ) : (
@@ -1415,49 +1687,73 @@ export const AdminCardDesignerSection: React.FC = () => {
                         <span className="font-sans font-bold text-emerald-700">دائم (بدون انتهاء)</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 font-semibold">{c.status === 'active' ? 'ساري' : 'موقوف'}</td>
+                    <td className="py-2.5 px-3 font-semibold">
+                      {c.status === 'active' ? (
+                        <span className="text-emerald-700">ساري</span>
+                      ) : c.status === 'archived' ? (
+                        <span className="text-amber-700">مؤرشف</span>
+                      ) : (
+                        <span className="text-red-700">موقوف</span>
+                      )}
+                    </td>
                     <td className="py-2.5 px-3 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedCardPreview(c);
-                          setPreviewMode('selected');
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
-                        className="inline-flex items-center gap-1 text-indigo-700 font-semibold hover:underline"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> معاينة/طباعة
-                      </button>
-                      <a href={`/verify?card=${c.card_number}`} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">
-                        رابط التحقق
-                      </a>
-                      <button type="button" onClick={() => makePermanent(c.id)} className="text-emerald-700 font-semibold hover:underline">
-                        بدون انتهاء
-                      </button>
-                      <button type="button" onClick={() => renewCard(c.id)} className="text-cyan-700 hover:underline">
-                        تجديد عام
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditCard(c)}
-                        className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" /> تعديل بيانات
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCardStatus(c.id, c.status === 'active' ? 'suspended' : 'active')}
-                        className="text-amber-700 hover:underline"
-                      >
-                        {c.status === 'active' ? 'إيقاف' : 'تفعيل'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteCard(c.id)}
-                        className="text-red-600 hover:underline"
-                      >
-                        حذف
-                      </button>
+                      {c.status === 'archived' ? (
+                        <button
+                          type="button"
+                          onClick={() => void restoreCard(c.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md font-semibold hover:bg-emerald-100"
+                        >
+                          <ArchiveRestore className="w-3.5 h-3.5" /> استعادة الكارنيه
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCardPreview(c);
+                              setPreviewMode('selected');
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="inline-flex items-center gap-1 text-indigo-700 font-semibold hover:underline"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> معاينة/طباعة
+                          </button>
+                          <a href={`/verify?card=${c.card_number}`} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">
+                            رابط التحقق
+                          </a>
+                          <button type="button" onClick={() => makePermanent(c.id)} className="text-emerald-700 font-semibold hover:underline">
+                            بدون انتهاء
+                          </button>
+                          <button type="button" onClick={() => renewCard(c.id)} className="text-cyan-700 hover:underline">
+                            تجديد عام
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditCard(c)}
+                            className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" /> تعديل بيانات
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateCardStatus(c.id, c.status === 'active' ? 'suspended' : 'active')}
+                            className="text-amber-700 hover:underline"
+                          >
+                            {c.status === 'active' ? 'إيقاف' : 'تفعيل'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setArchiveConfirmCard(c);
+                              setArchiveReason('');
+                            }}
+                            className="inline-flex items-center gap-1 text-slate-600 hover:text-amber-800 font-semibold"
+                            title="أرشفة الكارنيه بدلًا من الحذف النهائي"
+                          >
+                            <Archive className="w-3.5 h-3.5" /> أرشفة
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -1466,6 +1762,49 @@ export const AdminCardDesignerSection: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {archiveConfirmCard && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold font-display text-slate-950">تأكيد أرشفة الكارنيه</h3>
+              <button type="button" onClick={() => setArchiveConfirmCard(null)}>
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+            <p className="text-slate-700 leading-relaxed">
+              الحذف النهائي للكارنيهات معطّل لحماية سجل العضويات. عند أرشفة الكارنيه رقم{' '}
+              <strong className="font-mono-num text-blue-700">{archiveConfirmCard.card_number}</strong>{' '}
+              الخاص بـ <strong>{archiveConfirmCard.full_name}</strong> سيتم حفظه في الأرشيف مع إمكانية استعادته في أي وقت.
+            </p>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">سبب الأرشفة (اختياري)</label>
+              <input
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                placeholder="مثال: تعليق مؤقت للكارنيه..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setArchiveConfirmCard(null)}
+                className="px-4 py-2 border border-slate-300 rounded-lg font-semibold text-slate-700"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmArchiveCard()}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold inline-flex items-center gap-1.5"
+              >
+                <Archive className="w-3.5 h-3.5" /> تأكيد الأرشفة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Edit Issued Card & Cardholder Data Modal */}
       {editingCard && (
@@ -1593,7 +1932,14 @@ export const AdminCardDesignerSection: React.FC = () => {
                   className="hidden"
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
-                    if (f) setEditCardForm({ ...editCardForm, avatar_url: await uploadAdminFile(f, 'avatars') });
+                    if (f) {
+                      try {
+                        const url = await uploadAdminFile(f, 'avatars');
+                        setEditCardForm((prev) => ({ ...prev, avatar_url: url }));
+                      } catch (err: any) {
+                        flashError(err?.message || 'فشل رفع الصورة الشخصية');
+                      }
+                    }
                   }}
                 />
               </label>

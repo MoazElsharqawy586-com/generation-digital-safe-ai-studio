@@ -11,19 +11,20 @@ export interface RouteSeoMeta {
 }
 
 export const DEFAULT_HOME_SEO_TITLE =
-  'مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن';
+  'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION';
 
 export const DEFAULT_HOME_SEO_DESC =
-  'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع.';
+  'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم.';
 
 export const DEFAULT_KEYWORDS_AR =
-  'مبادرة جيل رقمي آمن, جيل رقمي آمن, SAFE DIGITAL GENERATION, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي, السلامة الرقمية, الثقافة الرقمية, تمكين الشباب رقمياً, التدريب على التكنولوجيا والذكاء الاصطناعي, مبادرات التوعية الرقمية في مصر';
+  'مبادرة جيل رقمي آمن, جيل رقمي آمن, SAFE DIGITAL GENERATION, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي, السلامة الرقمية, الثقافة الرقمية, تمكين الشباب رقمياً, التدريب على التكنولوجيا والذكاء الاصطناعي';
 
 export function buildRouteSeoMap(settings: Record<string, string>): Record<string, RouteSeoMeta> {
   const siteShort = settings.site_name_ar || 'جيل رقمي آمن';
   const baseTitle =
     settings.seo_title &&
-    settings.seo_title !== 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION'
+    settings.seo_title !== 'جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION' &&
+    settings.seo_title !== 'مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION – معاً لمستقبل رقمي آمن'
       ? settings.seo_title
       : DEFAULT_HOME_SEO_TITLE;
 
@@ -50,11 +51,11 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       titleAr: `من نحن والرؤية والمظلة الرسمية | مبادرة ${siteShort}`,
       titleEn: 'About Us, Vision & Official Umbrella | Safe Digital Generation',
       descAr:
-        'تعرف على مبادرة جيل رقمي آمن في مصر، رؤيتها ورسالتها نحو فضاء رقمي آمن للجميع، ومظلتها الرسمية تحت الاتحاد النوعي حكاية وطن المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.',
+        'تعرف على مبادرة جيل رقمي آمن في مصر، رؤيتها ورسالتها ومظلتها الرسمية تحت الاتحاد النوعي حكاية وطن المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.',
       descEn:
         'Learn about Safe Digital Generation initiative in Egypt, its vision, mission, and official umbrella under Hikayat Watan Union (Reg. 1279/2025, Ministry of Social Solidarity).',
       keywordsAr:
-        'من نحن جيل رقمي آمن, مبادرة جيل رقمي آمن مصر, الاتحاد النوعي حكاية وطن 1279 لسنة 2025, وزارة التضامن الاجتماعي, نحو فضاء رقمي آمن للجميع',
+        'من نحن جيل رقمي آمن, مبادرة جيل رقمي آمن مصر, الاتحاد النوعي حكاية وطن 1279 لسنة 2025, وزارة التضامن الاجتماعي',
       schemaType: 'AboutPage',
       breadcrumbLabelAr: 'من نحن والرؤية',
       breadcrumbLabelEn: 'About Us'
@@ -86,12 +87,12 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Leadership'
     },
     '/committees': {
-      titleAr: `اللجان المتخصصة التسع | مبادرة ${siteShort}`,
-      titleEn: 'Nine Specialized Committees | Safe Digital Generation',
+      titleAr: `اللجان المتخصصة العشر | مبادرة ${siteShort}`,
+      titleEn: 'Ten Specialized Committees | Safe Digital Generation',
       descAr:
-        'اكتشف اللجان المتخصصة في مبادرة جيل رقمي آمن: الأمن السيبراني، التكنولوجيا والبرمجة، التدريب، الموارد البشرية، الإعلام، العلاقات العامة، والتنظيم بالمحافظات.',
+        'اكتشف اللجان المتخصصة العشر في مبادرة جيل رقمي آمن: الموارد البشرية، التنظيم، التدريب والتثقيف، التدريب (مدربون معتمدون)، التكنولوجيا، العلاقات العامة، الميديا، التسويق، المتابعة والتقييم، والبحث والتطوير.',
       descEn:
-        'Discover the 9 specialized committees driving digital awareness, tech training, media, and community impact across Egypt.',
+        'Discover the 10 specialized committees driving digital awareness, certified training, tech innovation, media, and community impact across Egypt.',
       keywordsAr:
         'لجان مبادرة جيل رقمي آمن, لجنة الأمن السيبراني, لجنة التكنولوجيا والبرمجة, لجنة التدريب, تمكين الشباب رقمياً',
       schemaType: 'CollectionPage',
@@ -106,7 +107,7 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       descEn:
         'Schedule of awareness seminars, workshops, conferences, and digital safety campaigns by Safe Digital Generation across Egypt.',
       keywordsAr:
-        'فعاليات مبادرة جيل رقمي آمن, مبادرات التوعية الرقمية في مصر, ندوات الأمن الرقمي, ورش السلامة الرقمية',
+        'فعاليات مبادرة جيل رقمي آمن, التوعية الرقمية في مصر, ندوات الأمن الرقمي, ورش السلامة الرقمية',
       schemaType: 'CollectionPage',
       breadcrumbLabelAr: 'الأنشطة والفعاليات',
       breadcrumbLabelEn: 'Events & Activities'
@@ -151,16 +152,16 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'News'
     },
     '/projects': {
-      titleAr: `المبادرات والمشروعات المجتمعية والرقمية | ${siteShort}`,
+      titleAr: `المشروعات المجتمعية والرقمية | ${siteShort}`,
       titleEn: 'Community & Digital Projects | Safe Digital Generation',
       descAr:
         'تعرف على المشروعات والحملات الميدانية التي تنفذها مبادرة جيل رقمي آمن في المدارس والجامعات ومراكز الشباب لنشر السلامة الرقمية ومكافحة الابتزاز الإلكتروني.',
       descEn:
         'Community projects and digital safety campaigns led by Safe Digital Generation across schools, universities, and youth centers.',
       keywordsAr:
-        'مشروعات جيل رقمي آمن, مبادرات التوعية الرقمية في مصر, السلامة الرقمية للطلاب, مكافحة العنف الرقمي',
+        'مشروعات جيل رقمي آمن, التوعية الرقمية في مصر, السلامة الرقمية للطلاب, مكافحة العنف الرقمي',
       schemaType: 'CollectionPage',
-      breadcrumbLabelAr: 'المبادرات والمشروعات',
+      breadcrumbLabelAr: 'المشروعات',
       breadcrumbLabelEn: 'Projects'
     },
     '/gallery': {

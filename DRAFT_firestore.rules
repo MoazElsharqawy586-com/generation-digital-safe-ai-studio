@@ -1,0 +1,582 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'generationdigitalsafe@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isEmailVerified() &&
+        request.auth.token.email != 'moazmahmoud586@gmail.com' &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptNum(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == adminUid && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role is string && data.role in ['super_admin', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudMeta(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'updatedByEmail', 'membersCount', 'cardsCount',
+          'applicationsCount', 'auditCount', 'committeesCount', 'schemaVersion', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'updatedByEmail', 'membersCount', 'cardsCount',
+          'applicationsCount', 'auditCount', 'committeesCount', 'schemaVersion',
+          'cmsSectionsCount', 'sourceOrigin', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+        && data.membersCount is number && data.membersCount >= 0
+        && data.cardsCount is number && data.cardsCount >= 0
+        && data.applicationsCount is number && data.applicationsCount >= 0
+        && data.auditCount is number && data.auditCount >= 0
+        && data.committeesCount is number && data.committeesCount >= 0
+        && data.schemaVersion is number && data.schemaVersion >= 1
+        && isValidOptNum(data, 'cmsSectionsCount')
+        && isValidOptStr(data, 'sourceOrigin', 160)
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidCloudCommittee(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'committeeId', 'slug', 'nameAr', 'nameEn', 'sortOrder', 'isActive', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'committeeId', 'slug', 'nameAr', 'nameEn', 'sortOrder', 'isActive', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.committeeId is number && data.committeeId >= 1
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 180
+        && data.nameEn is string && data.nameEn.size() <= 180
+        && data.sortOrder is number
+        && data.isActive is bool
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidCloudMember(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'memberNumber', 'fullName', 'status', 'joinedAt',
+          'wantsTrainingTeam', 'trainerRequestStatus', 'wantsAdminRole', 'adminRoleRequestStatus', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'memberNumber', 'fullName', 'fullNameEn', 'age', 'governorate', 'area',
+          'phone', 'whatsapp', 'email', 'nationalIdNumber', 'qualification', 'universitySchool',
+          'major', 'graduationYear', 'committeeId', 'committeeName', 'positionTitle', 'avatarUrl',
+          'status', 'joinedAt', 'expiresAt',
+          'wantsTrainingTeam', 'trainingSpecialization', 'trainingExperienceYears', 'trainerRequestStatus', 'trainerReviewNotes',
+          'wantsAdminRole', 'requestedAdminRole', 'requestedAdminDepartment', 'requestedAdminGovernorate',
+          'adminLeadershipExperience', 'adminSkillsSummary', 'adminRoleMotivation', 'adminRoleRequestStatus', 'approvedAdminRole',
+          'archivedAt', 'archivedBy', 'archiveReason', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && isValidId(data.memberNumber) && data.memberNumber.size() <= 64
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200
+        && data.status is string && data.status in ['active', 'suspended', 'expired', 'archived']
+        && data.joinedAt is string && data.joinedAt.size() <= 40
+        && data.wantsTrainingTeam is bool
+        && data.trainerRequestStatus is string && data.trainerRequestStatus in ['none', 'pending', 'approved', 'rejected']
+        && data.wantsAdminRole is bool
+        && data.adminRoleRequestStatus is string && data.adminRoleRequestStatus in ['none', 'pending', 'approved', 'rejected']
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && isValidOptStr(data, 'fullNameEn', 200)
+        && isValidOptStr(data, 'age', 16)
+        && isValidOptStr(data, 'governorate', 120)
+        && isValidOptStr(data, 'area', 120)
+        && isValidOptStr(data, 'phone', 40)
+        && isValidOptStr(data, 'whatsapp', 40)
+        && isValidOptStr(data, 'email', 160)
+        && isValidOptStr(data, 'nationalIdNumber', 32)
+        && isValidOptStr(data, 'qualification', 160)
+        && isValidOptStr(data, 'universitySchool', 200)
+        && isValidOptStr(data, 'major', 160)
+        && isValidOptStr(data, 'graduationYear', 40)
+        && isValidOptNum(data, 'committeeId')
+        && isValidOptStr(data, 'committeeName', 180)
+        && isValidOptStr(data, 'positionTitle', 160)
+        && isValidOptStr(data, 'avatarUrl', 500)
+        && isValidOptStr(data, 'expiresAt', 40)
+        && isValidOptStr(data, 'trainingSpecialization', 240)
+        && isValidOptStr(data, 'trainingExperienceYears', 60)
+        && isValidOptStr(data, 'trainerReviewNotes', 500)
+        && isValidOptStr(data, 'requestedAdminRole', 180)
+        && isValidOptStr(data, 'requestedAdminDepartment', 180)
+        && isValidOptStr(data, 'requestedAdminGovernorate', 120)
+        && isValidOptStr(data, 'adminLeadershipExperience', 2000)
+        && isValidOptStr(data, 'adminSkillsSummary', 2000)
+        && isValidOptStr(data, 'adminRoleMotivation', 2000)
+        && isValidOptStr(data, 'approvedAdminRole', 180)
+        && isValidOptStr(data, 'archivedAt', 40)
+        && isValidOptStr(data, 'archivedBy', 160)
+        && isValidOptStr(data, 'archiveReason', 400);
+    }
+
+    function isValidCloudCard(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'cardNumber', 'memberNumber', 'issueDate', 'expiryDate',
+          'status', 'qrToken', 'issuedBy', 'designId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'cardNumber', 'memberNumber', 'issueDate', 'expiryDate',
+          'status', 'qrToken', 'issuedBy', 'designId', 'archivedAt', 'archivedBy', 'archiveReason', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && isValidId(data.cardNumber) && data.cardNumber.size() <= 80
+        && isValidId(data.memberNumber) && data.memberNumber.size() <= 64
+        && data.issueDate is string && data.issueDate.size() <= 40
+        && data.expiryDate is string && data.expiryDate.size() <= 40
+        && data.status is string && data.status in ['active', 'suspended', 'archived']
+        && data.qrToken is string && data.qrToken.size() >= 4 && data.qrToken.size() <= 128
+        && data.issuedBy is string && data.issuedBy.size() <= 160
+        && data.designId is number && data.designId >= 1
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && isValidOptStr(data, 'archivedAt', 40)
+        && isValidOptStr(data, 'archivedBy', 160)
+        && isValidOptStr(data, 'archiveReason', 400);
+    }
+
+    function isValidCloudApplication(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'applicationNumber', 'fullName', 'status', 'createdAtStr',
+          'isArchived', 'wantsTrainingTeam', 'trainerRequestStatus', 'wantsAdminRole', 'adminRoleRequestStatus', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'applicationNumber', 'fullName', 'age', 'governorate', 'area',
+          'phone', 'whatsapp', 'email', 'nationalIdNumber', 'qualification', 'universitySchool',
+          'major', 'graduationYear', 'preferredCommitteeId', 'assignedCommitteeId',
+          'experiences', 'skills', 'reason', 'availability',
+          'aboutYourself', 'aboutInitiative', 'learningGoals', 'commitmentLevel',
+          'previousInitiatives', 'conflictHandling', 'distinctiveQualities', 'inquiriesNotes',
+          'wantsTrainingTeam', 'trainingSpecialization', 'trainingExperienceYears', 'trainerRequestStatus', 'trainerReviewNotes',
+          'wantsAdminRole', 'requestedAdminRole', 'requestedAdminDepartment', 'requestedAdminGovernorate',
+          'adminLeadershipExperience', 'adminSkillsSummary', 'adminRoleMotivation', 'adminRoleRequestStatus', 'approvedAdminRole',
+          'status', 'adminNotes', 'reviewedBy', 'reviewedAt', 'createdAtStr',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && isValidId(data.applicationNumber) && data.applicationNumber.size() <= 80
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200
+        && data.status is string && data.status in ['new', 'pending', 'accepted', 'rejected', 'needs_info']
+        && data.createdAtStr is string && data.createdAtStr.size() <= 40
+        && data.isArchived is bool
+        && data.wantsTrainingTeam is bool
+        && data.trainerRequestStatus is string && data.trainerRequestStatus in ['none', 'pending', 'approved', 'rejected']
+        && data.wantsAdminRole is bool
+        && data.adminRoleRequestStatus is string && data.adminRoleRequestStatus in ['none', 'pending', 'approved', 'rejected']
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && isValidOptStr(data, 'age', 16)
+        && isValidOptStr(data, 'governorate', 120)
+        && isValidOptStr(data, 'area', 120)
+        && isValidOptStr(data, 'phone', 40)
+        && isValidOptStr(data, 'whatsapp', 40)
+        && isValidOptStr(data, 'email', 160)
+        && isValidOptStr(data, 'nationalIdNumber', 32)
+        && isValidOptStr(data, 'qualification', 160)
+        && isValidOptStr(data, 'universitySchool', 200)
+        && isValidOptStr(data, 'major', 160)
+        && isValidOptStr(data, 'graduationYear', 40)
+        && isValidOptNum(data, 'preferredCommitteeId')
+        && isValidOptNum(data, 'assignedCommitteeId')
+        && isValidOptStr(data, 'experiences', 2500)
+        && isValidOptStr(data, 'skills', 2500)
+        && isValidOptStr(data, 'reason', 2500)
+        && isValidOptStr(data, 'availability', 200)
+        && isValidOptStr(data, 'aboutYourself', 2500)
+        && isValidOptStr(data, 'aboutInitiative', 2500)
+        && isValidOptStr(data, 'learningGoals', 2500)
+        && isValidOptStr(data, 'commitmentLevel', 160)
+        && isValidOptStr(data, 'previousInitiatives', 2500)
+        && isValidOptStr(data, 'conflictHandling', 2500)
+        && isValidOptStr(data, 'distinctiveQualities', 2500)
+        && isValidOptStr(data, 'inquiriesNotes', 2500)
+        && isValidOptStr(data, 'trainingSpecialization', 240)
+        && isValidOptStr(data, 'trainingExperienceYears', 60)
+        && isValidOptStr(data, 'trainerReviewNotes', 500)
+        && isValidOptStr(data, 'requestedAdminRole', 180)
+        && isValidOptStr(data, 'requestedAdminDepartment', 180)
+        && isValidOptStr(data, 'requestedAdminGovernorate', 120)
+        && isValidOptStr(data, 'adminLeadershipExperience', 2000)
+        && isValidOptStr(data, 'adminSkillsSummary', 2000)
+        && isValidOptStr(data, 'adminRoleMotivation', 2000)
+        && isValidOptStr(data, 'approvedAdminRole', 180)
+        && isValidOptStr(data, 'adminNotes', 2000)
+        && isValidOptStr(data, 'reviewedBy', 160)
+        && isValidOptStr(data, 'reviewedAt', 40)
+        && isValidOptStr(data, 'archivedAt', 40)
+        && isValidOptStr(data, 'archivedBy', 160)
+        && isValidOptStr(data, 'archiveReason', 400);
+    }
+
+    function isValidCloudAudit(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'auditId', 'adminEmail', 'action', 'entityType',
+          'entityId', 'detailsSummary', 'ipAddress', 'createdAtStr', 'syncedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'auditId', 'adminEmail', 'action', 'entityType',
+          'entityId', 'detailsSummary', 'ipAddress', 'createdAtStr', 'syncedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.auditId is number && data.auditId >= 1
+        && data.adminEmail is string && data.adminEmail.size() >= 1 && data.adminEmail.size() <= 160
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 120
+        && data.entityId is string && data.entityId.size() <= 120
+        && data.detailsSummary is string && data.detailsSummary.size() <= 2000
+        && data.ipAddress is string && data.ipAddress.size() <= 80
+        && data.createdAtStr is string && data.createdAtStr.size() >= 1 && data.createdAtStr.size() <= 40
+        && data.syncedAt is timestamp && data.syncedAt == request.time;
+    }
+
+    function isValidPublicJoinSubmission(data) {
+      return data.keys().hasAll([
+          'applicationNumber', 'fullName', 'status', 'wantsTrainingTeam', 'trainerRequestStatus',
+          'wantsAdminRole', 'adminRoleRequestStatus', 'createdAtStr', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'applicationNumber', 'memberNumber', 'cardNumber', 'qrToken', 'fullName',
+          'age', 'governorate', 'area', 'phone', 'whatsapp', 'email', 'nationalIdNumber',
+          'qualification', 'universitySchool', 'major', 'graduationYear',
+          'preferredCommitteeId', 'committeeName', 'experiences', 'skills', 'reason', 'availability',
+          'aboutYourself', 'aboutInitiative', 'learningGoals', 'commitmentLevel',
+          'previousInitiatives', 'conflictHandling', 'distinctiveQualities', 'inquiriesNotes',
+          'wantsTrainingTeam', 'trainingSpecialization', 'trainingExperienceYears', 'trainerRequestStatus',
+          'wantsAdminRole', 'requestedAdminRole', 'requestedAdminDepartment', 'requestedAdminGovernorate',
+          'adminLeadershipExperience', 'adminSkillsSummary', 'adminRoleMotivation', 'adminRoleRequestStatus',
+          'status', 'originSite', 'createdAtStr', 'submittedAt'
+        ])
+        && isValidId(data.applicationNumber) && data.applicationNumber.size() <= 80
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200
+        && data.status is string && data.status in ['new', 'pending', 'accepted', 'rejected', 'needs_info']
+        && data.wantsTrainingTeam is bool
+        && data.trainerRequestStatus is string && data.trainerRequestStatus in ['none', 'pending', 'approved', 'rejected']
+        && data.wantsAdminRole is bool
+        && data.adminRoleRequestStatus is string && data.adminRoleRequestStatus in ['none', 'pending', 'approved', 'rejected']
+        && data.createdAtStr is string && data.createdAtStr.size() >= 1 && data.createdAtStr.size() <= 40
+        && data.submittedAt is timestamp && data.submittedAt == request.time
+        && isValidOptStr(data, 'memberNumber', 64)
+        && isValidOptStr(data, 'cardNumber', 80)
+        && isValidOptStr(data, 'qrToken', 128)
+        && isValidOptStr(data, 'age', 16)
+        && isValidOptStr(data, 'governorate', 120)
+        && isValidOptStr(data, 'area', 120)
+        && isValidOptStr(data, 'phone', 40)
+        && isValidOptStr(data, 'whatsapp', 40)
+        && isValidOptStr(data, 'email', 160)
+        && isValidOptStr(data, 'nationalIdNumber', 32)
+        && isValidOptStr(data, 'qualification', 160)
+        && isValidOptStr(data, 'universitySchool', 200)
+        && isValidOptStr(data, 'major', 160)
+        && isValidOptStr(data, 'graduationYear', 40)
+        && isValidOptNum(data, 'preferredCommitteeId')
+        && isValidOptStr(data, 'committeeName', 180)
+        && isValidOptStr(data, 'experiences', 2500)
+        && isValidOptStr(data, 'skills', 2500)
+        && isValidOptStr(data, 'reason', 2500)
+        && isValidOptStr(data, 'availability', 200)
+        && isValidOptStr(data, 'aboutYourself', 2500)
+        && isValidOptStr(data, 'aboutInitiative', 2500)
+        && isValidOptStr(data, 'learningGoals', 2500)
+        && isValidOptStr(data, 'commitmentLevel', 160)
+        && isValidOptStr(data, 'previousInitiatives', 2500)
+        && isValidOptStr(data, 'conflictHandling', 2500)
+        && isValidOptStr(data, 'distinctiveQualities', 2500)
+        && isValidOptStr(data, 'inquiriesNotes', 2500)
+        && isValidOptStr(data, 'trainingSpecialization', 240)
+        && isValidOptStr(data, 'trainingExperienceYears', 60)
+        && isValidOptStr(data, 'requestedAdminRole', 180)
+        && isValidOptStr(data, 'requestedAdminDepartment', 180)
+        && isValidOptStr(data, 'requestedAdminGovernorate', 120)
+        && isValidOptStr(data, 'adminLeadershipExperience', 2000)
+        && isValidOptStr(data, 'adminSkillsSummary', 2000)
+        && isValidOptStr(data, 'adminRoleMotivation', 2000)
+        && isValidOptStr(data, 'originSite', 200);
+    }
+
+    function isValidPublicCardIndex(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'cardNumber', 'memberNumber', 'fullName',
+          'cardStatus', 'memberStatus', 'issueDate', 'expiryDate', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'cardNumber', 'memberNumber', 'fullName', 'fullNameEn',
+          'committeeName', 'positionTitle', 'governorate', 'avatarUrl',
+          'issueDate', 'expiryDate', 'cardStatus', 'memberStatus', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && isValidId(data.cardNumber) && data.cardNumber.size() <= 80
+        && isValidId(data.memberNumber) && data.memberNumber.size() <= 64
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200
+        && data.cardStatus is string && data.cardStatus in ['active', 'suspended', 'archived']
+        && data.memberStatus is string && data.memberStatus in ['active', 'suspended', 'expired', 'archived']
+        && data.issueDate is string && data.issueDate.size() <= 40
+        && data.expiryDate is string && data.expiryDate.size() <= 40
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && isValidOptStr(data, 'fullNameEn', 200)
+        && isValidOptStr(data, 'committeeName', 180)
+        && isValidOptStr(data, 'positionTitle', 160)
+        && isValidOptStr(data, 'governorate', 120)
+        && isValidOptStr(data, 'avatarUrl', 500);
+    }
+
+    function isAllowedSiteSection(sectionKey) {
+      return sectionKey in [
+        'settings', 'leadership', 'committees_full', 'partners', 'join_questions',
+        'news', 'events', 'trainings', 'projects', 'gallery',
+        'digital_library', 'card_designs', 'card_logos', 'certificates', 'contact_messages'
+      ];
+    }
+
+    function isValidCloudSiteContent(data, sectionKey) {
+      return data.keys().hasAll([
+          'ownerUid', 'sectionKey', 'itemsJson', 'itemCount', 'contentHash', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'sectionKey', 'itemsJson', 'itemCount', 'contentHash', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.sectionKey is string && data.sectionKey == sectionKey && isAllowedSiteSection(data.sectionKey)
+        && data.itemsJson is string && data.itemsJson.size() >= 2 && data.itemsJson.size() <= 350000
+        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 5000
+        && data.contentHash is string && data.contentHash.size() >= 1 && data.contentHash.size() <= 128
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // 4. Collection Match Blocks (Zero PII Leakage, Zero Hard Deletes)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (
+        (isEmailVerified() && request.auth.uid == adminUid) || isAdmin()
+      );
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isValidId(adminUid)
+        && isBootstrappedAdmin()
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(adminUid)
+        && isBootstrappedAdmin()
+        && isValidAdminRecord(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'email', 'updatedAt']);
+      allow delete: if isValidId(adminUid) && isBootstrappedAdmin() && adminUid != request.auth.uid;
+    }
+
+    match /cloud_meta/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if false;
+      allow create: if isValidId(docId)
+        && docId == 'latest'
+        && isAdmin()
+        && isValidCloudMeta(incoming());
+      allow update: if isValidId(docId)
+        && docId == 'latest'
+        && isAdmin()
+        && isValidCloudMeta(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'updatedByEmail', 'membersCount', 'cardsCount',
+          'applicationsCount', 'auditCount', 'committeesCount', 'schemaVersion',
+          'cmsSectionsCount', 'sourceOrigin', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cloud_committees/{committeeKey} {
+      allow get: if isValidId(committeeKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.committeeId is number;
+      allow create: if isValidId(committeeKey)
+        && isAdmin()
+        && isValidCloudCommittee(incoming());
+      allow update: if isValidId(committeeKey)
+        && isAdmin()
+        && isValidCloudCommittee(incoming())
+        && incoming().committeeId == existing().committeeId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'slug', 'nameAr', 'nameEn', 'sortOrder', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cloud_members/{memberKey} {
+      allow get: if isValidId(memberKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.memberNumber is string;
+      allow create: if isValidId(memberKey)
+        && isAdmin()
+        && isValidCloudMember(incoming())
+        && incoming().memberNumber == memberKey;
+      allow update: if isValidId(memberKey)
+        && isAdmin()
+        && isValidCloudMember(incoming())
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'fullName', 'fullNameEn', 'age', 'governorate', 'area',
+          'phone', 'whatsapp', 'email', 'nationalIdNumber', 'qualification', 'universitySchool',
+          'major', 'graduationYear', 'committeeId', 'committeeName', 'positionTitle', 'avatarUrl',
+          'status', 'expiresAt',
+          'wantsTrainingTeam', 'trainingSpecialization', 'trainingExperienceYears', 'trainerRequestStatus', 'trainerReviewNotes',
+          'wantsAdminRole', 'requestedAdminRole', 'requestedAdminDepartment', 'requestedAdminGovernorate',
+          'adminLeadershipExperience', 'adminSkillsSummary', 'adminRoleMotivation', 'adminRoleRequestStatus', 'approvedAdminRole',
+          'archivedAt', 'archivedBy', 'archiveReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cloud_cards/{cardKey} {
+      allow get: if isValidId(cardKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.cardNumber is string;
+      allow create: if isValidId(cardKey)
+        && isAdmin()
+        && isValidCloudCard(incoming())
+        && incoming().cardNumber == cardKey;
+      allow update: if isValidId(cardKey)
+        && isAdmin()
+        && isValidCloudCard(incoming())
+        && incoming().cardNumber == existing().cardNumber
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'issueDate', 'expiryDate', 'status', 'qrToken',
+          'issuedBy', 'designId', 'archivedAt', 'archivedBy', 'archiveReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cloud_applications/{appKey} {
+      allow get: if isValidId(appKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.applicationNumber is string;
+      allow create: if isValidId(appKey)
+        && isAdmin()
+        && isValidCloudApplication(incoming())
+        && incoming().applicationNumber == appKey;
+      allow update: if isValidId(appKey)
+        && isAdmin()
+        && isValidCloudApplication(incoming())
+        && incoming().applicationNumber == existing().applicationNumber
+        && incoming().createdAtStr == existing().createdAtStr
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'fullName', 'age', 'governorate', 'area',
+          'phone', 'whatsapp', 'email', 'nationalIdNumber', 'qualification', 'universitySchool',
+          'major', 'graduationYear', 'preferredCommitteeId', 'assignedCommitteeId',
+          'experiences', 'skills', 'reason', 'availability',
+          'aboutYourself', 'aboutInitiative', 'learningGoals', 'commitmentLevel',
+          'previousInitiatives', 'conflictHandling', 'distinctiveQualities', 'inquiriesNotes',
+          'wantsTrainingTeam', 'trainingSpecialization', 'trainingExperienceYears', 'trainerRequestStatus', 'trainerReviewNotes',
+          'wantsAdminRole', 'requestedAdminRole', 'requestedAdminDepartment', 'requestedAdminGovernorate',
+          'adminLeadershipExperience', 'adminSkillsSummary', 'adminRoleMotivation', 'adminRoleRequestStatus', 'approvedAdminRole',
+          'status', 'adminNotes', 'reviewedBy', 'reviewedAt',
+          'isArchived', 'archivedAt', 'archivedBy', 'archiveReason', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /cloud_audit/{auditKey} {
+      allow get: if isValidId(auditKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.auditId is number;
+      allow create: if isValidId(auditKey)
+        && isAdmin()
+        && isValidCloudAudit(incoming());
+      allow update, delete: if false;
+    }
+
+    // Write-once public join submission intake queue (admins read/promote; zero public read/update/delete)
+    match /public_join_inbox/{submissionKey} {
+      allow get: if isValidId(submissionKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.applicationNumber is string;
+      allow create: if isValidId(submissionKey)
+        && isValidPublicJoinSubmission(incoming())
+        && incoming().applicationNumber == submissionKey;
+      allow update, delete: if false;
+    }
+
+    // Non-PII public card verification mirror (single-doc get only; zero list enumeration; admin writes only)
+    match /public_cards_index/{lookupKey} {
+      allow get: if isValidId(lookupKey);
+      allow list: if isAdmin() && resource.data.cardNumber is string;
+      allow create: if isValidId(lookupKey)
+        && isAdmin()
+        && isValidPublicCardIndex(incoming());
+      allow update: if isValidId(lookupKey)
+        && isAdmin()
+        && isValidPublicCardIndex(incoming())
+        && incoming().cardNumber == existing().cardNumber
+        && incoming().memberNumber == existing().memberNumber
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'fullName', 'fullNameEn', 'committeeName', 'positionTitle',
+          'governorate', 'avatarUrl', 'issueDate', 'expiryDate', 'cardStatus', 'memberStatus', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Admin-only full CMS section snapshots for permanent bidirectional external <-> preview sync
+    match /cloud_site_content/{sectionKey} {
+      allow get: if isValidId(sectionKey) && isAllowedSiteSection(sectionKey) && isAdmin();
+      allow list: if isAdmin() && resource.data.sectionKey is string;
+      allow create: if isValidId(sectionKey)
+        && isAllowedSiteSection(sectionKey)
+        && isAdmin()
+        && isValidCloudSiteContent(incoming(), sectionKey);
+      allow update: if isValidId(sectionKey)
+        && isAllowedSiteSection(sectionKey)
+        && isAdmin()
+        && isValidCloudSiteContent(incoming(), sectionKey)
+        && incoming().sectionKey == existing().sectionKey
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerUid', 'itemsJson', 'itemCount', 'contentHash', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

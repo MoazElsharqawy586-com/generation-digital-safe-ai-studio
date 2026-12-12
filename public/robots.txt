@@ -1,10 +1,17 @@
 User-agent: *
 Allow: /
+Allow: /icons/
+Allow: /assets/
+Allow: /uploads/
+Allow: /favicon.ico
+Allow: /manifest.webmanifest
+Allow: /sitemap.xml
+Allow: /sitemap_index.xml
 
 Disallow: /admin
 Disallow: /dashboard
 Disallow: /login
 Disallow: /member
-Disallow: /api/admin/
+Disallow: /api/
 
 Sitemap: https://generation-digital-safe.ai.studio/sitemap.xml

@@ -76,6 +76,7 @@
   .print-area {
     position: fixed !important;
     inset: 0 !important;
+    z-index: 99999 !important;
     margin: auto !important;
     display: flex !important;
     flex-direction: column !important;
@@ -86,6 +87,10 @@
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+  .print-hide-label,
+  .no-print {
+    display: none !important;
+  }
   .print-id-card {
     width: 85.6mm !important;
     height: 54mm !important;
@@ -94,6 +99,15 @@
     border-radius: 3.18mm !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+  .print-area.print-document {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
   }
   .no-print {
     display: none !important;
