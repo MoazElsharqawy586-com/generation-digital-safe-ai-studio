@@ -134,10 +134,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (cancelled) return;
       try {
         es = new EventSource('/api/public/live-stream');
-        const handleLiveEvent = (evt: MessageEvent) => {
+        es.onmessage = (evt) => {
           try {
             const payload = JSON.parse(evt.data);
-            if (payload && (payload.type === 'invalidate' || payload.type === 'sync' || payload.scope)) {
+            if (payload && (payload.type === 'invalidate' || payload.type === 'sync')) {
               setLiveVersion((v) => v + 1);
               refreshBootstrap();
             }
@@ -145,8 +145,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // ignore keepalive parse errors
           }
         };
-        es.onmessage = handleLiveEvent;
-        es.addEventListener('change', handleLiveEvent as EventListener);
         es.onerror = () => {
           es?.close();
           if (!cancelled) {

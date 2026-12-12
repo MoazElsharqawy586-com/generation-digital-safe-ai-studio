@@ -10,7 +10,6 @@ import {
   ClipboardCheck,
   Compass,
   Cpu,
-  Download,
   ExternalLink,
   FlaskConical,
   Globe,
@@ -33,7 +32,7 @@ import { SafeImage } from '../components/SafeImage';
 import { PartnerMarquee } from '../components/PartnerMarquee';
 import { normalizeExternalUrl } from '../lib/url';
 import { trackEvent } from '../lib/analytics';
-import type { EventItem, GalleryItem, LibraryItem, NewsItem, ProjectItem, TrainingItem } from '../types';
+import type { EventItem, GalleryItem, NewsItem, ProjectItem, TrainingItem } from '../types';
 
 function renderHomeCommitteeIcon(iconKey?: string) {
   switch (iconKey) {
@@ -76,8 +75,7 @@ export const HomePage: React.FC = () => {
     trainings: TrainingItem[];
     projects: ProjectItem[];
     gallery: GalleryItem[];
-    library?: LibraryItem[];
-  }>({ news: [], events: [], trainings: [], projects: [], gallery: [], library: [] });
+  }>({ news: [], events: [], trainings: [], projects: [], gallery: [] });
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
 
   useEffect(() => {
@@ -219,18 +217,8 @@ export const HomePage: React.FC = () => {
                   className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white rounded-xl transition-colors whitespace-nowrap"
                   style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
                 >
-                  <span>{t('انضم إلى المبادرة', 'Join the Initiative')}</span>
+                  <span>{t('انضم إلى المبادرة الآن', 'Join the Initiative')}</span>
                   <ArrowIcon className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackEvent('discover_cta', { placement: 'hero' });
-                    navigate('/about');
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-amber-200 border border-amber-400/50 hover:border-amber-300 hover:bg-amber-400/10 rounded-xl transition-colors whitespace-nowrap"
-                >
-                  <span>{t('اكتشف المبادرة', 'Discover Initiative')}</span>
                 </button>
                 <button
                   type="button"
@@ -711,9 +699,8 @@ export const HomePage: React.FC = () => {
                 <p className="text-xs font-semibold text-blue-700 mb-1">{t('التوثيق البصري', 'Visual Archive')}</p>
                 <h2 className="text-2xl font-bold text-slate-950 font-display">{t('معرض الصور والفيديوهات', 'Photo & Video Gallery')}</h2>
               </div>
-              <button type="button" onClick={() => navigate('/gallery')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
-                <span>{t('المعرض الكامل', 'Full Gallery')}</span>
-                <ArrowIcon className="w-4 h-4" />
+              <button type="button" onClick={() => navigate('/gallery')} className="text-sm font-medium text-blue-700 hover:underline">
+                {t('المعرض الكامل', 'Full Gallery')}
               </button>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -730,67 +717,6 @@ export const HomePage: React.FC = () => {
                   </div>
                 </button>
               ))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 10b. Digital Library Preview */}
-      {(homeData.library || []).length > 0 && (
-        <section className="bg-slate-50 py-16 border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex items-end justify-between gap-4 mb-8">
-              <div>
-                <p className="text-xs font-semibold text-blue-700 mb-1">{t('الأدلة والمعرفة المفتوحة', 'Open Knowledge & Guides')}</p>
-                <h2 className="text-2xl font-bold text-slate-950 font-display">{t('المكتبة الرقمية', 'Digital Library')}</h2>
-              </div>
-              <button type="button" onClick={() => navigate('/library')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
-                <span>{t('تصفح المكتبة الكاملة', 'Browse Full Library')}</span>
-                <ArrowIcon className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {(homeData.library || []).slice(0, 3).map((item) => {
-                const target = normalizeExternalUrl(item.file_url || item.external_url);
-                return (
-                  <div key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-4">
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between text-xs text-slate-500">
-                        <span className="inline-flex items-center gap-1.5 text-blue-700 font-semibold">
-                          <BookOpen className="w-4 h-4" />
-                          <span>{t('دليل ومورد معرفي', 'Digital Guide')}</span>
-                        </span>
-                        <span className="font-mono-num">{item.downloads_count || 0} {t('استخدام', 'uses')}</span>
-                      </div>
-                      <h3 className="text-base font-bold text-slate-950 font-display">{t(item.title_ar, item.title_en)}</h3>
-                      <p className="text-sm text-slate-600 line-clamp-2 leading-relaxed">{t(item.description_ar, item.description_en)}</p>
-                    </div>
-                    <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => navigate('/library')}
-                        className="text-xs font-semibold text-slate-700 hover:text-blue-700"
-                      >
-                        {t('تفاصيل المكتبة', 'Library Details')}
-                      </button>
-                      {target && (
-                        <a
-                          href={target}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => {
-                            fetch(`/api/public/library/${item.id}/download`, { method: 'POST' }).catch(() => {});
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
-                        >
-                          {item.file_url ? <Download className="w-3.5 h-3.5" /> : <ExternalLink className="w-3.5 h-3.5" />}
-                          <span>{item.file_url ? t('تحميل', 'Download') : t('فتح', 'Open')}</span>
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </div>
         </section>
