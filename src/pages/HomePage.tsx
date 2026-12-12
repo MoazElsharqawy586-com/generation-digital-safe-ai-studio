@@ -523,172 +523,226 @@ export const HomePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Trainings & Events Two Columns */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
-            {/* Training Programs */}
-            <div>
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('أحدث البرامج التدريبية', 'Training Programs')}</h2>
-                <button type="button" onClick={() => navigate('/courses')} className="text-xs font-semibold text-blue-700 hover:underline">
-                  {t('عرض الكل', 'View all')}
-                </button>
-              </div>
-              <div className="space-y-4">
-                {homeData.trainings.slice(0, 3).map((tr) => (
-                  <div
-                    key={tr.id}
-                    onClick={() => navigate(`/courses/${tr.id}`)}
-                    className="cursor-pointer bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
-                  >
-                    <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
-                      <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                        <GraduationCap className="w-3.5 h-3.5 text-blue-700" />
-                        <span className="font-mono-num">{tr.hours} {t('ساعة', 'hrs')}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{tr.delivery_mode === 'online' ? t('أونلاين', 'Online') : tr.delivery_mode === 'onsite' ? t('حضوري', 'Onsite') : t('هجين', 'Hybrid')}</span>
-                      </div>
-                      <h3 className="text-sm font-bold text-slate-900 truncate">{t(tr.title_ar, tr.title_en)}</h3>
-                      <p className="text-xs text-slate-600 mt-0.5 truncate">{tr.trainer_name}</p>
-                    </div>
+          {/* Trainings & Events */}
+          {(homeData.trainings.length > 0 || homeData.events.length > 0) && (
+            <div className={`grid grid-cols-1 ${homeData.trainings.length > 0 && homeData.events.length > 0 ? 'lg:grid-cols-2' : ''} gap-10`}>
+              {/* Training Programs */}
+              {homeData.trainings.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-6">
+                    <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('أحدث البرامج التدريبية', 'Training Programs')}</h2>
+                    <button type="button" onClick={() => navigate('/courses')} className="text-xs font-semibold text-blue-700 hover:underline">
+                      {t('عرض الكل', 'View all')}
+                    </button>
                   </div>
-                ))}
-              </div>
-            </div>
+                  <div className={homeData.events.length > 0 ? 'space-y-4' : 'grid grid-cols-1 md:grid-cols-3 gap-4'}>
+                    {homeData.trainings.slice(0, 3).map((tr) => (
+                      <div
+                        key={tr.id}
+                        onClick={() => navigate(`/courses/${tr.id}`)}
+                        className="cursor-pointer bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
+                      >
+                        <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
+                          <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+                            <GraduationCap className="w-3.5 h-3.5 text-blue-700" />
+                            <span className="font-mono-num">{tr.hours} {t('ساعة', 'hrs')}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{tr.delivery_mode === 'online' ? t('أونلاين', 'Online') : tr.delivery_mode === 'onsite' ? t('حضوري', 'Onsite') : t('هجين', 'Hybrid')}</span>
+                          </div>
+                          <h3 className="text-sm font-bold text-slate-900 truncate">{t(tr.title_ar, tr.title_en)}</h3>
+                          <p className="text-xs text-slate-600 mt-0.5 truncate">{tr.trainer_name}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-            {/* Upcoming Events */}
-            <div>
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأنشطة والفعاليات', 'Events & Activities')}</h2>
-                <button type="button" onClick={() => navigate('/events')} className="text-xs font-semibold text-blue-700 hover:underline">
-                  {t('عرض الكل', 'View all')}
-                </button>
-              </div>
-              <div className="space-y-4">
-                {homeData.events.slice(0, 3).map((ev) => (
-                  <div
-                    key={ev.id}
-                    onClick={() => navigate(`/events/${ev.id}`)}
-                    className="cursor-pointer bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
-                  >
-                    <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
-                      <SafeImage src={ev.cover_image} alt={ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                        <Calendar className="w-3.5 h-3.5 text-blue-700" />
-                        <span className="font-mono-num">{ev.event_date}</span>
-                      </div>
-                      <h3 className="text-sm font-bold text-slate-900 truncate">{t(ev.title_ar, ev.title_en)}</h3>
-                      {ev.location && (
-                        <p className="text-xs text-slate-600 mt-0.5 inline-flex items-center gap-1 truncate">
-                          <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
-                          <span className="truncate">{ev.location}</span>
-                        </p>
-                      )}
-                    </div>
+              {/* Upcoming Events */}
+              {homeData.events.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-6">
+                    <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأنشطة والفعاليات', 'Events & Activities')}</h2>
+                    <button type="button" onClick={() => navigate('/events')} className="text-xs font-semibold text-blue-700 hover:underline">
+                      {t('عرض الكل', 'View all')}
+                    </button>
                   </div>
-                ))}
-              </div>
+                  <div className="space-y-4">
+                    {homeData.events.slice(0, 3).map((ev) => (
+                      <div
+                        key={ev.id}
+                        onClick={() => navigate(`/events/${ev.id}`)}
+                        className="cursor-pointer bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
+                      >
+                        <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
+                          <SafeImage src={ev.cover_image} alt={ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+                            <Calendar className="w-3.5 h-3.5 text-blue-700" />
+                            <span className="font-mono-num">{ev.event_date}</span>
+                          </div>
+                          <h3 className="text-sm font-bold text-slate-900 truncate">{t(ev.title_ar, ev.title_en)}</h3>
+                          {ev.location && (
+                            <p className="text-xs text-slate-600 mt-0.5 inline-flex items-center gap-1 truncate">
+                              <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
+                              <span className="truncate">{ev.location}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
       </section>
 
       {/* 9. Latest News & Projects */}
-      <section className="bg-slate-50 py-16 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
-          {/* News */}
-          <div>
-            <div className="flex items-end justify-between gap-4 mb-8">
+      {(homeData.news.length > 0 || homeData.projects.length > 0) && (
+        <section className="bg-slate-50 py-16 border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
+            {/* News */}
+            {homeData.news.length > 0 && (
               <div>
-                <p className="text-xs font-semibold text-blue-700 mb-1">{t('المركز الإعلامي', 'Media Center')}</p>
-                <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">{t('أحدث الأخبار والبيانات', 'Latest News & Updates')}</h2>
-              </div>
-              <button type="button" onClick={() => navigate('/news')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
-                <span>{t('جميع الأخبار', 'All News')}</span>
-                <ArrowIcon className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {homeData.news.slice(0, 3).map((item) => (
-                <article
-                  key={item.id}
-                  onClick={() => navigate(`/news/${item.slug}`)}
-                  className="group cursor-pointer border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors flex flex-col"
-                >
-                  <div className="aspect-[4/3] overflow-hidden bg-slate-100 relative">
-                    <SafeImage
-                      src={item.cover_image}
-                      alt={item.cover_alt || t(item.title_ar, item.title_en)}
-                      fallbackTitle={item.title_ar}
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                    />
+                <div className="flex items-end justify-between gap-4 mb-8">
+                  <div>
+                    <p className="text-xs font-semibold text-blue-700 mb-1">{t('المركز الإعلامي', 'Media Center')}</p>
+                    <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">{t('أحدث الأخبار والبيانات', 'Latest News & Updates')}</h2>
                   </div>
-                  <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-2">
-                        <span>{item.category}</span>
-                        {item.department_ar && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{item.department_ar}</span>
-                          </>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                      </div>
-                      <h3 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
-                        {t(item.title_ar, item.title_en)}
-                      </h3>
-                      <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
-                    </div>
-                    <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-1">
-                      {t('قراءة التفاصيل', 'Read more')}
-                      <ArrowIcon className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-
-          {/* Projects */}
-          <div>
-            <div className="flex items-end justify-between gap-4 mb-8">
-              <div>
-                <p className="text-xs font-semibold text-blue-700 mb-1">{t('الأثر المجتمعي', 'Community Impact')}</p>
-                <h2 className="text-2xl font-bold text-slate-950 font-display">{t('المبادرات والمشروعات', 'Initiatives & Projects')}</h2>
-              </div>
-              <button type="button" onClick={() => navigate('/projects')} className="text-sm font-medium text-blue-700 hover:underline">
-                {t('عرض كافة المشروعات', 'View Projects')}
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {homeData.projects.slice(0, 2).map((p) => (
-                <div key={p.id} className="border border-slate-200 rounded-2xl overflow-hidden bg-white grid grid-cols-1 sm:grid-cols-5">
-                  <div className="sm:col-span-2 aspect-[4/3] sm:aspect-auto relative">
-                    <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
-                  </div>
-                  <div className="sm:col-span-3 p-5 flex flex-col justify-between space-y-3">
-                    <div>
-                      <p className="text-xs text-slate-500 mb-1 font-mono-num">{p.execution_date}</p>
-                      <h3 className="text-base font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h3>
-                      <p className="text-sm text-slate-600 mt-2 line-clamp-3">{t(p.description_ar, p.description_en)}</p>
-                    </div>
-                    <button type="button" onClick={() => navigate('/projects')} className="text-xs font-semibold text-blue-700 hover:underline self-start">
-                      {t('تفاصيل المشروع', 'Project details')}
-                    </button>
-                  </div>
+                  <button type="button" onClick={() => navigate('/news')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
+                    <span>{t('جميع الأخبار', 'All News')}</span>
+                    <ArrowIcon className="w-4 h-4" />
+                  </button>
                 </div>
-              ))}
-            </div>
+
+                {homeData.news.length === 1 ? (
+                  homeData.news.slice(0, 1).map((item) => (
+                    <article
+                      key={item.id}
+                      onClick={() => navigate(`/news/${item.slug}`)}
+                      className="group cursor-pointer border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors grid grid-cols-1 lg:grid-cols-12"
+                    >
+                      <div className="lg:col-span-5 aspect-[16/10] lg:aspect-auto overflow-hidden bg-slate-100 relative">
+                        <SafeImage
+                          src={item.cover_image}
+                          alt={item.cover_alt || t(item.title_ar, item.title_en)}
+                          fallbackTitle={item.title_ar}
+                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                        />
+                      </div>
+                      <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-4">
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <span className="font-semibold text-blue-700">{item.category}</span>
+                            {item.department_ar && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{item.department_ar}</span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
+                          </div>
+                          <h3 className="text-xl sm:text-2xl font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
+                            {t(item.title_ar, item.title_en)}
+                          </h3>
+                          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                        </div>
+                        <span className="text-sm font-semibold text-blue-700 inline-flex items-center gap-1.5">
+                          {t('قراءة التفاصيل', 'Read more')}
+                          <ArrowIcon className="w-4 h-4" />
+                        </span>
+                      </div>
+                    </article>
+                  ))
+                ) : (
+                  <div className={`grid grid-cols-1 ${homeData.news.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-6`}>
+                    {homeData.news.slice(0, 3).map((item) => (
+                      <article
+                        key={item.id}
+                        onClick={() => navigate(`/news/${item.slug}`)}
+                        className="group cursor-pointer border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors flex flex-col"
+                      >
+                        <div className="aspect-[4/3] overflow-hidden bg-slate-100 relative">
+                          <SafeImage
+                            src={item.cover_image}
+                            alt={item.cover_alt || t(item.title_ar, item.title_en)}
+                            fallbackTitle={item.title_ar}
+                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                          />
+                        </div>
+                        <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-2">
+                              <span>{item.category}</span>
+                              {item.department_ar && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{item.department_ar}</span>
+                                </>
+                              )}
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
+                            </div>
+                            <h3 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
+                              {t(item.title_ar, item.title_en)}
+                            </h3>
+                            <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                          </div>
+                          <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-1">
+                            {t('قراءة التفاصيل', 'Read more')}
+                            <ArrowIcon className="w-3.5 h-3.5" />
+                          </span>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Projects */}
+            {homeData.projects.length > 0 && (
+              <div>
+                <div className="flex items-end justify-between gap-4 mb-8">
+                  <div>
+                    <p className="text-xs font-semibold text-blue-700 mb-1">{t('الأثر المجتمعي', 'Community Impact')}</p>
+                    <h2 className="text-2xl font-bold text-slate-950 font-display">{t('المبادرات والمشروعات', 'Initiatives & Projects')}</h2>
+                  </div>
+                  <button type="button" onClick={() => navigate('/projects')} className="text-sm font-medium text-blue-700 hover:underline">
+                    {t('عرض كافة المشروعات', 'View Projects')}
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {homeData.projects.slice(0, 2).map((p) => (
+                    <div key={p.id} className="border border-slate-200 rounded-2xl overflow-hidden bg-white grid grid-cols-1 sm:grid-cols-5">
+                      <div className="sm:col-span-2 aspect-[4/3] sm:aspect-auto relative">
+                        <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="sm:col-span-3 p-5 flex flex-col justify-between space-y-3">
+                        <div>
+                          <p className="text-xs text-slate-500 mb-1 font-mono-num">{p.execution_date}</p>
+                          <h3 className="text-base font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h3>
+                          <p className="text-sm text-slate-600 mt-2 line-clamp-3">{t(p.description_ar, p.description_en)}</p>
+                        </div>
+                        <button type="button" onClick={() => navigate('/projects')} className="text-xs font-semibold text-blue-700 hover:underline self-start">
+                          {t('تفاصيل المشروع', 'Project details')}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* 10. Media Gallery Preview */}
       {homeData.gallery.length > 0 && (

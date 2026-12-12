@@ -295,42 +295,49 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {filtered.map((item) => (
-            <article
-              key={item.id}
-              onClick={() => navigate(`/news/${item.slug}`)}
-              className="cursor-pointer bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
-            >
-              <div className="aspect-[4/3] bg-slate-100 relative">
-                <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
-                {item.logo_url && (
-                  <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                    <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
-                  </div>
-                )}
-              </div>
-              <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1.5">
-                    <span className="font-semibold text-blue-700">{item.category}</span>
-                    {item.department_ar && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.department_ar}</span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                  </div>
-                  <h2 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h2>
-                  <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <p className="text-base font-semibold text-slate-900">{t('لا توجد أخبار مطابقة حاليًا', 'No matching news articles right now')}</p>
+            <p className="text-sm text-slate-500">{t('ستظهر الأخبار والبيانات الرسمية هنا فور نشرها.', 'Official news and announcements will appear here once published.')}</p>
+          </div>
+        ) : (
+          <div className={`grid grid-cols-1 ${filtered.length === 1 ? 'md:grid-cols-1 max-w-2xl' : filtered.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-6`}>
+            {filtered.map((item) => (
+              <article
+                key={item.id}
+                onClick={() => navigate(`/news/${item.slug}`)}
+                className="cursor-pointer bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
+              >
+                <div className="aspect-[4/3] bg-slate-100 relative">
+                  <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
+                  {item.logo_url && (
+                    <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
+                      <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
-              </div>
-            </article>
-          ))}
-        </div>
+                <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1.5">
+                      <span className="font-semibold text-blue-700">{item.category}</span>
+                      {item.department_ar && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.department_ar}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
+                    </div>
+                    <h2 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h2>
+                    <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                  </div>
+                  <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -416,29 +423,36 @@ export const GalleryPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filtered.map((item) => (
-            <div
-              key={item.id}
-              onClick={() => setLightbox(item)}
-              className="cursor-pointer group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-blue-400 transition-colors"
-            >
-              <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden">
-                <SafeImage src={item.thumbnail_url || item.url} alt={item.alt_text || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                <div className="absolute top-3 end-3 p-1.5 rounded-lg bg-slate-950/70 text-white">
-                  {item.media_type === 'video' ? <Film className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <p className="text-base font-semibold text-slate-900">{t('لا توجد صور أو فيديوهات منشورة حاليًا', 'No published photos or videos right now')}</p>
+            <p className="text-sm text-slate-500">{t('سيتم نشر الألبومات والتوثيق المرئي للفعاليات والأنشطة هنا فور إضافتها.', 'Visual documentation and albums will appear here once published.')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filtered.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => setLightbox(item)}
+                className="cursor-pointer group bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-blue-400 transition-colors"
+              >
+                <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden">
+                  <SafeImage src={item.thumbnail_url || item.url} alt={item.alt_text || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                  <div className="absolute top-3 end-3 p-1.5 rounded-lg bg-slate-950/70 text-white">
+                    {item.media_type === 'video' ? <Film className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
+                  </div>
+                </div>
+                <div className="p-4 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 truncate">{t(item.title_ar, item.title_en)}</h3>
+                    <span className="text-xs text-slate-400 font-mono-num shrink-0">{item.event_date}</span>
+                  </div>
+                  {item.caption_ar && <p className="text-xs text-slate-500 line-clamp-2">{item.caption_ar}</p>}
                 </div>
               </div>
-              <div className="p-4 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-slate-900 truncate">{t(item.title_ar, item.title_en)}</h3>
-                  <span className="text-xs text-slate-400 font-mono-num shrink-0">{item.event_date}</span>
-                </div>
-                {item.caption_ar && <p className="text-xs text-slate-500 line-clamp-2">{item.caption_ar}</p>}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {lightbox && (
@@ -537,31 +551,38 @@ export const LibraryPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filtered.map((item) => (
-            <div key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span className="inline-flex items-center gap-1.5 text-blue-700 font-semibold">
-                    <BookOpen className="w-4 h-4" />
-                    {cats.find(([k]) => k === item.category)?.[1] || item.category}
-                  </span>
-                  <span className="font-mono-num">{item.downloads_count} {t('استخدام', 'uses')}</span>
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <p className="text-base font-semibold text-slate-900">{t('لا توجد مقالات أو أدلة منشورة حاليًا', 'No articles or guides published right now')}</p>
+            <p className="text-sm text-slate-500">{t('ستتوفر الأدلة التوعوية والمقالات والمواد التدريبية هنا فور نشرها.', 'Awareness guides, articles, and resources will appear here once published.')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filtered.map((item) => (
+              <div key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-4">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span className="inline-flex items-center gap-1.5 text-blue-700 font-semibold">
+                      <BookOpen className="w-4 h-4" />
+                      {cats.find(([k]) => k === item.category)?.[1] || item.category}
+                    </span>
+                    <span className="font-mono-num">{item.downloads_count} {t('استخدام', 'uses')}</span>
+                  </div>
+                  <h2 className="text-lg font-bold text-slate-950 font-display">{t(item.title_ar, item.title_en)}</h2>
+                  <p className="text-sm text-slate-600 leading-relaxed">{t(item.description_ar, item.description_en)}</p>
                 </div>
-                <h2 className="text-lg font-bold text-slate-950 font-display">{t(item.title_ar, item.title_en)}</h2>
-                <p className="text-sm text-slate-600 leading-relaxed">{t(item.description_ar, item.description_en)}</p>
+                <button
+                  type="button"
+                  onClick={() => handleOpen(item)}
+                  className="inline-flex items-center justify-center gap-2 w-full py-2.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl transition-colors"
+                >
+                  {item.file_url ? <Download className="w-4 h-4" /> : <ExternalLink className="w-4 h-4" />}
+                  <span>{item.file_url ? t('تحميل الملف', 'Download File') : t('فتح المورد', 'Open Resource')}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => handleOpen(item)}
-                className="inline-flex items-center justify-center gap-2 w-full py-2.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl transition-colors"
-              >
-                {item.file_url ? <Download className="w-4 h-4" /> : <ExternalLink className="w-4 h-4" />}
-                <span>{item.file_url ? t('تحميل الملف', 'Download File') : t('فتح المورد', 'Open Resource')}</span>
-              </button>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

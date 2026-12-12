@@ -288,115 +288,122 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
           </select>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filtered.map((ev) => {
-            const extraImgs = normalizeMediaGallery(ev.gallery_json);
-            return (
-              <div key={ev.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
-                <div className="aspect-[16/9] bg-slate-100 relative">
-                  <SafeImage src={ev.cover_image} alt={ev.cover_alt || ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
-                  {ev.logo_url && (
-                    <div className="absolute top-3 end-3 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                      <img src={ev.logo_url} alt={ev.title_ar} className="w-9 h-9 object-contain rounded" />
-                    </div>
-                  )}
-                </div>
-                <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span className="font-mono-num inline-flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-blue-700" /> {ev.event_date}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                        {ev.attendance_mode === 'online' ? t('أونلاين', 'Online') : ev.attendance_mode === 'hybrid' ? t('هجين', 'Hybrid') : t('حضوري / أوفلاين', 'Offline')}
-                      </span>
-                      {ev.location && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-rose-600" /> {ev.location}</span>
-                        </>
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <p className="text-base font-semibold text-slate-900">{t('لا توجد فعاليات منشورة حاليًا', 'No published events right now')}</p>
+            <p className="text-sm text-slate-500">{t('سيتم الإعلان عن الفعاليات والأنشطة القادمة عبر المنصة الرسمية فور اعتمادها.', 'Upcoming events and activities will be announced here once published.')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {filtered.map((ev) => {
+              const extraImgs = normalizeMediaGallery(ev.gallery_json);
+              return (
+                <div key={ev.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+                  <div className="aspect-[16/9] bg-slate-100 relative">
+                    <SafeImage src={ev.cover_image} alt={ev.cover_alt || ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
+                    {ev.logo_url && (
+                      <div className="absolute top-3 end-3 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
+                        <img src={ev.logo_url} alt={ev.title_ar} className="w-9 h-9 object-contain rounded" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span className="font-mono-num inline-flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-blue-700" /> {ev.event_date}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                          {ev.attendance_mode === 'online' ? t('أونلاين', 'Online') : ev.attendance_mode === 'hybrid' ? t('هجين', 'Hybrid') : t('حضوري / أوفلاين', 'Offline')}
+                        </span>
+                        {ev.location && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-rose-600" /> {ev.location}</span>
+                          </>
+                        )}
+                      </div>
+                      <h2 className="text-xl font-bold text-slate-950 font-display">
+                        <a
+                          href={`/events/${ev.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/events/${ev.id}`);
+                          }}
+                          className="hover:text-blue-700 transition-colors"
+                        >
+                          {t(ev.title_ar, ev.title_en)}
+                        </a>
+                      </h2>
+                      <p className="text-sm text-slate-600 leading-relaxed">{t(ev.description_ar, ev.description_en)}</p>
+                      {(normalizeExternalUrl(ev.location_url) || normalizeExternalUrl(ev.registration_url)) && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {normalizeExternalUrl(ev.location_url) && (
+                            <a
+                              href={normalizeExternalUrl(ev.location_url)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg"
+                            >
+                              <MapPin className="w-3.5 h-3.5" />
+                              <span>{t('اللوكيشن على الخرائط', 'Location Map')}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          {normalizeExternalUrl(ev.registration_url) && (
+                            <a
+                              href={normalizeExternalUrl(ev.registration_url)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-200 rounded-lg"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>{t('رابط الفعالية', 'Event Link')}</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
+                      {ev.partners_text && <p className="text-xs text-slate-500">{t('الشركاء:', 'Partners:')} {ev.partners_text}</p>}
+                      {extraImgs.length > 0 && (
+                        <div className="grid grid-cols-4 gap-2 pt-2">
+                          {extraImgs.slice(0, 4).map((g, gi) => (
+                            <div key={gi} className="aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
+                              <SafeImage src={g.url} alt={g.alt || ev.title_ar} className="w-full h-full object-cover" />
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
-                    <h2 className="text-xl font-bold text-slate-950 font-display">
-                      <a
-                        href={`/events/${ev.id}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          navigate(`/events/${ev.id}`);
-                        }}
-                        className="hover:text-blue-700 transition-colors"
-                      >
-                        {t(ev.title_ar, ev.title_en)}
-                      </a>
-                    </h2>
-                    <p className="text-sm text-slate-600 leading-relaxed">{t(ev.description_ar, ev.description_en)}</p>
-                    {(normalizeExternalUrl(ev.location_url) || normalizeExternalUrl(ev.registration_url)) && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {normalizeExternalUrl(ev.location_url) && (
-                          <a
-                            href={normalizeExternalUrl(ev.location_url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg"
-                          >
-                            <MapPin className="w-3.5 h-3.5" />
-                            <span>{t('اللوكيشن على الخرائط', 'Location Map')}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                        {normalizeExternalUrl(ev.registration_url) && (
-                          <a
-                            href={normalizeExternalUrl(ev.registration_url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-200 rounded-lg"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>{t('رابط الفعالية', 'Event Link')}</span>
-                          </a>
-                        )}
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-500">{ev.organizer}</span>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`/events/${ev.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/events/${ev.id}`);
+                          }}
+                          className="px-3 py-2 text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
+                        >
+                          {t('التفاصيل', 'Details')}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedEvent(ev);
+                            setMsg('');
+                          }}
+                          className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
+                        >
+                          {t('سجل حضورك الآن', 'Register Now')}
+                        </button>
                       </div>
-                    )}
-                    {ev.partners_text && <p className="text-xs text-slate-500">{t('الشركاء:', 'Partners:')} {ev.partners_text}</p>}
-                    {extraImgs.length > 0 && (
-                      <div className="grid grid-cols-4 gap-2 pt-2">
-                        {extraImgs.slice(0, 4).map((g, gi) => (
-                          <div key={gi} className="aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
-                            <SafeImage src={g.url} alt={g.alt || ev.title_ar} className="w-full h-full object-cover" />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-500">{ev.organizer}</span>
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={`/events/${ev.id}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          navigate(`/events/${ev.id}`);
-                        }}
-                        className="px-3 py-2 text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
-                      >
-                        {t('التفاصيل', 'Details')}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedEvent(ev);
-                          setMsg('');
-                        }}
-                        className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
-                      >
-                        {t('سجل حضورك الآن', 'Register Now')}
-                      </button>
                     </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {selectedEvent && (
@@ -524,90 +531,97 @@ export const TrainingsPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {filtered.map((tr) => (
-            <div key={tr.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] bg-slate-100">
-                <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
-              </div>
-              <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-blue-700" /> {tr.trainer_name}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 font-mono-num"><Clock className="w-3.5 h-3.5" /> {tr.hours} {t('ساعة', 'hrs')}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                      {tr.delivery_mode === 'online' ? t('أونلاين', 'Online') : tr.delivery_mode === 'onsite' ? t('حضوري / أوفلاين', 'Offline / Onsite') : t('هجين', 'Hybrid')}
-                    </span>
-                    {tr.start_date && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num">{tr.start_date}</span>
-                      </>
-                    )}
-                  </div>
-                  <h2 className="text-xl font-bold text-slate-950 font-display">{t(tr.title_ar, tr.title_en)}</h2>
-                  <p className="text-sm text-slate-600 leading-relaxed">{t(tr.description_ar, tr.description_en)}</p>
-                  {(tr.location || normalizeExternalUrl(tr.location_url) || normalizeExternalUrl(tr.external_registration_url)) && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {tr.location && (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
-                          <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                          <span>{tr.location}</span>
-                        </span>
-                      )}
-                      {normalizeExternalUrl(tr.location_url) && (
-                        <a
-                          href={normalizeExternalUrl(tr.location_url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg"
-                        >
-                          <MapPin className="w-3.5 h-3.5" />
-                          <span>{t('اللوكيشن على الخرائط', 'Location Map')}</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                      {normalizeExternalUrl(tr.external_registration_url) && (
-                        <a
-                          href={normalizeExternalUrl(tr.external_registration_url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-200 rounded-lg"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>{t('رابط التدريب / التسجيل', 'Course Link')}</span>
-                        </a>
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <p className="text-base font-semibold text-slate-900">{t('لا توجد برامج تدريبية منشورة حاليًا', 'No published training programs right now')}</p>
+            <p className="text-sm text-slate-500">{t('سيتم الإعلان عن الدورات والبرامج التدريبية الجديدة هنا فور فتح باب التسجيل.', 'New training courses and programs will appear here once open for registration.')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {filtered.map((tr) => (
+              <div key={tr.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+                <div className="aspect-[16/9] bg-slate-100">
+                  <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
+                </div>
+                <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1"><GraduationCap className="w-3.5 h-3.5 text-blue-700" /> {tr.trainer_name}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 font-mono-num"><Clock className="w-3.5 h-3.5" /> {tr.hours} {t('ساعة', 'hrs')}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                        {tr.delivery_mode === 'online' ? t('أونلاين', 'Online') : tr.delivery_mode === 'onsite' ? t('حضوري / أوفلاين', 'Offline / Onsite') : t('هجين', 'Hybrid')}
+                      </span>
+                      {tr.start_date && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono-num">{tr.start_date}</span>
+                        </>
                       )}
                     </div>
-                  )}
-                </div>
-
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                  <div className="text-xs text-slate-600 font-mono-num flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-blue-700" />
-                    <span>{tr.seats_taken} / {tr.seats_total} {t('مقعد', 'seats')}</span>
+                    <h2 className="text-xl font-bold text-slate-950 font-display">{t(tr.title_ar, tr.title_en)}</h2>
+                    <p className="text-sm text-slate-600 leading-relaxed">{t(tr.description_ar, tr.description_en)}</p>
+                    {(tr.location || normalizeExternalUrl(tr.location_url) || normalizeExternalUrl(tr.external_registration_url)) && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {tr.location && (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
+                            <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>{tr.location}</span>
+                          </span>
+                        )}
+                        {normalizeExternalUrl(tr.location_url) && (
+                          <a
+                            href={normalizeExternalUrl(tr.location_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg"
+                          >
+                            <MapPin className="w-3.5 h-3.5" />
+                            <span>{t('اللوكيشن على الخرائط', 'Location Map')}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {normalizeExternalUrl(tr.external_registration_url) && (
+                          <a
+                            href={normalizeExternalUrl(tr.external_registration_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-200 rounded-lg"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>{t('رابط التدريب / التسجيل', 'Course Link')}</span>
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  {tr.registration_status === 'open' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelected(tr);
-                        setMsg('');
-                      }}
-                      className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
-                    >
-                      {t('التسجيل في الدورة', 'Enroll Now')}
-                    </button>
-                  ) : (
-                    <span className="text-xs font-medium text-slate-500">{t('التسجيل مغلق', 'Closed')}</span>
-                  )}
+
+                  <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div className="text-xs text-slate-600 font-mono-num flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-blue-700" />
+                      <span>{tr.seats_taken} / {tr.seats_total} {t('مقعد', 'seats')}</span>
+                    </div>
+                    {tr.registration_status === 'open' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelected(tr);
+                          setMsg('');
+                        }}
+                        className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
+                      >
+                        {t('التسجيل في الدورة', 'Enroll Now')}
+                      </button>
+                    ) : (
+                      <span className="text-xs font-medium text-slate-500">{t('التسجيل مغلق', 'Closed')}</span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {selected && (
@@ -662,99 +676,106 @@ export const ProjectsPage: React.FC = () => {
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
-        {projects.map((p) => {
-          const extraImgs = normalizeMediaGallery(p.gallery_json);
-          return (
-            <div key={p.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-              <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-slate-100 relative">
-                <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
-                {p.logo_url && (
-                  <div className="absolute top-3 end-3 bg-white/95 p-1.5 rounded-xl border border-slate-200 shadow-sm">
-                    <img src={p.logo_url} alt={p.title_ar} className="w-10 h-10 object-contain rounded" />
-                  </div>
-                )}
-              </div>
-              <div className="lg:col-span-7 p-6 sm:p-8 space-y-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span className="font-mono-num">{p.execution_date}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{p.status === 'active' ? t('مشروع قيد التنفيذ', 'Active') : p.status === 'completed' ? t('مكتمل', 'Completed') : t('مخطط', 'Planned')}</span>
-                  {p.attendance_mode && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                        {p.attendance_mode === 'online' ? t('أونلاين', 'Online') : p.attendance_mode === 'hybrid' ? t('هجين', 'Hybrid') : t('حضوري / أوفلاين', 'Offline')}
-                      </span>
-                    </>
-                  )}
-                  {p.location && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-rose-600" /> {p.location}</span>
-                    </>
-                  )}
-                  {p.partners_text && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{p.partners_text}</span>
-                    </>
+        {projects.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <p className="text-base font-semibold text-slate-900">{t('لا توجد مبادرات أو مشروعات منشورة حاليًا', 'No published initiatives or projects right now')}</p>
+            <p className="text-sm text-slate-500">{t('سيتم نشر تفاصيل المبادرات والمشروعات المجتمعية هنا عند إضافتها من الإدارة.', 'Details of initiatives and community projects will appear here once published.')}</p>
+          </div>
+        ) : (
+          projects.map((p) => {
+            const extraImgs = normalizeMediaGallery(p.gallery_json);
+            return (
+              <div key={p.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+                <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-slate-100 relative">
+                  <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
+                  {p.logo_url && (
+                    <div className="absolute top-3 end-3 bg-white/95 p-1.5 rounded-xl border border-slate-200 shadow-sm">
+                      <img src={p.logo_url} alt={p.title_ar} className="w-10 h-10 object-contain rounded" />
+                    </div>
                   )}
                 </div>
-                <h2 className="text-2xl font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h2>
-                <p className="text-sm text-slate-700 leading-relaxed">{t(p.description_ar, p.description_en)}</p>
-                {(normalizeExternalUrl(p.location_url) || normalizeExternalUrl(p.external_url)) && (
-                  <div className="flex flex-wrap gap-2">
-                    {normalizeExternalUrl(p.location_url) && (
-                      <a
-                        href={normalizeExternalUrl(p.location_url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        <span>{t('اللوكيشن على الخرائط', 'Location Map')}</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                <div className="lg:col-span-7 p-6 sm:p-8 space-y-4">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="font-mono-num">{p.execution_date}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{p.status === 'active' ? t('مشروع قيد التنفيذ', 'Active') : p.status === 'completed' ? t('مكتمل', 'Completed') : t('مخطط', 'Planned')}</span>
+                    {p.attendance_mode && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                          {p.attendance_mode === 'online' ? t('أونلاين', 'Online') : p.attendance_mode === 'hybrid' ? t('هجين', 'Hybrid') : t('حضوري / أوفلاين', 'Offline')}
+                        </span>
+                      </>
                     )}
-                    {normalizeExternalUrl(p.external_url) && (
-                      <a
-                        href={normalizeExternalUrl(p.external_url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-200 rounded-lg"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>{t('رابط المبادرة', 'Initiative Link')}</span>
-                      </a>
+                    {p.location && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-rose-600" /> {p.location}</span>
+                      </>
+                    )}
+                    {p.partners_text && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{p.partners_text}</span>
+                      </>
                     )}
                   </div>
-                )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100 text-xs">
-                  <div>
-                    <p className="font-bold text-slate-900 mb-1">{t('الأهداف:', 'Objectives:')}</p>
-                    <p className="text-slate-600 leading-relaxed">{p.objectives_ar}</p>
+                  <h2 className="text-2xl font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h2>
+                  <p className="text-sm text-slate-700 leading-relaxed">{t(p.description_ar, p.description_en)}</p>
+                  {(normalizeExternalUrl(p.location_url) || normalizeExternalUrl(p.external_url)) && (
+                    <div className="flex flex-wrap gap-2">
+                      {normalizeExternalUrl(p.location_url) && (
+                        <a
+                          href={normalizeExternalUrl(p.location_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span>{t('اللوكيشن على الخرائط', 'Location Map')}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                      {normalizeExternalUrl(p.external_url) && (
+                        <a
+                          href={normalizeExternalUrl(p.external_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-200 rounded-lg"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>{t('رابط المبادرة', 'Initiative Link')}</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100 text-xs">
+                    <div>
+                      <p className="font-bold text-slate-900 mb-1">{t('الأهداف:', 'Objectives:')}</p>
+                      <p className="text-slate-600 leading-relaxed">{p.objectives_ar}</p>
+                    </div>
+                    <div>
+                      <p className="font-bold text-slate-900 mb-1">{t('الفئة المستهدفة والنتائج:', 'Target Audience & Results:')}</p>
+                      <p className="text-slate-600 leading-relaxed">{p.target_audience_ar} {p.results_ar ? `— ${p.results_ar}` : ''}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="font-bold text-slate-900 mb-1">{t('الفئة المستهدفة والنتائج:', 'Target Audience & Results:')}</p>
-                    <p className="text-slate-600 leading-relaxed">{p.target_audience_ar} {p.results_ar ? `— ${p.results_ar}` : ''}</p>
-                  </div>
-                </div>
-                {extraImgs.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-2">
-                    {extraImgs.slice(0, 4).map((g, gi) => (
-                      <div key={gi} className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
-                        <div className="aspect-[4/3]">
-                          <SafeImage src={g.url} alt={g.alt || p.title_ar} className="w-full h-full object-cover" />
+                  {extraImgs.length > 0 && (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-2">
+                      {extraImgs.slice(0, 4).map((g, gi) => (
+                        <div key={gi} className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
+                          <div className="aspect-[4/3]">
+                            <SafeImage src={g.url} alt={g.alt || p.title_ar} className="w-full h-full object-cover" />
+                          </div>
+                          {g.caption && <p className="p-1 text-[10px] text-slate-600 truncate">{g.caption}</p>}
                         </div>
-                        {g.caption && <p className="p-1 text-[10px] text-slate-600 truncate">{g.caption}</p>}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </div>
   );
