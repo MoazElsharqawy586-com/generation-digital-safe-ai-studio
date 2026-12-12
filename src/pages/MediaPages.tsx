@@ -341,6 +341,7 @@ export const GalleryPage: React.FC = () => {
   const [albums, setAlbums] = useState<AlbumItem[]>([]);
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [activeAlbum, setActiveAlbum] = useState<number | 'all'>('all');
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all');
   const [lightbox, setLightbox] = useState<GalleryItem | null>(null);
 
   useEffect(() => {
@@ -352,7 +353,11 @@ export const GalleryPage: React.FC = () => {
       });
   }, []);
 
-  const filtered = activeAlbum === 'all' ? items : items.filter((i) => i.album_id === activeAlbum);
+  const filtered = items.filter((i) => {
+    const albumOk = activeAlbum === 'all' || i.album_id === activeAlbum;
+    const typeOk = mediaFilter === 'all' || (mediaFilter === 'video' ? i.media_type === 'video' : i.media_type !== 'video');
+    return albumOk && typeOk;
+  });
 
   return (
     <div className="bg-slate-50 min-h-screen">
@@ -364,28 +369,51 @@ export const GalleryPage: React.FC = () => {
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveAlbum('all')}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-lg border ${
-              activeAlbum === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
-            }`}
-          >
-            {t('جميع الألبومات', 'All Albums')}
-          </button>
-          {albums.map((a) => (
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap gap-2">
             <button
-              key={a.id}
               type="button"
-              onClick={() => setActiveAlbum(a.id)}
+              onClick={() => setActiveAlbum('all')}
               className={`px-3.5 py-2 text-xs font-semibold rounded-lg border ${
-                activeAlbum === a.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
+                activeAlbum === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
               }`}
             >
-              {t(a.title_ar, a.title_en)}
+              {t('جميع الألبومات', 'All Albums')}
             </button>
-          ))}
+            {albums.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => setActiveAlbum(a.id)}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border ${
+                  activeAlbum === a.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                {t(a.title_ar, a.title_en)}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
+            {(
+              [
+                ['all', t('الكل', 'All')],
+                ['image', t('معرض الصور', 'Photos')],
+                ['video', t('معرض الفيديوهات', 'Videos')]
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMediaFilter(k)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg ${
+                  mediaFilter === k ? 'bg-blue-700 text-white' : 'text-slate-600 hover:text-slate-950'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">

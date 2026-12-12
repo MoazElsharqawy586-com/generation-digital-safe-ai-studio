@@ -1,11 +1,20 @@
 import { Router, type Response } from 'express';
 import multer from 'multer';
 import path from 'path';
+import fs from 'fs';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import ExcelJS from 'exceljs';
 import { GoogleGenAI, Type } from '@google/genai';
-import { db, generateSafeCode, generateNextMemberNumber, issueOrUpdateSingleCardForMember } from './db.ts';
+import {
+  BACKUPS_DIR,
+  DB_PATH,
+  createVerifiedBackupSnapshot,
+  db,
+  generateSafeCode,
+  generateNextMemberNumber,
+  issueOrUpdateSingleCardForMember
+} from './db.ts';
 import {
   type AuthedRequest,
   PERMISSION_GROUPS,
@@ -2968,6 +2977,70 @@ router.delete('/admins/:userId', requirePermission('admins:delete'), (req: Authe
 // ==================== AUDIT LOGS ====================
 router.get('/audit-logs', requirePermission('audit'), (_req: AuthedRequest, res: Response) => {
   res.json(db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200').all());
+});
+
+// ==================== DATABASE PROTECTION & BACKUPS ====================
+router.get('/system/db-integrity', requirePermission('settings'), (_req: AuthedRequest, res: Response) => {
+  const row = db.prepare('PRAGMA integrity_check').get() as { integrity_check?: string } | undefined;
+  const integrityResult = row?.integrity_check || 'unknown';
+  const integrityOk = integrityResult === 'ok';
+  const dbSizeBytes = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+
+  const counts = {
+    members: (db.prepare("SELECT COUNT(*) c FROM members WHERE status != 'archived'").get() as any).c,
+    applications: (db.prepare('SELECT COUNT(*) c FROM membership_applications').get() as any).c,
+    cards: (db.prepare('SELECT COUNT(*) c FROM membership_cards').get() as any).c,
+    committees: (db.prepare('SELECT COUNT(*) c FROM committees').get() as any).c,
+    certificates: (db.prepare('SELECT COUNT(*) c FROM certificates').get() as any).c,
+    mediaBlobs: (db.prepare('SELECT COUNT(*) c FROM persistent_media_blobs').get() as any).c
+  };
+
+  const founders = db
+    .prepare("SELECT member_number, full_name, position_title FROM members WHERE member_number IN ('000001','000002','000003','000004') ORDER BY member_number ASC")
+    .all();
+
+  const backups = fs.existsSync(BACKUPS_DIR)
+    ? fs
+        .readdirSync(BACKUPS_DIR)
+        .filter((f) => f.endsWith('.db'))
+        .map((filename) => {
+          const st = fs.statSync(path.join(BACKUPS_DIR, filename));
+          return {
+            filename,
+            sizeBytes: st.size,
+            updatedAt: st.mtime.toISOString()
+          };
+        })
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    : [];
+
+  res.json({ integrityOk, integrityResult, dbSizeBytes, counts, founders, backups });
+});
+
+router.post('/system/create-backup', requirePermission('settings'), (req: AuthedRequest, res: Response) => {
+  const label = String(req.body?.label || 'admin_manual');
+  const snap = createVerifiedBackupSnapshot(label);
+  logAudit(req, 'create_backup', 'system', snap.filename, { sizeBytes: snap.sizeBytes, integrityOk: snap.integrityOk });
+  res.json({
+    ...snap,
+    message: snap.integrityOk
+      ? `تم إنشاء النسخة الاحتياطية الموثقة (${snap.filename}) والتحقق من سلامتها بنجاح ✓`
+      : 'تم إنشاء النسخة الاحتياطية مع ملاحظات في الفحص'
+  });
+});
+
+router.get('/system/backups/:filename', requirePermission('settings'), (req: AuthedRequest, res: Response) => {
+  const safeName = path.basename(String(req.params.filename || ''));
+  if (!safeName || !safeName.endsWith('.db')) {
+    res.status(400).json({ error: 'اسم ملف غير صالح' });
+    return;
+  }
+  const fullPath = path.resolve(BACKUPS_DIR, safeName);
+  if (!fullPath.startsWith(path.resolve(BACKUPS_DIR)) || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: 'النسخة الاحتياطية غير موجودة' });
+    return;
+  }
+  res.download(fullPath, safeName);
 });
 
 export default router;

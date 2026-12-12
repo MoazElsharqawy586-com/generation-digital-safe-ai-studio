@@ -1,442 +1,343 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowLeftRight,
-  Award,
   Building2,
+  CheckCircle2,
   Crown,
-  FileSpreadsheet,
   History,
   Megaphone,
+  Pin,
   Plus,
-  ShieldCheck,
+  RefreshCw,
+  Shield,
   Trash2,
   UserCheck,
-  Users,
-  X
+  Users
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { apiFetch, extractApiError } from '../../lib/authFetch';
-import { AdminSectionSaveBar } from './AdminSectionSaveBar';
+import { apiFetch } from '../../lib/authFetch';
 import { SafeImage } from '../../components/SafeImage';
+import { AdminSectionSaveBar } from './AdminSectionSaveBar';
+import { useApp } from '../../context/AppContext';
 
 export const AdminOrgHierarchyTab: React.FC = () => {
-  const { liveVersion } = useApp();
+  const { user } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [err, setErr] = useState('');
 
-  // Assign / Promote / Replace Modal
-  const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignForm, setAssignForm] = useState({
     member_id: '',
-    scope_type: 'committee' as 'initiative' | 'committee',
+    role_key: 'committee_member',
     committee_id: '',
-    role_key: 'committee_head',
-    custom_position_title: '',
+    position_title: '',
     notes: '',
-    replace_existing_head: false
+    grant_admin_role: ''
   });
-  const [conflictHolder, setConflictHolder] = useState<{ full_name: string; member_number: string; position_title: string; message: string } | null>(null);
   const [savingAssign, setSavingAssign] = useState(false);
 
-  // Transfer Committee Modal
-  const [transferModalOpen, setTransferModalOpen] = useState(false);
-  const [transferForm, setTransferForm] = useState({
-    member_id: '',
-    to_committee_id: '',
-    new_role_key: 'committee_member',
-    notes: ''
-  });
-  const [savingTransfer, setSavingTransfer] = useState(false);
-
-  const flash = (msg: string) => {
-    setErrorMsg('');
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 4000);
-  };
-
-  const load = async (): Promise<boolean> => {
+  const load = async () => {
+    setLoading(true);
     try {
-      const r = await apiFetch('/api/admin/org/overview');
-      if (!r.ok) {
-        setErrorMsg(await extractApiError(r, 'تعذر تحميل الهيكل التنظيمي'));
-        return false;
+      const res = await apiFetch('/api/admin/org/hierarchy');
+      if (res.ok) {
+        setData(await res.json());
       }
-      const d = await r.json();
-      setData(d);
-      setErrorMsg('');
-      return true;
-    } catch {
-      setErrorMsg('تعذر الاتصال بالخادم أثناء تحميل الهيكل التنظيمي');
-      return false;
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void load();
-  }, [liveVersion]);
+    load();
+  }, []);
 
-  const openQuickAssign = (committeeId: number, roleKey: string, scopeType: 'initiative' | 'committee' = 'committee') => {
-    setConflictHolder(null);
-    setAssignForm({
-      member_id: '',
-      scope_type: scopeType,
-      committee_id: committeeId ? String(committeeId) : '',
-      role_key: roleKey,
-      custom_position_title: '',
-      notes: '',
-      replace_existing_head: false
-    });
-    setAssignModalOpen(true);
-  };
-
-  const submitAssign = async (e: React.FormEvent, forceReplace = false) => {
+  const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingAssign(true);
-    setErrorMsg('');
+    setErr('');
+    setNotice('');
     try {
-      const res = await apiFetch('/api/admin/org/assign-position', {
+      const res = await apiFetch('/api/admin/org/assign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           member_id: Number(assignForm.member_id),
-          scope_type: assignForm.scope_type,
-          committee_id: assignForm.scope_type === 'committee' ? Number(assignForm.committee_id) : null,
           role_key: assignForm.role_key,
-          custom_position_title: assignForm.custom_position_title.trim(),
-          notes: assignForm.notes.trim(),
-          replace_existing_head: forceReplace || assignForm.replace_existing_head
+          committee_id: assignForm.committee_id ? Number(assignForm.committee_id) : null,
+          position_title: assignForm.position_title,
+          notes: assignForm.notes,
+          grant_admin_role: assignForm.grant_admin_role
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (res.status === 409 && body.currentHolder) {
-        setConflictHolder({
-          ...body.currentHolder,
-          message: body.error
-        });
-        return;
-      }
+      const d = await res.json();
       if (!res.ok) {
-        setErrorMsg(body.error || 'تعذر حفظ التعيين');
-        return;
+        setErr(d.error || 'تعذر حفظ التعيين التنظيمي');
+      } else {
+        setNotice(d.message || 'تم تحديث التعيين التنظيمي بنجاح ✓');
+        setAssignForm({
+          member_id: '',
+          role_key: 'committee_member',
+          committee_id: '',
+          position_title: '',
+          notes: '',
+          grant_admin_role: ''
+        });
+        await load();
       }
-      setAssignModalOpen(false);
-      setConflictHolder(null);
-      await load();
-      flash(body.message || 'تم اعتماد التعيين التنظيمي بنجاح ✓');
-    } catch {
-      setErrorMsg('تعذر الاتصال بالخادم');
     } finally {
       setSavingAssign(false);
     }
   };
 
-  const submitTransfer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingTransfer(true);
-    setErrorMsg('');
-    try {
-      const res = await apiFetch('/api/admin/org/transfer-committee', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          member_id: Number(transferForm.member_id),
-          to_committee_id: Number(transferForm.to_committee_id),
-          new_role_key: transferForm.new_role_key,
-          notes: transferForm.notes.trim()
-        })
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorMsg(body.error || 'تعذر نقل العضو');
-        return;
-      }
-      setTransferModalOpen(false);
-      await load();
-      flash(body.message || 'تم نقل العضو إلى اللجنة المستهدفة بنجاح ✓');
-    } catch {
-      setErrorMsg('تعذر الاتصال بالخادم');
-    } finally {
-      setSavingTransfer(false);
-    }
-  };
-
   if (loading && !data) {
-    return <div className="py-12 text-center text-xs text-slate-500">جارٍ تحميل الهيكل التنظيمي والقيادي...</div>;
+    return <div className="p-8 text-center text-sm text-slate-500">جارٍ تحميل الهيكل الإداري والتنظيمي...</div>;
   }
 
-  const isUpperAdmin = Boolean(data?.isUpperAdmin);
-  const initLead = data?.initiativeLeadership || { president: [], vice_presidents: [], assistants: [] };
-  const committees: any[] = Array.isArray(data?.committees) ? data.committees : [];
-  const activeMembers: any[] = Array.isArray(data?.activeMembers) ? data.activeMembers : [];
-  const recentHistory: any[] = Array.isArray(data?.recentHistory) ? data.recentHistory : [];
+  const exec = data?.initiativeLeadership || { president: [], vice_presidents: [], assistants: [] };
+  const committees: any[] = data?.committees || [];
+  const activeMembers: any[] = data?.activeMembers || [];
+  const history: any[] = data?.history || [];
+  const isCommitteeScoped =
+    assignForm.role_key === 'committee_head' ||
+    assignForm.role_key === 'committee_vp' ||
+    assignForm.role_key === 'committee_assistant' ||
+    assignForm.role_key === 'committee_member';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-xs">
       <AdminSectionSaveBar
-        sectionName="الهيكل التنظيمي والمناصب واللجان العشر"
+        sectionName="الهيكل التنظيمي والتعيينات القيادية"
         notice={notice}
-        error={errorMsg}
-        saveLabel="تحديث الهيكل"
+        saveLabel="تحديث الهيكل المباشر"
         onSave={async () => {
-          const ok = await load();
-          if (ok) flash('تم تحديث بيانات الهيكل التنظيمي بنجاح ✓');
-          return ok;
+          await load();
+          setNotice('تم تحديث بيانات الهيكل الإداري بنجاح ✓');
+          setTimeout(() => setNotice(''), 3000);
         }}
       />
 
-      {/* Action Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div>
-          <h3 className="text-sm font-bold text-slate-950 font-display">الحوكمة والهيكل الإداري للمبادرة واللجان العشر</h3>
-          <p className="text-slate-500 mt-0.5">
-            {isUpperAdmin
-              ? 'رئيس واحد لكل لجنة وللمبادرة مع إمكانية تعيين أكثر من نائب ومساعد ونقل الأعضاء بين اللجان.'
-              : 'عرض الهيكل التنظيمي (تغيير المناصب ونقل الأعضاء مقتصر على الإدارة العليا فقط).'}
-          </p>
-        </div>
-        {isUpperAdmin && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openQuickAssign(committees[0]?.id || 0, 'committee_head', 'committee')}
-              className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Crown className="w-3.5 h-3.5" /> تعيين / ترقية منصب
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTransferForm({
-                  member_id: '',
-                  to_committee_id: committees[0]?.id ? String(committees[0].id) : '',
-                  new_role_key: 'committee_member',
-                  notes: ''
-                });
-                setTransferModalOpen(true);
-              }}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" /> نقل عضو بين اللجان
-            </button>
-          </div>
-        )}
+      {err && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl font-semibold">{err}</div>}
+
+      {/* Executive Tiers Summary */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {[
+          { title: 'رئيس المبادرة', list: exec.president || [], icon: Crown, tone: 'text-amber-700 bg-amber-50' },
+          { title: 'نواب رئيس المبادرة', list: exec.vice_presidents || [], icon: Shield, tone: 'text-blue-700 bg-blue-50' },
+          { title: 'مساعدو رئيس المبادرة', list: exec.assistants || [], icon: UserCheck, tone: 'text-cyan-700 bg-cyan-50' }
+        ].map((tier, idx) => {
+          const Icon = tier.icon;
+          return (
+            <div key={idx} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                  <span className={`w-7 h-7 rounded-lg inline-flex items-center justify-center ${tier.tone}`}>
+                    <Icon className="w-4 h-4" />
+                  </span>
+                  {tier.title}
+                </span>
+                <span className="font-mono-num text-slate-500 font-bold">{tier.list.length}</span>
+              </div>
+              {tier.list.length === 0 ? (
+                <p className="text-slate-400">لا يوجد معينون في هذه الفئة بعد.</p>
+              ) : (
+                <div className="space-y-2">
+                  {tier.list.map((m: any) => (
+                    <div key={m.id} className="flex items-center gap-2.5">
+                      <SafeImage src={m.avatar_url} alt={m.full_name} fallbackTitle={m.full_name} className="w-8 h-8 rounded-full object-cover border border-slate-200" />
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 truncate">{m.full_name}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{m.position_title}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
-      {/* Initiative Top Leadership */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <h4 className="text-sm font-bold text-slate-950 font-display flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-blue-700" />
-            <span>القيادة العليا للمبادرة (المستوى المركزي)</span>
-          </h4>
-          {isUpperAdmin && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openQuickAssign(0, 'vice_president', 'initiative')}
-                className="px-3 py-1.5 border border-slate-300 hover:border-blue-600 text-slate-800 rounded-lg font-semibold whitespace-nowrap"
+      {/* Assign / Promote / Transfer Form */}
+      <form onSubmit={handleAssign} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-bold text-slate-950 font-display">تعيين / ترقية / نقل عضو في الهيكل التنظيمي</h3>
+          <span className="text-slate-500 font-mono-num">إجمالي الأعضاء النشطين: {data?.totalActiveMembers ?? 0}</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">اختر العضو المعتمد *</label>
+            <select
+              required
+              value={assignForm.member_id}
+              onChange={(e) => setAssignForm({ ...assignForm, member_id: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+            >
+              <option value="">-- اختر العضو --</option>
+              {activeMembers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.member_number} — {m.full_name} ({m.committee_name || 'إدارة عليا'})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">المستوى والدور التنظيمي *</label>
+            <select
+              value={assignForm.role_key}
+              onChange={(e) => setAssignForm({ ...assignForm, role_key: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+            >
+              <option value="president">رئيس المبادرة</option>
+              <option value="vice_president">نائب رئيس المبادرة</option>
+              <option value="assistant_president">مساعد رئيس المبادرة</option>
+              <option value="committee_head">رئيس لجنة</option>
+              <option value="committee_vp">نائب رئيس لجنة</option>
+              <option value="committee_assistant">مساعد رئيس لجنة</option>
+              <option value="committee_member">عضو لجنة</option>
+            </select>
+          </div>
+
+          {isCommitteeScoped && (
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">اللجنة التابع لها *</label>
+              <select
+                required={isCommitteeScoped}
+                value={assignForm.committee_id}
+                onChange={(e) => setAssignForm({ ...assignForm, committee_id: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
               >
-                + تعيين نائب رئيس المبادرة
-              </button>
-              <button
-                type="button"
-                onClick={() => openQuickAssign(0, 'assistant_president', 'initiative')}
-                className="px-3 py-1.5 border border-slate-300 hover:border-blue-600 text-slate-800 rounded-lg font-semibold whitespace-nowrap"
-              >
-                + تعيين مساعد رئيس المبادرة
-              </button>
+                <option value="">-- اختر اللجنة --</option>
+                {committees.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name_ar}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-2">
-            <p className="font-bold text-slate-700">رئيس المبادرة (مقعد واحد)</p>
-            {initLead.president.length === 0 ? (
-              <p className="text-slate-400">لم يُعيَّن رئيس مبادرة نشط في جدول الأعضاء</p>
-            ) : (
-              initLead.president.map((p: any) => (
-                <div key={p.id} className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-lg p-2.5">
-                  <SafeImage src={p.avatar_url} alt={p.full_name} fallbackTitle={p.full_name} className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="font-bold text-slate-950 truncate">{p.full_name}</p>
-                    <p className="text-[11px] text-blue-700 font-mono-num tabular-nums">{p.member_number} · {p.position_title}</p>
-                  </div>
-                </div>
-              ))
-            )}
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">المسمى الوظيفي الظاهر (اختياري)</label>
+            <input
+              placeholder="مثال: رئيس لجنة التدريب"
+              value={assignForm.position_title}
+              onChange={(e) => setAssignForm({ ...assignForm, position_title: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
           </div>
 
-          <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-2">
-            <p className="font-bold text-slate-700">نواب رئيس المبادرة ({initLead.vice_presidents.length})</p>
-            {initLead.vice_presidents.length === 0 ? (
-              <p className="text-slate-400">لا يوجد نواب مسجلون حاليًا</p>
-            ) : (
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {initLead.vice_presidents.map((p: any) => (
-                  <div key={p.id} className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900 truncate">{p.full_name}</span>
-                    <span className="font-mono-num text-[11px] text-slate-500 tabular-nums shrink-0">{p.member_number}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-2">
-            <p className="font-bold text-slate-700">مساعدو رئيس المبادرة ({initLead.assistants.length})</p>
-            {initLead.assistants.length === 0 ? (
-              <p className="text-slate-400">لا يوجد مساعدون مسجلون حاليًا</p>
-            ) : (
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {initLead.assistants.map((p: any) => (
-                  <div key={p.id} className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900 truncate">{p.full_name}</span>
-                    <span className="font-mono-num text-[11px] text-slate-500 tabular-nums shrink-0">{p.member_number}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 10 Committees Hierarchy Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-        {committees.map((c) => (
-          <div key={c.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
-                  <h4 className="text-sm font-bold text-slate-950 font-display">{c.name_ar}</h4>
-                </div>
-                {c.slug === 'training' && (
-                  <p className="text-[11px] text-amber-700 font-semibold mt-0.5">يشترط اعتماد شهادة المدرب المعتمد</p>
-                )}
-              </div>
-              <div className="text-end font-mono-num tabular-nums text-[11px] text-slate-600 shrink-0">
-                <span className="font-bold text-slate-900">{c.totalCount}</span> عضو ·{' '}
-                <span className="font-bold text-blue-700">{c.trainersCount}</span> مدرب
-              </div>
+          {user?.adminRole === 'super_admin' && (
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">ترقية صلاحيات الإدارة (Super Admin فقط)</label>
+              <select
+                value={assignForm.grant_admin_role}
+                onChange={(e) => setAssignForm({ ...assignForm, grant_admin_role: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+              >
+                <option value="">بدون تعديل صلاحيات لوحة التحكم</option>
+                <option value="vice_president">نائب رئيس المبادرة (صلاحيات عليا)</option>
+                <option value="assistant_president">مساعد رئيس المبادرة</option>
+                <option value="committee_head">رئيس لجنة (نطاق لجنته)</option>
+                <option value="committee_vp">نائب رئيس لجنة (نطاق لجنته)</option>
+                <option value="membership_manager">مدير العضوية والموارد البشرية</option>
+              </select>
             </div>
+          )}
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100">
-                <span className="text-slate-500">رئيس اللجنة:</span>
-                <div className="flex items-center gap-2">
-                  {c.head ? (
-                    <span className="font-bold text-slate-950">
-                      {c.head.full_name} <span className="font-mono-num text-slate-400">({c.head.member_number})</span>
-                    </span>
-                  ) : (
-                    <span className="text-amber-700 font-semibold">شاغر</span>
-                  )}
-                  {isUpperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => openQuickAssign(c.id, 'committee_head', 'committee')}
-                      className="text-blue-700 hover:underline font-semibold whitespace-nowrap"
-                    >
-                      {c.head ? 'تبديل' : 'تعيين'}
-                    </button>
-                  )}
-                </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">ملاحظات القرار الإداري</label>
+            <input
+              placeholder="سبب التعيين أو الترقية..."
+              value={assignForm.notes}
+              onChange={(e) => setAssignForm({ ...assignForm, notes: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingAssign}
+            className="px-5 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-semibold inline-flex items-center gap-1.5"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{savingAssign ? 'جارٍ التنفيذ...' : 'اعتماد وتوثيق التعيين'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Committees Structure Matrix */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {committees.map((c) => (
+          <div key={c.id} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="font-bold text-slate-950 text-sm flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-blue-700" />
+                <span>{c.name_ar}</span>
+              </h4>
+              <span className="font-mono-num text-slate-500">{c.membersCount ?? 0} عضو</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+              <div>
+                <p className="text-slate-400">رئيس اللجنة</p>
+                <p className="font-bold text-slate-900 truncate">{c.head?.full_name || c.head_name || '—'}</p>
               </div>
-
-              <div className="flex items-start justify-between gap-2 py-1.5 border-b border-slate-100">
-                <span className="text-slate-500 shrink-0">نواب الرئيس ({c.vps.length}):</span>
-                <div className="text-end">
-                  {c.vps.length > 0 ? (
-                    <span className="text-slate-800 font-medium">{c.vps.map((v: any) => v.full_name).join(' ، ')}</span>
-                  ) : (
-                    <span className="text-slate-400">لا يوجد</span>
-                  )}
-                  {isUpperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => openQuickAssign(c.id, 'committee_vp', 'committee')}
-                      className="ms-2 text-blue-700 hover:underline font-semibold"
-                    >
-                      + إضافة
-                    </button>
-                  )}
-                </div>
+              <div>
+                <p className="text-slate-400">النواب</p>
+                <p className="font-semibold text-slate-800 truncate">
+                  {c.vps?.length ? c.vps.map((v: any) => v.full_name).join('، ') : c.deputy_head_name || '—'}
+                </p>
               </div>
-
-              <div className="flex items-start justify-between gap-2 py-1.5">
-                <span className="text-slate-500 shrink-0">المساعدون ({c.assistants.length}):</span>
-                <div className="text-end">
-                  {c.assistants.length > 0 ? (
-                    <span className="text-slate-800 font-medium">{c.assistants.map((a: any) => a.full_name).join(' ، ')}</span>
-                  ) : (
-                    <span className="text-slate-400">لا يوجد</span>
-                  )}
-                  {isUpperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => openQuickAssign(c.id, 'committee_assistant', 'committee')}
-                      className="ms-2 text-blue-700 hover:underline font-semibold"
-                    >
-                      + إضافة
-                    </button>
-                  )}
-                </div>
+              <div>
+                <p className="text-slate-400">المساعدون</p>
+                <p className="font-semibold text-slate-800 truncate">
+                  {c.assistants?.length ? c.assistants.map((a: any) => a.full_name).join('، ') : c.coordinator_name || '—'}
+                </p>
               </div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Assignments History Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden text-xs">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <h4 className="font-bold text-slate-950 font-display flex items-center gap-2">
-            <History className="w-4 h-4 text-blue-700" />
-            <span>سجل التعيينات والترقيات والتنقلات التنظيمية</span>
-          </h4>
-          <span className="font-mono-num text-slate-500 tabular-nums">{recentHistory.length} سجل</span>
+      {/* Role Assignments Audit History */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex items-center gap-2 font-bold text-slate-900">
+          <History className="w-4 h-4 text-blue-700" />
+          <span>سجل التعيينات والترقيات التنظيمية ({history.length})</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-start">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="py-2.5 px-3 text-start">العضو</th>
-                <th className="py-2.5 px-3 text-start">النطاق / اللجنة</th>
-                <th className="py-2.5 px-3 text-start">المنصب المسجل</th>
-                <th className="py-2.5 px-3 text-start">نوع الحركة</th>
-                <th className="py-2.5 px-3 text-start">بواسطة</th>
-                <th className="py-2.5 px-3 text-start">التاريخ والحالة</th>
+                <th className="py-2 px-3 text-start">العضو</th>
+                <th className="py-2 px-3 text-start">المسمى / الدور</th>
+                <th className="py-2 px-3 text-start">اللجنة</th>
+                <th className="py-2 px-3 text-start">الحالة</th>
+                <th className="py-2 px-3 text-start">بواسطة</th>
+                <th className="py-2 px-3 text-start">التاريخ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {recentHistory.length === 0 ? (
-                <tr><td colSpan={6} className="py-6 text-center text-slate-400">لا توجد حركات تنظيمية مسجلة بعد</td></tr>
+              {history.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-slate-400">
+                    لا توجد قرارات تعيين مسجلة حتى الآن.
+                  </td>
+                </tr>
               ) : (
-                recentHistory.map((h) => (
-                  <tr key={h.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
-                      {h.full_name} <span className="font-mono-num text-slate-400 text-[11px]">({h.member_number})</span>
+                history.map((h) => (
+                  <tr key={h.id}>
+                    <td className="py-2 px-3 font-semibold text-slate-900">
+                      {h.member_name} <span className="font-mono-num text-slate-400">({h.member_number})</span>
                     </td>
-                    <td className="py-2.5 px-3 text-slate-700">{h.committee_name || 'القيادة العليا للمبادرة'}</td>
-                    <td className="py-2.5 px-3 font-semibold text-blue-800">{h.position_title}</td>
-                    <td className="py-2.5 px-3 text-slate-600">
-                      {h.action_type === 'transfer'
-                        ? 'نقل لجنة'
-                        : h.action_type === 'demotion'
-                          ? 'انتهاء تكليف / استبدال'
-                          : h.action_type === 'promotion'
-                            ? 'ترقية وتكليف'
-                            : 'تعيين'}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono-num text-slate-500">{h.assigned_by}</td>
-                    <td className="py-2.5 px-3 font-mono-num tabular-nums text-slate-600 whitespace-nowrap">
-                      {h.started_at} · {h.is_current ? <span className="text-emerald-700 font-bold">سارٍ</span> : `انتهى ${h.ended_at || ''}`}
-                    </td>
+                    <td className="py-2 px-3 text-blue-700 font-semibold">{h.position_title}</td>
+                    <td className="py-2 px-3">{h.committee_name || 'الإدارة العليا'}</td>
+                    <td className="py-2 px-3">{h.is_current ? 'حالي' : 'سابق'}</td>
+                    <td className="py-2 px-3 font-mono-num text-slate-500">{h.assigned_by}</td>
+                    <td className="py-2 px-3 font-mono-num text-slate-500">{h.started_at}</td>
                   </tr>
                 ))
               )}
@@ -444,606 +345,252 @@ export const AdminOrgHierarchyTab: React.FC = () => {
           </table>
         </div>
       </div>
-
-      {/* Assign Position Modal */}
-      {assignModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold font-display text-slate-950">تعيين / ترقية منصب تنظيمي</h3>
-              <button type="button" onClick={() => setAssignModalOpen(false)}><X className="w-5 h-5 text-slate-400" /></button>
-            </div>
-            {conflictHolder && (
-              <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 space-y-2.5">
-                <p className="font-bold">تنبيه: يوجد شاغل حالي للمنصب (رئيس واحد مسموح فقط)</p>
-                <p>{conflictHolder.message}</p>
-                <button
-                  type="button"
-                  disabled={savingAssign}
-                  onClick={(e) => void submitAssign(e as any, true)}
-                  className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold"
-                >
-                  تأكيد استبدال {conflictHolder.full_name} وتعيين العضو المختار
-                </button>
-              </div>
-            )}
-            <form onSubmit={(e) => void submitAssign(e, false)} className="space-y-3">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">اختر العضو *</label>
-                <select
-                  required
-                  value={assignForm.member_id}
-                  onChange={(e) => {
-                    setConflictHolder(null);
-                    setAssignForm((f) => ({ ...f, member_id: e.target.value }));
-                  }}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="">-- اختر العضو --</option>
-                  {activeMembers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.member_number} — {m.full_name} ({m.committee_name || 'عام'} / {m.position_title})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">النطاق *</label>
-                  <select
-                    value={assignForm.scope_type}
-                    onChange={(e) => {
-                      const nextScope = e.target.value === 'initiative' ? 'initiative' : 'committee';
-                      setConflictHolder(null);
-                      setAssignForm((f) => ({
-                        ...f,
-                        scope_type: nextScope,
-                        role_key: nextScope === 'initiative' ? 'vice_president' : 'committee_head'
-                      }));
-                    }}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="committee">داخل لجنة متخصصة</option>
-                    <option value="initiative">القيادة العليا للمبادرة</option>
-                  </select>
-                </div>
-                {assignForm.scope_type === 'committee' ? (
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">اللجنة *</label>
-                    <select
-                      required
-                      value={assignForm.committee_id}
-                      onChange={(e) => {
-                        setConflictHolder(null);
-                        setAssignForm((f) => ({ ...f, committee_id: e.target.value }));
-                      }}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                    >
-                      <option value="">-- اختر اللجنة --</option>
-                      {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-                    </select>
-                  </div>
-                ) : (
-                  <div className="flex items-end pb-2 text-slate-500">نطاق مركزي على مستوى المبادرة</div>
-                )}
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">المنصب التنظيمي *</label>
-                <select
-                  value={assignForm.role_key}
-                  onChange={(e) => {
-                    setConflictHolder(null);
-                    setAssignForm((f) => ({ ...f, role_key: e.target.value }));
-                  }}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  {assignForm.scope_type === 'initiative' ? (
-                    <>
-                      <option value="president">رئيس المبادرة (مقعد واحد فقط)</option>
-                      <option value="vice_president">نائب رئيس المبادرة</option>
-                      <option value="assistant_president">مساعد رئيس المبادرة</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="committee_head">رئيس اللجنة (مقعد واحد فقط لكل لجنة)</option>
-                      <option value="committee_vp">نائب رئيس اللجنة (متاح أكثر من نائب)</option>
-                      <option value="committee_assistant">مساعد رئيس اللجنة (متاح أكثر من مساعد)</option>
-                      <option value="committee_member">عضو لجنة</option>
-                    </>
-                  )}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">مسمى مخصص للكارنيه (اختياري)</label>
-                <input
-                  value={assignForm.custom_position_title}
-                  onChange={(e) => setAssignForm((f) => ({ ...f, custom_position_title: e.target.value }))}
-                  placeholder="اتركه فارغًا لاستخدام المسمى القياسي..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">ملاحظات القرار الإداري (اختياري)</label>
-                <input
-                  value={assignForm.notes}
-                  onChange={(e) => setAssignForm((f) => ({ ...f, notes: e.target.value }))}
-                  placeholder="قرار إداري أو سبب التكليف..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setAssignModalOpen(false)} className="px-4 py-2 border border-slate-300 rounded-lg font-semibold text-slate-700">إلغاء</button>
-                <button type="submit" disabled={savingAssign} className="px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-bold disabled:opacity-60">
-                  {savingAssign ? 'جارٍ الاعتماد...' : 'اعتماد وتنفيذ التعيين'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Transfer Member Committee Modal */}
-      {transferModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold font-display text-slate-950">نقل عضو إلى لجنة أخرى</h3>
-              <button type="button" onClick={() => setTransferModalOpen(false)}><X className="w-5 h-5 text-slate-400" /></button>
-            </div>
-            <form onSubmit={submitTransfer} className="space-y-3">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">العضو المراد نقله *</label>
-                <select
-                  required
-                  value={transferForm.member_id}
-                  onChange={(e) => setTransferForm((f) => ({ ...f, member_id: e.target.value }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="">-- اختر العضو --</option>
-                  {activeMembers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.member_number} — {m.full_name} ({m.committee_name || 'عام'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">اللجنة المستهدفة *</label>
-                <select
-                  required
-                  value={transferForm.to_committee_id}
-                  onChange={(e) => setTransferForm((f) => ({ ...f, to_committee_id: e.target.value }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="">-- اختر اللجنة --</option>
-                  {committees.map((c) => <option key={c.id} value={c.id}>{c.name_ar}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">الصفة في اللجنة الجديدة</label>
-                <select
-                  value={transferForm.new_role_key}
-                  onChange={(e) => setTransferForm((f) => ({ ...f, new_role_key: e.target.value }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="committee_member">عضو لجنة</option>
-                  <option value="committee_assistant">مساعد رئيس اللجنة</option>
-                  <option value="committee_vp">نائب رئيس اللجنة</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">سبب النقل (اختياري)</label>
-                <input
-                  value={transferForm.notes}
-                  onChange={(e) => setTransferForm((f) => ({ ...f, notes: e.target.value }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setTransferModalOpen(false)} className="px-4 py-2 border border-slate-300 rounded-lg font-semibold text-slate-700">إلغاء</button>
-                <button type="submit" disabled={savingTransfer} className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold disabled:opacity-60">
-                  {savingTransfer ? 'جارٍ النقل...' : 'تأكيد النقل التنظيمي'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
 
 export const AdminCommitteesWorkspaceTab: React.FC = () => {
-  const { user, committees, liveVersion } = useApp();
-  const isCommitteeScoped = user?.scopeType === 'committee' && Boolean(user.committeeId);
-  const [selectedId, setSelectedId] = useState<number>(() =>
-    user?.committeeId ? Number(user.committeeId) : Number(committees[0]?.id || 1)
-  );
-  const [workspace, setWorkspace] = useState<any>(null);
+  const [data, setData] = useState<any>(null);
+  const [selectedCommitteeId, setSelectedCommitteeId] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [annForm, setAnnForm] = useState({ title_ar: '', body_ar: '', is_pinned: false });
-  const [postingAnn, setPostingAnn] = useState(false);
+  const [posting, setPosting] = useState(false);
 
-  useEffect(() => {
-    if (isCommitteeScoped && user?.committeeId) {
-      setSelectedId(Number(user.committeeId));
-    } else if (!selectedId && committees[0]?.id) {
-      setSelectedId(Number(committees[0].id));
-    }
-  }, [user?.committeeId, committees]);
-
-  const flash = (msg: string) => {
-    setErrorMsg('');
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 4000);
-  };
-
-  const loadWorkspace = async (cid = selectedId): Promise<boolean> => {
-    if (!cid) return false;
+  const load = async (cid?: string) => {
     setLoading(true);
     try {
-      const r = await apiFetch(`/api/admin/committees/${cid}/workspace`);
-      if (!r.ok) {
-        setErrorMsg(await extractApiError(r, 'تعذر تحميل مساحة عمل اللجنة'));
-        return false;
+      const q = cid ? `?committee_id=${encodeURIComponent(cid)}` : '';
+      const res = await apiFetch(`/api/admin/committee-workspace${q}`);
+      if (res.ok) {
+        const d = await res.json();
+        setData(d);
+        if (d.committee?.id && !cid) {
+          setSelectedCommitteeId(String(d.committee.id));
+        }
       }
-      setWorkspace(await r.json());
-      setErrorMsg('');
-      return true;
-    } catch {
-      setErrorMsg('تعذر الاتصال بالخادم أثناء تحميل اللجنة');
-      return false;
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (selectedId) void loadWorkspace(selectedId);
-  }, [selectedId, liveVersion]);
+    load();
+  }, []);
 
-  const downloadCommitteeExcel = async () => {
-    try {
-      const r = await apiFetch(`/api/admin/members/export-xlsx?report=committee&committee_id=${selectedId}`);
-      if (!r.ok) {
-        setErrorMsg(await extractApiError(r, 'تعذر تصدير تقرير اللجنة'));
-        return;
-      }
-      const blob = await r.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `committee-${selectedId}-report.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      flash('تم تنزيل تقرير اللجنة بصيغة Excel بنجاح ✓');
-    } catch {
-      setErrorMsg('تعذر تحميل ملف Excel');
-    }
-  };
-
-  const postAnnouncement = async (e: React.FormEvent) => {
+  const createAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPostingAnn(true);
-    setErrorMsg('');
+    if (!data?.committee?.id) return;
+    setPosting(true);
     try {
-      const res = await apiFetch(`/api/admin/committees/${selectedId}/announcements`, {
+      const res = await apiFetch('/api/admin/committee-workspace/announcements', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(annForm)
+        body: JSON.stringify({ ...annForm, committee_id: data.committee.id })
       });
-      if (!res.ok) {
-        setErrorMsg(await extractApiError(res, 'تعذر نشر التوجيه'));
-        return;
+      if (res.ok) {
+        setAnnForm({ title_ar: '', body_ar: '', is_pinned: false });
+        setNotice('تم نشر التعميم الداخلي للجنة بنجاح ✓');
+        await load(String(data.committee.id));
       }
-      setAnnForm({ title_ar: '', body_ar: '', is_pinned: false });
-      await loadWorkspace(selectedId);
-      flash('تم نشر توجيه اللجنة بنجاح ✓');
-    } catch {
-      setErrorMsg('تعذر الاتصال بالخادم');
     } finally {
-      setPostingAnn(false);
+      setPosting(false);
     }
   };
 
-  const availableCommittees = isCommitteeScoped
-    ? committees.filter((c) => Number(c.id) === Number(user?.committeeId))
-    : committees;
+  const updateMemberRole = async (memberId: number, committee_role: string) => {
+    const res = await apiFetch(`/api/admin/committee-workspace/members/${memberId}/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ committee_role })
+    });
+    if (res.ok) {
+      setNotice('تم تحديث دور العضو داخل اللجنة ✓');
+      await load(String(data?.committee?.id || ''));
+    }
+  };
+
+  if (loading && !data) {
+    return <div className="p-8 text-center text-sm text-slate-500">جارٍ تحميل مساحة عمل اللجنة...</div>;
+  }
+
+  const committeesList: any[] = data?.committeesList || [];
+  const committee = data?.committee;
+  const stats = data?.stats || {};
 
   return (
-    <div className="space-y-5">
-      <AdminSectionSaveBar
-        sectionName={`مساحة عمل اللجان التخصصية${workspace?.committee?.name_ar ? ` — ${workspace.committee.name_ar}` : ''}`}
-        notice={notice}
-        error={errorMsg}
-        saveLabel="تحديث مساحة اللجنة"
-        onSave={async () => {
-          const ok = await loadWorkspace(selectedId);
-          if (ok) flash('تم تحديث بيانات مساحة اللجنة بنجاح ✓');
-          return ok;
-        }}
-      />
-
-      {/* Committee Switcher Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {availableCommittees.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setSelectedId(Number(c.id))}
-              className={`px-3 py-1.5 rounded-lg font-semibold border whitespace-nowrap transition-colors ${
-                Number(selectedId) === Number(c.id)
-                  ? 'bg-slate-900 border-slate-900 text-white'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-blue-500'
-              }`}
-            >
-              {c.name_ar}
-            </button>
-          ))}
+    <div className="space-y-6 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-4">
+        <div className="flex items-center gap-3">
+          <Building2 className="w-5 h-5 text-blue-700" />
+          <div>
+            <h3 className="text-sm font-bold text-slate-950 font-display">{committee?.name_ar || 'مساحة عمل اللجنة'}</h3>
+            <p className="text-slate-500">{data?.isScoped ? 'وصول مقيد لنطاق لجنتك التخصصية' : 'إدارة جميع اللجان وفرق العمل'}</p>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void downloadCommitteeExcel()}
-          className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <FileSpreadsheet className="w-3.5 h-3.5" /> تصدير تقرير اللجنة Excel
-        </button>
+        <div className="flex items-center gap-2">
+          {!data?.isScoped && committeesList.length > 0 && (
+            <select
+              value={selectedCommitteeId}
+              onChange={(e) => {
+                setSelectedCommitteeId(e.target.value);
+                load(e.target.value);
+              }}
+              className="px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold"
+            >
+              {committeesList.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name_ar}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => load(selectedCommitteeId)}
+            className="px-3 py-2 border border-slate-300 rounded-xl hover:bg-slate-50 inline-flex items-center gap-1"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> تحديث
+          </button>
+        </div>
       </div>
 
-      {loading && !workspace ? (
-        <div className="py-12 text-center text-xs text-slate-500">جارٍ تحميل بيانات اللجنة...</div>
-      ) : workspace ? (
-        <>
-          {/* Stats Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-[11px] font-semibold text-slate-500">إجمالي الأعضاء</p>
-              <p className="text-2xl font-bold text-slate-950 font-mono-num tabular-nums mt-1">{workspace.stats.total}</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-[11px] font-semibold text-emerald-700">النشطون</p>
-              <p className="text-2xl font-bold text-emerald-700 font-mono-num tabular-nums mt-1">{workspace.stats.active}</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-[11px] font-semibold text-blue-700">قيادات اللجنة</p>
-              <p className="text-2xl font-bold text-blue-700 font-mono-num tabular-nums mt-1">{workspace.stats.leaders}</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-[11px] font-semibold text-indigo-700">المدربون المعتمدون</p>
-              <p className="text-2xl font-bold text-indigo-700 font-mono-num tabular-nums mt-1">{workspace.stats.trainers}</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-[11px] font-semibold text-amber-800">طلبات معلقة باللجنة</p>
-              <p className="text-2xl font-bold text-amber-700 font-mono-num tabular-nums mt-1">{workspace.stats.pendingApps}</p>
-            </div>
+      {notice && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl font-semibold">{notice}</div>}
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[
+          { label: 'الأعضاء المعتمدون', val: stats.membersCount ?? 0 },
+          { label: 'طلبات اللجنة المعلقة', val: stats.pendingAppsCount ?? 0 },
+          { label: 'فعاليات اللجنة', val: stats.eventsCount ?? 0 },
+          { label: 'التعميمات الداخلية', val: stats.announcementsCount ?? 0 }
+        ].map((k, i) => (
+          <div key={i} className="bg-white border border-slate-200 rounded-xl p-4">
+            <p className="text-slate-500">{k.label}</p>
+            <p className="text-2xl font-extrabold font-mono-num text-slate-950 mt-1">{k.val}</p>
           </div>
+        ))}
+      </div>
 
-          {/* Committee Leadership + Members */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 text-xs">
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <h4 className="font-bold text-slate-950 font-display flex items-center gap-2 border-b border-slate-100 pb-2.5">
-                <Crown className="w-4 h-4 text-blue-700" />
-                <span>القيادة التنظيمية للجنة</span>
-              </h4>
-              <div className="space-y-3">
-                <div>
-                  <p className="text-slate-500 mb-1">رئيس اللجنة</p>
-                  {workspace.head ? (
-                    <div className="p-2.5 border border-slate-200 rounded-lg bg-slate-50 flex items-center gap-2.5">
-                      <SafeImage src={workspace.head.avatar_url} alt={workspace.head.full_name} fallbackTitle={workspace.head.full_name} className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0" />
-                      <div className="min-w-0">
-                        <p className="font-bold text-slate-950 truncate">{workspace.head.full_name}</p>
-                        <p className="text-[11px] font-mono-num text-blue-700">{workspace.head.member_number}</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-amber-700 font-semibold">لم يُعيَّن رئيس لجنة بعد</p>
-                  )}
-                </div>
-
-                <div>
-                  <p className="text-slate-500 mb-1">نواب رئيس اللجنة ({workspace.vps.length})</p>
-                  {workspace.vps.length === 0 ? (
-                    <p className="text-slate-400">لا يوجد</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {workspace.vps.map((v: any) => (
-                        <div key={v.id} className="px-2.5 py-2 border border-slate-200 rounded-lg flex items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-900">{v.full_name}</span>
-                          <span className="font-mono-num text-slate-500">{v.member_number}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <p className="text-slate-500 mb-1">مساعدو رئيس اللجنة ({workspace.assistants.length})</p>
-                  {workspace.assistants.length === 0 ? (
-                    <p className="text-slate-400">لا يوجد</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {workspace.assistants.map((a: any) => (
-                        <div key={a.id} className="px-2.5 py-2 border border-slate-200 rounded-lg flex items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-900">{a.full_name}</span>
-                          <span className="font-mono-num text-slate-500">{a.member_number}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Committee Announcements Panel */}
-            <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <h4 className="font-bold text-slate-950 font-display flex items-center gap-2 border-b border-slate-100 pb-2.5">
-                <Megaphone className="w-4 h-4 text-blue-700" />
-                <span>التوجيهات والإعلانات الداخلية للجنة</span>
-              </h4>
-              <form onSubmit={postAnnouncement} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pb-3 border-b border-slate-100">
-                <input
-                  required
-                  value={annForm.title_ar}
-                  onChange={(e) => setAnnForm((f) => ({ ...f, title_ar: e.target.value }))}
-                  placeholder="عنوان التوجيه أو الإعلان..."
-                  className="px-3 py-2 border border-slate-300 rounded-lg"
-                />
-                <input
-                  required
-                  value={annForm.body_ar}
-                  onChange={(e) => setAnnForm((f) => ({ ...f, body_ar: e.target.value }))}
-                  placeholder="نص التوجيه لأعضاء اللجنة..."
-                  className="px-3 py-2 border border-slate-300 rounded-lg sm:col-span-2"
-                />
-                <label className="inline-flex items-center gap-1.5 text-slate-700 font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={annForm.is_pinned}
-                    onChange={(e) => setAnnForm((f) => ({ ...f, is_pinned: e.target.checked }))}
-                  />
-                  <span>تثبيت في الأعلى</span>
-                </label>
-                <div className="sm:col-span-2 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={postingAnn}
-                    className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> نشر لأعضاء اللجنة
-                  </button>
-                </div>
-              </form>
-
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {workspace.announcements.length === 0 ? (
-                  <p className="text-slate-400 text-center py-6">لا توجد توجيهات منشورة لهذه اللجنة بعد</p>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Members Table */}
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 font-bold text-slate-900 flex items-center gap-2">
+            <Users className="w-4 h-4 text-blue-700" />
+            <span>أعضاء اللجنة ({data?.members?.length || 0})</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-start">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="py-2 px-3 text-start">الاسم</th>
+                  <th className="py-2 px-3 text-start">المحافظة</th>
+                  <th className="py-2 px-3 text-start">الدور باللجنة</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(data?.members || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="py-6 text-center text-slate-400">
+                      لا يوجد أعضاء معينون لهذه اللجنة حتى الآن.
+                    </td>
+                  </tr>
                 ) : (
-                  workspace.announcements.map((ann: any) => (
-                    <div key={ann.id} className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-start justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <p className="font-bold text-slate-950">
-                          {ann.is_pinned ? '★ ' : ''}
-                          {ann.title_ar}
-                        </p>
-                        <p className="text-slate-700">{ann.body_ar}</p>
-                        <p className="text-[11px] text-slate-400 font-mono-num">{ann.author_name} · {String(ann.created_at || '').slice(0, 16)}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch(`/api/admin/committees/${selectedId}/announcements/${ann.id}`, { method: 'DELETE' });
-                          void loadWorkspace(selectedId);
-                        }}
-                        className="p-1 text-red-600 hover:bg-red-50 rounded"
-                        title="حذف التوجيه"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                  data.members.map((m: any) => (
+                    <tr key={m.id}>
+                      <td className="py-2 px-3">
+                        <p className="font-bold text-slate-900">{m.full_name}</p>
+                        <p className="text-[11px] font-mono-num text-slate-500">{m.member_number} · {m.phone}</p>
+                      </td>
+                      <td className="py-2 px-3">{m.governorate || '—'}</td>
+                      <td className="py-2 px-3">
+                        <select
+                          value={m.committee_role || 'committee_member'}
+                          onChange={(e) => updateMemberRole(m.id, e.target.value)}
+                          className="px-2 py-1 border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="committee_head">رئيس اللجنة</option>
+                          <option value="committee_vp">نائب رئيس اللجنة</option>
+                          <option value="committee_assistant">مساعد رئيس اللجنة</option>
+                          <option value="committee_member">عضو لجنة</option>
+                        </select>
+                      </td>
+                    </tr>
                   ))
                 )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Announcements Board */}
+        <div className="lg:col-span-5 space-y-4">
+          <form onSubmit={createAnnouncement} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <h4 className="font-bold text-slate-950 flex items-center gap-1.5">
+              <Megaphone className="w-4 h-4 text-blue-700" />
+              <span>نشر تعميم أو تكليف داخلي</span>
+            </h4>
+            <input
+              required
+              placeholder="عنوان التعميم أو المهمة"
+              value={annForm.title_ar}
+              onChange={(e) => setAnnForm({ ...annForm, title_ar: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+            <textarea
+              required
+              rows={3}
+              placeholder="تفاصيل التعميم وتكليفات الأعضاء..."
+              value={annForm.body_ar}
+              onChange={(e) => setAnnForm({ ...annForm, body_ar: e.target.value })}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+            <div className="flex items-center justify-between">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={annForm.is_pinned}
+                  onChange={(e) => setAnnForm({ ...annForm, is_pinned: e.target.checked })}
+                />
+                <span>تثبيت في الأعلى</span>
+              </label>
+              <button
+                type="submit"
+                disabled={posting}
+                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-semibold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> نشر
+              </button>
+            </div>
+          </form>
+
+          <div className="space-y-2.5">
+            {(data?.announcements || []).map((a: any) => (
+              <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-bold text-slate-950 flex items-center gap-1">
+                    {a.is_pinned === 1 && <Pin className="w-3.5 h-3.5 text-amber-600" />}
+                    <span>{a.title_ar}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch(`/api/admin/committee-workspace/announcements/${a.id}`, { method: 'DELETE' });
+                      load(selectedCommitteeId);
+                    }}
+                    className="text-rose-600 hover:text-rose-800"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="text-slate-600 whitespace-pre-line">{a.body_ar}</p>
+                <p className="text-[11px] text-slate-400 font-mono-num">
+                  {a.author_name} · {String(a.created_at || '').slice(0, 16)}
+                </p>
               </div>
-            </div>
+            ))}
           </div>
-
-          {/* Committee Roster Table */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden text-xs">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h4 className="font-bold text-slate-950 font-display flex items-center gap-2">
-                <Users className="w-4 h-4 text-blue-700" />
-                <span>أعضاء {workspace.committee.name_ar}</span>
-              </h4>
-              {workspace.trainers.length > 0 && (
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
-                  <Award className="w-3.5 h-3.5" /> {workspace.trainers.length} مدرب معتمد
-                </span>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-start">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="py-2.5 px-3 text-start">رقم العضوية</th>
-                    <th className="py-2.5 px-3 text-start">الاسم</th>
-                    <th className="py-2.5 px-3 text-start">المنصب باللجنة</th>
-                    <th className="py-2.5 px-3 text-start">التخصص التدريبي / الشهادة</th>
-                    <th className="py-2.5 px-3 text-start">الهاتف / البريد</th>
-                    <th className="py-2.5 px-3 text-start">الكارنيه</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {[...(workspace.head ? [workspace.head] : []), ...workspace.vps, ...workspace.assistants, ...workspace.regularMembers].length === 0 ? (
-                    <tr><td colSpan={6} className="py-6 text-center text-slate-400">لا يوجد أعضاء مسجلون في هذه اللجنة بعد</td></tr>
-                  ) : (
-                    [...(workspace.head ? [workspace.head] : []), ...workspace.vps, ...workspace.assistants, ...workspace.regularMembers].map((m: any) => (
-                      <tr key={m.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 font-mono-num tabular-nums font-bold text-blue-700">{m.member_number}</td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">{m.full_name}</td>
-                        <td className="py-2.5 px-3 text-slate-700">{m.position_title}</td>
-                        <td className="py-2.5 px-3 text-slate-600">
-                          {m.is_certified_trainer || m.trainer_request_status === 'approved' ? (
-                            <span>{m.training_specialization || 'مدرب'} {m.cert_issuer ? `(${m.cert_issuer})` : ''}</span>
-                          ) : '—'}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono-num text-slate-500">
-                          {m.phone || '—'} · {m.email || '—'}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono-num text-slate-700">{m.card_number || 'غير مُصدر'}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Committee Recent Applications */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden text-xs">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h4 className="font-bold text-slate-950 font-display flex items-center gap-2">
-                <UserCheck className="w-4 h-4 text-blue-700" />
-                <span>أحدث طلبات الانضمام الموجهة لهذه اللجنة</span>
-              </h4>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-start">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="py-2.5 px-3 text-start">رقم الطلب</th>
-                    <th className="py-2.5 px-3 text-start">الاسم</th>
-                    <th className="py-2.5 px-3 text-start">المحافظة</th>
-                    <th className="py-2.5 px-3 text-start">الهاتف / البريد</th>
-                    <th className="py-2.5 px-3 text-start">اعتماد المدرب</th>
-                    <th className="py-2.5 px-3 text-start">الحالة</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {workspace.recentApplications.length === 0 ? (
-                    <tr><td colSpan={6} className="py-6 text-center text-slate-400">لا توجد طلبات مسجلة لهذه اللجنة</td></tr>
-                  ) : (
-                    workspace.recentApplications.map((a: any) => (
-                      <tr key={a.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 font-mono-num text-blue-700 font-semibold">{a.application_number}</td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">{a.full_name}</td>
-                        <td className="py-2.5 px-3 text-slate-600">{a.governorate || '—'}</td>
-                        <td className="py-2.5 px-3 font-mono-num text-slate-500">{a.phone} · {a.email}</td>
-                        <td className="py-2.5 px-3 text-slate-700">{a.is_certified_trainer ? a.cert_issuer || 'مدرب معتمد' : '—'}</td>
-                        <td className="py-2.5 px-3 font-semibold">{a.status}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
-      ) : null}
+        </div>
+      </div>
     </div>
   );
 };

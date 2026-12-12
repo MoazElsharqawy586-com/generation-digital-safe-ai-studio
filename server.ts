@@ -25,7 +25,6 @@ import {
   buildRobotsTxt,
   buildSitemapIndexXml,
   buildSitemapXml,
-  buildSsrFallbackHtml,
   getSettingsMap,
   guessImageMime,
   resolveBaseUrl,
@@ -37,11 +36,7 @@ initDatabase();
 initLmsDatabase();
 
 const app = express();
-const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
-const isProd =
-  process.env.NODE_ENV === 'production' ||
-  process.env.npm_lifecycle_event === 'start' ||
-  (process.env.NODE_ENV !== 'development' && fs.existsSync(distIndexPath));
+const isProd = process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
 const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
 
 app.set('trust proxy', 1);
@@ -360,7 +355,10 @@ app.get('/api/public/home', (_req, res) => {
   const leadership = db
     .prepare('SELECT l.*, c.name_ar as committee_name FROM leadership l LEFT JOIN committees c ON c.id = l.committee_id WHERE l.is_active = 1 ORDER BY l.sort_order ASC LIMIT 6')
     .all();
-  res.json({ news, events, trainings, projects, partners, gallery, leadership });
+  const library = db
+    .prepare('SELECT * FROM digital_library WHERE is_published = 1 ORDER BY created_at DESC LIMIT 6')
+    .all();
+  res.json({ news, events, trainings, projects, partners, gallery, leadership, library });
 });
 
 app.get('/api/public/committees', (_req, res) => {
@@ -1519,13 +1517,6 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     .replace('</head>', `${metaBlock}\n  </head>`);
 
   const isNoindex = robotsContent.includes('noindex');
-  if (!isNoindex) {
-    const ssrFallback = buildSsrFallbackHtml(cleanPath, pageTitle, pageDesc, settings);
-    if (ssrFallback) {
-      outputHtml = outputHtml.replace('<div id="root"></div>', `<div id="root">${ssrFallback}</div>`);
-    }
-  }
-
   return { html: outputHtml, noindex: isNoindex };
 }
 
