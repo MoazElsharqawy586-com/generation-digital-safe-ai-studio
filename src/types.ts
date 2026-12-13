@@ -134,6 +134,7 @@ export interface TrainingItem {
   title_en: string;
   track: string;
   trainer_name: string;
+  organizer_ar?: string;
   description_ar: string;
   description_en: string;
   cover_image: string;
@@ -146,6 +147,12 @@ export interface TrainingItem {
   seats_taken: number;
   external_registration_url: string;
   registration_status: 'open' | 'closed' | 'completed';
+  certificate_image_url?: string;
+  certificate_image_mime?: string;
+  certificate_file_name?: string;
+  certificate_uploaded_at?: string;
+  issued_certificates_count?: number;
+  active_certificates_count?: number;
 }
 
 export interface ProjectItem {
@@ -259,6 +266,9 @@ export interface CardDesign {
   president_name_ar?: string;
   president_signature_url?: string;
   president_signature_text?: string;
+  founder_label_ar?: string;
+  founder_name_ar?: string;
+  template_version?: string;
   stamp_url?: string;
   show_stamp?: number;
   stamp_position?: 'over_signature' | 'right_center' | 'right_bottom' | 'back_left';
@@ -302,7 +312,18 @@ export interface CertificateItem {
   body_text_ar?: string;
   primary_color?: string;
   accent_color?: string;
-  status: 'valid' | 'revoked';
+  certificate_image_url?: string;
+  certificate_image_mime?: string;
+  training_title_snapshot?: string;
+  training_date_snapshot?: string;
+  organizer_snapshot?: string;
+  status_reason?: string;
+  is_published?: number;
+  updated_by?: string;
+  updated_at?: string;
+  verifyUrl?: string;
+  qrDataUrl?: string;
+  status: 'valid' | 'suspended' | 'revoked';
 }
 
 export interface JoinQuestion {

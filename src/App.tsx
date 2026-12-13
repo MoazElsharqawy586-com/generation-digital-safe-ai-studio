@@ -29,6 +29,8 @@ import {
   StudentProfilePage
 } from './pages/lms/StudentPortalPages';
 import { InstructorPortalPage } from './pages/lms/InstructorPortalPage';
+import { StudentAcademyPage } from './pages/academy/StudentAcademyPage';
+import { LiveLectureRoomPage } from './pages/academy/LiveLectureRoomPage';
 
 const RouterView: React.FC = () => {
   const { currentPath } = useApp();
@@ -42,8 +44,14 @@ const RouterView: React.FC = () => {
     return <InstructorPortalPage />;
   }
 
+  const roomMatch = path.match(/^\/academy\/room\/(\d+)$/);
+  if (roomMatch) {
+    return <LiveLectureRoomPage lectureId={Number(roomMatch[1])} />;
+  }
+
   if (path === '/student-portal' || path.startsWith('/student-portal/')) {
     if (path === '/student-portal') return <StudentDashboardHome />;
+    if (path === '/student-portal/academy') return <StudentAcademyPage />;
     if (path === '/student-portal/courses' || path === '/student-portal/my-courses' || path === '/student-portal/lessons') {
       return <StudentCoursesPage />;
     }
@@ -89,7 +97,8 @@ const RouterView: React.FC = () => {
   else if (path === '/library') content = <LibraryPage />;
   else if (path === '/contact') content = <ContactPage />;
   else if (path === '/verify') content = <VerifyPage />;
-  else if (path === '/member') content = <MemberPortalPage />;
+  else if (path === '/member') content = <MemberPortalPage initialTab="card" />;
+  else if (path === '/my-certificates') content = <MemberPortalPage initialTab="certificates" />;
   else if (path === '/login') content = <LoginPage />;
 
   return (

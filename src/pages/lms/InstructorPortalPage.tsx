@@ -14,14 +14,16 @@ import {
   Trash2,
   Upload,
   Users,
+  Video,
   X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../lib/authFetch';
 import { type LmsCourse, deliveryModeLabel } from '../../lib/lmsTypes';
 import { CourseCoverVisual } from './StudentCoursesPage';
+import { InstructorLiveSection } from '../academy/InstructorLiveSection';
 
-type TabKey = 'courses' | 'curriculum' | 'exams' | 'assignments' | 'attendance' | 'trainees' | 'announcements';
+type TabKey = 'live-academy' | 'courses' | 'curriculum' | 'exams' | 'assignments' | 'attendance' | 'trainees' | 'announcements';
 
 export const InstructorPortalPage: React.FC = () => {
   const { user, logout, navigate, settings } = useApp();
@@ -191,6 +193,7 @@ export const InstructorPortalPage: React.FC = () => {
   }
 
   const navItems: Array<{ id: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'live-academy', label: 'المحاضرات المباشرة والقاعات', icon: Video },
     { id: 'courses', label: 'الدورات المسندة', icon: BookOpen },
     { id: 'curriculum', label: 'المنهج والملفات', icon: FileText },
     { id: 'exams', label: 'الاختبارات والتصحيح', icon: ClipboardCheck },
@@ -311,7 +314,9 @@ export const InstructorPortalPage: React.FC = () => {
           {notice && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-sm">{notice}</div>}
           {errMsg && <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-3 text-sm">{errMsg}</div>}
 
-          {courses.length === 0 ? (
+          {tab === 'live-academy' ? (
+            <InstructorLiveSection selectedCourseId={selectedCourseId || undefined} />
+          ) : courses.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center space-y-2">
               <BookOpen className="w-9 h-9 text-slate-400 mx-auto" />
               <h2 className="text-lg font-bold text-slate-900">لا توجد دورات مسندة إليك حالياً</h2>

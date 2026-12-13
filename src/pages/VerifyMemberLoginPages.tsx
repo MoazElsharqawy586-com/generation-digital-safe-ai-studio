@@ -239,37 +239,81 @@ export const VerifyPage: React.FC = () => {
 
         {cardRes && (
           <div className="space-y-6">
-            <div className={`p-4 rounded-xl border flex items-center gap-3 text-sm font-semibold ${cardRes.valid ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
-              <ShieldCheck className="w-5 h-5 shrink-0" />
-              <span>
-                {cardRes.valid
-                  ? !cardRes.card.expiry_date
-                    ? t(`عضوية قيادية موثقة وسارية (دائمة بدون تاريخ انتهاء) — ${cardRes.card.full_name}`, `Verified Permanent Leadership Card — ${cardRes.card.full_name}`)
-                    : t(`عضوية موثقة وسارية — ${cardRes.card.full_name}`, `Verified Active Membership — ${cardRes.card.full_name}`)
-                  : t('هذه البطاقة موقوفة أو منتهية الصلاحية', 'This membership card is suspended or expired')}
+            <div
+              className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm font-semibold ${
+                cardRes.valid
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : cardRes.isLegacy
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                {cardRes.valid ? <ShieldCheck className="w-5 h-5 shrink-0" /> : <ShieldAlert className="w-5 h-5 shrink-0" />}
+                <div>
+                  <p>
+                    {cardRes.valid
+                      ? !cardRes.card.expiry_date
+                        ? t(`عضوية قيادية موثقة وسارية (دائمة) — ${cardRes.card.full_name}`, `Verified Permanent Leadership Card — ${cardRes.card.full_name}`)
+                        : t(`عضوية موثقة وسارية — ${cardRes.card.full_name}`, `Verified Active Membership — ${cardRes.card.full_name}`)
+                      : cardRes.isLegacy
+                        ? t('نسخة كارنيه قديمة مؤرشفة — تم استبدالها بالتصميم الرسمي الجديد عند اعتماد الإدارة', 'Archived legacy card version')
+                        : t(`الوثيقة موقوفة حاليًا — ${cardRes.card.full_name}`, `Membership card suspended — ${cardRes.card.full_name}`)}
+                  </p>
+                  {cardRes.card?.suspend_reason && !cardRes.valid && (
+                    <p className="text-xs font-normal mt-0.5">سبب الإيقاف: {cardRes.card.suspend_reason}</p>
+                  )}
+                </div>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 ${
+                  cardRes.valid ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                }`}
+              >
+                الحالة: {cardRes.statusLabel || (cardRes.valid ? 'سارية' : 'موقوفة')}
               </span>
             </div>
-            <ElectronicCardView
-              member={cardRes.card}
-              design={cardRes.design}
-              logos={cardRes.logos}
-              qrDataUrl={cardRes.qrDataUrl}
-              allowDownload={cardRes.valid}
-            />
+            {!cardRes.isLegacy && (
+              <ElectronicCardView
+                member={cardRes.card}
+                design={cardRes.design}
+                logos={cardRes.logos}
+                qrDataUrl={cardRes.qrDataUrl}
+                allowDownload={cardRes.valid}
+              />
+            )}
           </div>
         )}
 
         {certRes && (
           <div className="space-y-6">
-            <div className={`p-4 rounded-xl border flex items-center gap-3 text-sm font-semibold ${certRes.valid ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}`}>
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>
-                {certRes.valid
-                  ? t(`شهادة معتمدة وصحيحة — صادرة باسم ${certRes.certificate.recipient_name}`, `Verified Valid Certificate — ${certRes.certificate.recipient_name}`)
-                  : t('هذه الشهادة ملغاة', 'This certificate has been revoked')}
+            <div
+              className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm font-semibold ${
+                certRes.valid ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="w-5 h-5 shrink-0" />
+                <div>
+                  <p>
+                    {certRes.valid
+                      ? t(`شهادة تدريبية معتمدة وسارية — صادرة باسم ${certRes.certificate.recipient_name}`, `Verified Valid Certificate — ${certRes.certificate.recipient_name}`)
+                      : t('هذه الشهادة موقوفة أو غير منشورة حاليًا', 'This certificate is currently suspended or unpublished')}
+                  </p>
+                  {certRes.certificate?.status_reason && !certRes.valid && (
+                    <p className="text-xs font-normal mt-0.5">سبب الإيقاف: {certRes.certificate.status_reason}</p>
+                  )}
+                </div>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 ${
+                  certRes.valid ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                }`}
+              >
+                الحالة: {certRes.statusLabel || (certRes.valid ? 'سارية' : 'موقوفة')}
               </span>
             </div>
-            <CertificateView cert={certRes.certificate} qrDataUrl={certRes.qrDataUrl} />
+            <CertificateView cert={certRes.certificate} qrDataUrl={certRes.qrDataUrl} compactActions={!certRes.valid} />
           </div>
         )}
       </div>
@@ -277,10 +321,15 @@ export const VerifyPage: React.FC = () => {
   );
 };
 
-export const MemberPortalPage: React.FC = () => {
+export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' }> = ({ initialTab = 'card' }) => {
   const { user, t, navigate, logout } = useApp();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<'card' | 'certificates'>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (!user) {
@@ -304,9 +353,11 @@ export const MemberPortalPage: React.FC = () => {
     );
   }
 
+  const certificates: any[] = profile?.certificates || [];
+
   return (
     <div className="bg-slate-50 min-h-screen py-10">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-8">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
         <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
@@ -330,63 +381,133 @@ export const MemberPortalPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Portal Navigation Tabs */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setTab('card')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+              tab === 'card' ? 'bg-[#071f4b] text-white border-[#071f4b]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>{t('الكارنيه الإلكتروني والملف', 'Membership Card & Profile')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('certificates')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+              tab === 'certificates' ? 'bg-[#071f4b] text-white border-[#071f4b]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <Award className="w-4 h-4" />
+            <span>{t(`شهاداتي التدريبية (${certificates.length})`, `My Training Certificates (${certificates.length})`)}</span>
+          </button>
+        </div>
+
         {loading ? (
           <div className="text-center py-12 text-slate-500">{t('جارٍ التحميل...', 'Loading...')}</div>
         ) : !profile?.member ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">{t('حسابك غير مرتبط بملف عضوية معتمد بعد', 'No active membership profile linked yet')}</h2>
-            <p className="text-sm text-slate-600">{t('إذا قدمت طلب عضوية بنفس البريد الإلكتروني، سيظهر كارنيهك الإلكتروني هنا تلقائيًا بمجرد موافقة الإدارة.', 'Once your application with this email is approved, your electronic card will appear here automatically.')}</p>
-            <button type="button" onClick={() => navigate('/join')} className="px-5 py-2.5 bg-blue-700 text-white rounded-xl text-sm font-semibold">
-              {t('تقديم أو متابعة طلب العضوية', 'Apply or Track Application')}
-            </button>
+          <div className="space-y-6">
+            {tab === 'certificates' ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 space-y-6">
+                <h2 className="text-lg font-bold text-slate-950 font-display flex items-center gap-2">
+                  <Award className="w-5 h-5 text-blue-700" />
+                  <span>{t('شهاداتي التدريبية', 'My Training Certificates')}</span>
+                </h2>
+                {certificates.length === 0 ? (
+                  <p className="text-sm text-slate-600 text-center py-8 bg-slate-50 border border-dashed border-slate-200 rounded-xl">
+                    لا توجد شهادات تدريبية معتمدة مسجلة لحسابك حتى الآن.
+                  </p>
+                ) : (
+                  <div className="space-y-8">
+                    {certificates.map((cert: any) => (
+                      <div key={cert.id} className="space-y-3 border-t border-slate-100 pt-6 first:border-t-0 first:pt-0">
+                        <CertificateView cert={cert} qrDataUrl={cert.qrDataUrl || ''} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+                <h2 className="text-lg font-bold text-slate-900">{t('حسابك غير مرتبط بملف عضوية معتمد بعد', 'No active membership profile linked yet')}</h2>
+                <p className="text-sm text-slate-600">{t('إذا قدمت طلب عضوية بنفس البريد الإلكتروني، سيظهر كارنيهك الإلكتروني هنا تلقائيًا بمجرد موافقة الإدارة.', 'Once your application with this email is approved, your electronic card will appear here automatically.')}</p>
+                <button type="button" onClick={() => navigate('/join')} className="px-5 py-2.5 bg-blue-700 text-white rounded-xl text-sm font-semibold">
+                  {t('تقديم أو متابعة طلب العضوية', 'Apply or Track Application')}
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-8">
-            {profile.cardData && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
-                <h2 className="text-lg font-bold text-slate-950 font-display">{t('الكارنيه الإلكتروني الرسمي', 'Official Electronic Membership Card')}</h2>
-                <ElectronicCardView
-                  member={{
-                    ...profile.member,
-                    card_number: profile.cardData.card.card_number,
-                    issue_date: profile.cardData.card.issue_date,
-                    expiry_date: profile.cardData.card.expiry_date,
-                    card_status: profile.cardData.card.status
-                  }}
-                  design={profile.cardData.design}
-                  logos={profile.cardData.logos}
-                  qrDataUrl={profile.cardData.qrDataUrl}
-                />
-              </div>
+            {tab === 'card' && (
+              <>
+                {profile.cardData ? (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+                    <h2 className="text-lg font-bold text-slate-950 font-display">{t('الكارنيه الإلكتروني الرسمي', 'Official Electronic Membership Card')}</h2>
+                    <ElectronicCardView
+                      member={{
+                        ...profile.member,
+                        card_number: profile.cardData.card.card_number,
+                        issue_date: profile.cardData.card.issue_date,
+                        expiry_date: profile.cardData.card.expiry_date,
+                        card_status: profile.cardData.card.status
+                      }}
+                      design={profile.cardData.design}
+                      logos={profile.cardData.logos}
+                      qrDataUrl={profile.cardData.qrDataUrl}
+                      allowDownload={profile.cardData.card.status === 'active'}
+                    />
+                  </div>
+                ) : profile.hasLegacyArchivedCard ? (
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 space-y-2 text-sm text-amber-900">
+                    <p className="font-bold">تم إيقاف عرض التصميم القديم للكارنيهات رسميًا</p>
+                    <p className="text-xs leading-relaxed">
+                      بيانات كارنيهك السابق محفوظة بالأرشيف، وسيظهر هنا الكارنيه بالتصميم الرسمي الجديد فور اعتماده وإصداره من الإدارة.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6 text-sm text-slate-600 text-center">
+                    لم يتم إصدار الكارنيه الرسمي الجديد لملفك حتى الآن.
+                  </div>
+                )}
+
+                {profile.notifications?.length > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+                    <h2 className="text-lg font-bold text-slate-950 font-display">{t('الإشعارات', 'Notifications')}</h2>
+                    {profile.notifications.map((n: any) => (
+                      <div key={n.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+                        <p className="font-semibold text-slate-900">{n.title_ar}</p>
+                        <p className="text-slate-600 text-xs mt-0.5">{n.message_ar}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
 
-            {profile.certificates?.length > 0 && (
+            {tab === 'certificates' && (
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-lg font-bold text-slate-950 font-display flex items-center gap-2">
                     <Award className="w-5 h-5 text-blue-700" />
-                    <span>{t(`شهاداتي المعتمدة (${profile.certificates.length})`, `My Verified Certificates (${profile.certificates.length})`)}</span>
+                    <span>{t(`شهاداتي التدريبية (${certificates.length})`, `My Training Certificates (${certificates.length})`)}</span>
                   </h2>
                 </div>
-                <div className="space-y-8">
-                  {profile.certificates.map((cert: any) => (
-                    <div key={cert.id} className="space-y-3 border-t border-slate-100 pt-6 first:border-t-0 first:pt-0">
-                      <CertificateView cert={cert} qrDataUrl={cert.qrDataUrl || ''} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {profile.notifications?.length > 0 && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-                <h2 className="text-lg font-bold text-slate-950 font-display">{t('الإشعارات', 'Notifications')}</h2>
-                {profile.notifications.map((n: any) => (
-                  <div key={n.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm">
-                    <p className="font-semibold text-slate-900">{n.title_ar}</p>
-                    <p className="text-slate-600 text-xs mt-0.5">{n.message_ar}</p>
+                {certificates.length === 0 ? (
+                  <div className="py-12 px-4 text-center bg-slate-50 border border-dashed border-slate-200 rounded-xl text-sm font-semibold text-slate-600">
+                    لا توجد شهادات تدريبية معتمدة مسجلة لحسابك حتى الآن.
                   </div>
-                ))}
+                ) : (
+                  <div className="space-y-8">
+                    {certificates.map((cert: any) => (
+                      <div key={cert.id} className="space-y-3 border-t border-slate-100 pt-6 first:border-t-0 first:pt-0">
+                        <CertificateView cert={cert} qrDataUrl={cert.qrDataUrl || ''} />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -395,6 +516,7 @@ export const MemberPortalPage: React.FC = () => {
     </div>
   );
 };
+
 
 export const LoginPage: React.FC = () => {
   const { t, applyAuthSession, navigate } = useApp();

@@ -1,11 +1,12 @@
 import { Router, type Response } from 'express';
 import multer from 'multer';
 import path from 'path';
+import fs from 'fs';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import ExcelJS from 'exceljs';
 import { GoogleGenAI, Type } from '@google/genai';
-import { db, generateSafeCode, generateNextMemberNumber, issueOrUpdateSingleCardForMember } from './db.ts';
+import { db, generateSafeCode, generateNextMemberNumber, issueOrUpdateSingleCardForMember, saveMediaBlob } from './db.ts';
 import {
   type AuthedRequest,
   PERMISSION_GROUPS,
@@ -22,12 +23,27 @@ import { broadcastLiveSync } from './liveSync.ts';
 const router = Router();
 router.use(requireAuth);
 
+const ALLOWED_UPLOAD_EXT_BY_MIME: Record<string, string[]> = {
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/png': ['.png'],
+  'image/webp': ['.webp'],
+  'image/gif': ['.gif'],
+  'image/svg+xml': ['.svg'],
+  'application/pdf': ['.pdf'],
+  'video/mp4': ['.mp4'],
+  'video/webm': ['.webm']
+};
+
 const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
     const folder = String((req.query.folder as string) || 'images').replace(/[^a-z0-9_-]/gi, '');
-    const allowed = ['images', 'logos', 'avatars', 'documents', 'media'];
+    const allowed = ['images', 'logos', 'avatars', 'documents', 'media', 'certificates'];
     const safeFolder = allowed.includes(folder) ? folder : 'images';
-    cb(null, path.resolve(process.cwd(), 'uploads', safeFolder));
+    const dest = path.resolve(process.cwd(), 'uploads', safeFolder);
+    if (!fs.existsSync(dest)) {
+      fs.mkdirSync(dest, { recursive: true });
+    }
+    cb(null, dest);
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
@@ -40,25 +56,21 @@ const upload = multer({
   storage,
   limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const allowedMimes = [
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'image/gif',
-      'image/svg+xml',
-      'application/pdf',
-      'video/mp4',
-      'video/webm'
-    ];
-    if (allowedMimes.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error('نوع الملف غير مدعوم'));
+    const allowedExts = ALLOWED_UPLOAD_EXT_BY_MIME[file.mimetype];
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!allowedExts) {
+      cb(new Error('نوع الملف غير مدعوم. الصيغ المسموحة: JPG، JPEG، PNG، WEBP، PDF'));
+      return;
     }
+    if (ext && !allowedExts.includes(ext)) {
+      cb(new Error('امتداد الملف لا يطابق نوعه الفعلي. يرجى التأكد من صيغة الملف'));
+      return;
+    }
+    cb(null, true);
   }
 });
 
-// Upload any image/document/video from Admin
+// Upload any image/document/video from Admin (saved to disk + persistent DB media store)
 router.post('/upload', (req: AuthedRequest, res: Response) => {
   if (!req.user?.adminRole) {
     res.status(403).json({ error: 'ممنوع' });
@@ -66,6 +78,10 @@ router.post('/upload', (req: AuthedRequest, res: Response) => {
   }
   upload.single('file')(req, res, (err) => {
     if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'حجم الملف يتجاوز الحد الأقصى المسموح به (15 ميجابايت)' });
+        return;
+      }
       res.status(400).json({ error: err.message || 'فشل رفع الملف' });
       return;
     }
@@ -75,8 +91,28 @@ router.post('/upload', (req: AuthedRequest, res: Response) => {
     }
     const folder = path.basename(path.dirname(req.file.path));
     const url = `/uploads/${folder}/${req.file.filename}`;
-    logAudit(req, 'upload_file', 'media', req.file.filename, { url, size: req.file.size });
-    res.json({ url, filename: req.file.filename, size: req.file.size, mimetype: req.file.mimetype });
+    try {
+      const buf = fs.readFileSync(req.file.path);
+      saveMediaBlob({
+        publicUrl: url,
+        folder,
+        filename: req.file.filename,
+        mimeType: req.file.mimetype || 'application/octet-stream',
+        buffer: buf
+      });
+    } catch (blobErr) {
+      console.error('Persistent media save error:', blobErr);
+      res.status(500).json({ error: 'تم الرفع على القرص لكن تعذر حفظ النسخة الدائمة للملف' });
+      return;
+    }
+    logAudit(req, 'upload_file', 'media', req.file.filename, { url, folder, size: req.file.size, mimetype: req.file.mimetype });
+    res.json({
+      url,
+      filename: req.file.filename,
+      originalName: req.file.originalname,
+      size: req.file.size,
+      mimetype: req.file.mimetype
+    });
   });
 });
 
@@ -771,6 +807,46 @@ router.get('/members/:id/logs', requirePermission('members'), (req: AuthedReques
   res.json(logs);
 });
 
+router.get('/members/:id/full', requirePermission('members'), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const member = db
+    .prepare(
+      `SELECT m.*, c.name_ar as committee_name
+       FROM members m
+       LEFT JOIN committees c ON c.id = m.committee_id
+       WHERE m.id = ?`
+    )
+    .get(id) as any;
+  if (!member) {
+    res.status(404).json({ error: 'العضو غير موجود' });
+    return;
+  }
+  const cards = db
+    .prepare('SELECT * FROM membership_cards WHERE member_id = ? ORDER BY id DESC')
+    .all(id) as any[];
+  const activeCard = cards.find((c) => c.status !== 'archived' && Number(c.card_version || 1) >= 2) || cards.find((c) => c.status !== 'archived') || null;
+  const cardHistory = db
+    .prepare('SELECT * FROM card_issuance_history WHERE member_id = ? ORDER BY id DESC LIMIT 50')
+    .all(id);
+  const certificates = db
+    .prepare(
+      `SELECT cert.*, t.title_ar as linked_training_title, t.start_date as linked_training_date, t.organizer_ar as linked_training_organizer
+       FROM certificates cert
+       LEFT JOIN trainings t ON t.id = cert.training_id
+       WHERE cert.member_id = ? OR (cert.recipient_email != '' AND lower(cert.recipient_email) = lower(?))
+       ORDER BY cert.issue_date DESC, cert.id DESC`
+    )
+    .all(id, member.email || '');
+  const trainings = db
+    .prepare('SELECT id, title_ar, organizer_ar, start_date, hours, certificate_image_url, certificate_image_mime, certificate_file_name FROM trainings ORDER BY created_at DESC')
+    .all();
+  const logs = db.prepare('SELECT * FROM member_profile_logs WHERE member_id = ? ORDER BY id DESC LIMIT 100').all(id);
+  const designs = db.prepare('SELECT * FROM card_designs ORDER BY is_default DESC, id ASC').all();
+  const cardLogos = db.prepare('SELECT * FROM card_logos WHERE is_active = 1 ORDER BY sort_order ASC, id ASC').all();
+
+  res.json({ member, activeCard, cards, cardHistory, certificates, trainings, logs, designs, cardLogos });
+});
+
 router.delete('/members/:id', requirePermission('members:delete'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM members WHERE id = ?').run(id);
@@ -843,8 +919,6 @@ router.post('/cards/issue', requirePermission('cards'), (req: AuthedRequest, res
     res.status(404).json({ error: 'العضو غير موجود' });
     return;
   }
-  const cardNumber = generateSafeCode('CARD');
-  const qrToken = crypto.randomBytes(12).toString('hex');
   const isPresident = String(member.position_title || '').includes('رئيس المبادرة') && !String(member.position_title || '').includes('نائب');
   const isPermanent = Boolean(no_expiry) || (expiry_date === '' && isPresident);
   const exp = isPermanent
@@ -852,14 +926,28 @@ router.post('/cards/issue', requirePermission('cards'), (req: AuthedRequest, res
     : expiry_date !== undefined
       ? String(expiry_date)
       : member.expires_at || (isPresident ? '' : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
-  const info = db
-    .prepare(
-      `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-       VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?)`
-    )
-    .run(member.id, cardNumber, design_id ? Number(design_id) : 1, exp, qrToken, req.user?.email || '');
-  logAudit(req, 'issue_card', 'membership_card', info.lastInsertRowid, { cardNumber, member_id, no_expiry: isPermanent });
-  res.json(db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(info.lastInsertRowid));
+
+  const issued = issueOrUpdateSingleCardForMember({
+    memberId: member.id,
+    issuedBy: req.user?.email || 'admin',
+    designId: design_id ? Number(design_id) : 1,
+    expiryDate: exp,
+    reissue: true,
+    archiveReason: 'إصدار الكارنيه الرسمي الجديد v2'
+  });
+
+  if (!issued) {
+    res.status(500).json({ error: 'تعذر إصدار الكارنيه' });
+    return;
+  }
+
+  logAudit(req, 'issue_card', 'membership_card', issued.card.id, {
+    cardNumber: issued.card.card_number,
+    member_id,
+    no_expiry: isPermanent,
+    template_version: 'official_v2'
+  });
+  res.json(issued.card);
 });
 
 router.post('/cards/issue-leadership', requirePermission('cards'), (req: AuthedRequest, res: Response) => {
@@ -937,15 +1025,20 @@ router.post('/cards/issue-leadership', requirePermission('cards'), (req: AuthedR
     member = db.prepare('SELECT * FROM members WHERE id = ?').get(member.id);
   }
 
-  const cardNumber = generateSafeCode('CARD');
-  const qrToken = crypto.randomBytes(12).toString('hex');
   const designId = b.design_id ? Number(b.design_id) : 1;
-  const cRes = db
-    .prepare(
-      `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-       VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?)`
-    )
-    .run(member.id, cardNumber, designId, expiryDate, qrToken, req.user?.email || '');
+  const issued = issueOrUpdateSingleCardForMember({
+    memberId: member.id,
+    issuedBy: req.user?.email || 'admin',
+    designId,
+    expiryDate,
+    reissue: true,
+    archiveReason: 'إصدار كارنيه قيادي رسمي v2'
+  });
+
+  if (!issued) {
+    res.status(500).json({ error: 'تعذر إصدار الكارنيه القيادي' });
+    return;
+  }
 
   const card = db
     .prepare(
@@ -955,10 +1048,10 @@ router.post('/cards/issue-leadership', requirePermission('cards'), (req: AuthedR
        LEFT JOIN committees c ON c.id = m.committee_id
        WHERE mc.id = ?`
     )
-    .get(cRes.lastInsertRowid);
+    .get(issued.card.id);
 
-  logAudit(req, 'issue_leadership_card', 'membership_card', cRes.lastInsertRowid, {
-    cardNumber,
+  logAudit(req, 'issue_leadership_card', 'membership_card', issued.card.id, {
+    cardNumber: issued.card.card_number,
     fullName,
     positionTitle,
     no_expiry: isNoExpiry
@@ -975,15 +1068,26 @@ router.patch('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res:
     return;
   }
   const b = req.body;
-  const { status, expiry_date, issue_date, card_number, design_id } = b;
+  const { status, expiry_date, issue_date, card_number, design_id, suspend_reason } = b;
+  const nextStatus = status ?? existing.status;
+  const nextSuspendReason =
+    suspend_reason !== undefined
+      ? String(suspend_reason).trim()
+      : nextStatus === 'active'
+        ? ''
+        : existing.suspend_reason || '';
+
   db.prepare(
-    'UPDATE membership_cards SET card_number = ?, issue_date = ?, status = ?, expiry_date = ?, design_id = ? WHERE id = ?'
+    `UPDATE membership_cards
+     SET card_number = ?, issue_date = ?, status = ?, expiry_date = ?, design_id = ?, suspend_reason = ?, updated_at = datetime('now')
+     WHERE id = ?`
   ).run(
     card_number !== undefined && String(card_number).trim() ? String(card_number).trim() : existing.card_number,
     issue_date !== undefined && String(issue_date).trim() ? String(issue_date).trim() : existing.issue_date,
-    status ?? existing.status,
+    nextStatus,
     expiry_date !== undefined ? String(expiry_date) : existing.expiry_date,
     design_id !== undefined ? Number(design_id) : existing.design_id,
+    nextSuspendReason,
     id
   );
 
@@ -1013,7 +1117,7 @@ router.patch('/cards/:id', requirePermission('cards'), (req: AuthedRequest, res:
     }
   }
 
-  logAudit(req, 'update', 'membership_card', id, { status, expiry_date, card_number });
+  logAudit(req, 'update', 'membership_card', id, { status: nextStatus, suspend_reason: nextSuspendReason, expiry_date, card_number });
   const updated = db
     .prepare(
       `SELECT mc.*, m.full_name, m.member_number, m.national_id_number, m.governorate, m.avatar_url, m.position_title, m.committee_id, c.name_ar as committee_name
@@ -1055,6 +1159,7 @@ router.patch('/card-designs/:id', requirePermission('cards'), (req: AuthedReques
       header_title_ar = ?, header_title_en = ?, header_subtitle_ar = ?, card_badge_ar = ?,
       side_slogan_ar = ?, verify_badge_ar = ?, vp_title_ar = ?, vp_names_ar = ?,
       president_title_ar = ?, president_name_ar = ?, president_signature_url = ?, president_signature_text = ?,
+      founder_label_ar = ?, founder_name_ar = ?, template_version = ?,
       stamp_url = ?, show_stamp = ?, stamp_position = ?, whatsapp_number = ?,
       back_title_ar = ?, back_slogan_ar = ?,
       extra_rows_json = ?, updated_at = datetime('now')
@@ -1069,24 +1174,27 @@ router.patch('/card-designs/:id', requirePermission('cards'), (req: AuthedReques
     b.orientation ?? existing.orientation,
     b.show_expiry !== undefined ? (b.show_expiry ? 1 : 0) : existing.show_expiry,
     b.footer_note_ar ?? existing.footer_note_ar,
-    b.header_title_ar ?? existing.header_title_ar ?? 'مبادرة جيل رقمي آمن',
+    b.header_title_ar ?? existing.header_title_ar ?? 'جيل رقمي آمن',
     b.header_title_en ?? existing.header_title_en ?? 'SAFE DIGITAL GENERATION',
-    b.header_subtitle_ar ?? existing.header_subtitle_ar ?? 'معًا لمستقبل رقمي آمن',
+    b.header_subtitle_ar ?? existing.header_subtitle_ar ?? 'معاً لمستقبل رقمي آمن',
     b.card_badge_ar ?? existing.card_badge_ar ?? 'كارنيه عضوية',
-    b.side_slogan_ar ?? existing.side_slogan_ar ?? 'جيل واعٍ .. مجتمع أكثر أماناً',
+    b.side_slogan_ar ?? existing.side_slogan_ar ?? 'جيل واع .. مجتمع أكثر أماناً',
     b.verify_badge_ar ?? existing.verify_badge_ar ?? 'تحقق من صحة الكارنيه',
     b.vp_title_ar ?? existing.vp_title_ar ?? 'نائب رئيس المبادرة',
-    b.vp_names_ar ?? existing.vp_names_ar ?? 'د. داليا نصار\nأ. أحمد نصار\nأ. أماني عبد الفتاح',
+    b.vp_names_ar ?? existing.vp_names_ar ?? 'أ. أحمد نصار\nأ. أماني عبد الفتاح\nد. داليا نصار',
     b.president_title_ar ?? existing.president_title_ar ?? 'رئيس المبادرة',
-    b.president_name_ar ?? existing.president_name_ar ?? 'أ. معاذ الشرقاوي',
+    b.president_name_ar ?? existing.president_name_ar ?? 'م. معاذ محمود الشرقاوي',
     b.president_signature_url ?? existing.president_signature_url ?? '',
     b.president_signature_text ?? existing.president_signature_text ?? '',
+    b.founder_label_ar ?? existing.founder_label_ar ?? 'مؤسس المبادرة',
+    b.founder_name_ar ?? existing.founder_name_ar ?? 'م / معاذ محمود الشرقاوي',
+    'official_v2',
     b.stamp_url !== undefined ? b.stamp_url : existing.stamp_url ?? '/assets/aistudio/file_000000006a4c820a8bb98e0bc0a1a48d_248264a5.png',
     b.show_stamp !== undefined ? (b.show_stamp ? 1 : 0) : existing.show_stamp ?? 0,
     b.stamp_position ?? existing.stamp_position ?? 'over_signature',
     b.whatsapp_number !== undefined ? String(b.whatsapp_number) : existing.whatsapp_number ?? '01277714301',
     b.back_title_ar ?? existing.back_title_ar ?? 'شركاء النجاح والشراكات المؤسسية',
-    b.back_slogan_ar ?? existing.back_slogan_ar ?? 'معاً ... نبني مجتمعاً رقمياً آمناً',
+    b.back_slogan_ar ?? existing.back_slogan_ar ?? 'معاً لمستقبل رقمي آمن',
     extraRowsJson,
     id
   );
@@ -1570,16 +1678,22 @@ router.get('/trainings', requirePermission('trainings'), (_req: AuthedRequest, r
 
 router.post('/trainings', requirePermission('trainings'), (req: AuthedRequest, res: Response) => {
   const b = req.body;
+  const certUrl = String(b.certificate_image_url || '').trim();
   const info = db
     .prepare(
-      `INSERT INTO trainings (title_ar, title_en, track, trainer_name, description_ar, description_en, cover_image, start_date, hours, delivery_mode, location, location_url, seats_total, external_registration_url, registration_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO trainings (
+        title_ar, title_en, track, trainer_name, organizer_ar, description_ar, description_en,
+        cover_image, start_date, hours, delivery_mode, location, location_url, seats_total,
+        external_registration_url, registration_status,
+        certificate_image_url, certificate_image_mime, certificate_file_name, certificate_uploaded_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       b.title_ar,
       b.title_en || '',
       b.track || 'cybersecurity',
       b.trainer_name || '',
+      b.organizer_ar || 'مبادرة جيل رقمي آمن',
       b.description_ar || '',
       b.description_en || '',
       b.cover_image || '',
@@ -1590,9 +1704,13 @@ router.post('/trainings', requirePermission('trainings'), (req: AuthedRequest, r
       b.location_url || '',
       Number(b.seats_total ?? 50),
       b.external_registration_url || '',
-      b.registration_status || 'open'
+      b.registration_status || 'open',
+      certUrl,
+      b.certificate_image_mime || '',
+      b.certificate_file_name || '',
+      certUrl ? new Date().toISOString() : ''
     );
-  logAudit(req, 'create', 'training', info.lastInsertRowid);
+  logAudit(req, 'create', 'training', info.lastInsertRowid, { title_ar: b.title_ar, has_certificate_template: Boolean(certUrl) });
   syncPublicSeoFiles();
   res.json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(info.lastInsertRowid));
 });
@@ -1605,15 +1723,27 @@ router.patch('/trainings/:id', requirePermission('trainings'), (req: AuthedReque
     return;
   }
   const b = req.body;
+  const nextCertUrl = b.certificate_image_url !== undefined ? String(b.certificate_image_url || '').trim() : existing.certificate_image_url || '';
+  const certUploadedAt =
+    b.certificate_image_url !== undefined && nextCertUrl !== (existing.certificate_image_url || '')
+      ? nextCertUrl
+        ? new Date().toISOString()
+        : ''
+      : existing.certificate_uploaded_at || '';
+
   db.prepare(
-    `UPDATE trainings SET title_ar = ?, title_en = ?, track = ?, trainer_name = ?, description_ar = ?, description_en = ?,
-      cover_image = ?, start_date = ?, hours = ?, delivery_mode = ?, location = ?, location_url = ?, seats_total = ?, external_registration_url = ?, registration_status = ?
+    `UPDATE trainings SET
+      title_ar = ?, title_en = ?, track = ?, trainer_name = ?, organizer_ar = ?, description_ar = ?, description_en = ?,
+      cover_image = ?, start_date = ?, hours = ?, delivery_mode = ?, location = ?, location_url = ?, seats_total = ?,
+      external_registration_url = ?, registration_status = ?,
+      certificate_image_url = ?, certificate_image_mime = ?, certificate_file_name = ?, certificate_uploaded_at = ?
      WHERE id = ?`
   ).run(
     b.title_ar ?? existing.title_ar,
     b.title_en ?? existing.title_en,
     b.track ?? existing.track,
     b.trainer_name ?? existing.trainer_name,
+    b.organizer_ar ?? existing.organizer_ar ?? 'مبادرة جيل رقمي آمن',
     b.description_ar ?? existing.description_ar,
     b.description_en ?? existing.description_en,
     b.cover_image ?? existing.cover_image,
@@ -1625,11 +1755,65 @@ router.patch('/trainings/:id', requirePermission('trainings'), (req: AuthedReque
     b.seats_total !== undefined ? Number(b.seats_total) : existing.seats_total,
     b.external_registration_url ?? existing.external_registration_url,
     b.registration_status ?? existing.registration_status,
+    nextCertUrl,
+    b.certificate_image_mime !== undefined ? String(b.certificate_image_mime || '') : existing.certificate_image_mime || '',
+    b.certificate_file_name !== undefined ? String(b.certificate_file_name || '') : existing.certificate_file_name || '',
+    certUploadedAt,
     id
   );
   logAudit(req, 'update', 'training', id);
   syncPublicSeoFiles();
   res.json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(id));
+});
+
+router.post('/trainings/:id/certificate-template', requireAnyPermission(['certificates', 'trainings']), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM trainings WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'التدريب غير موجود' });
+    return;
+  }
+  const b = req.body || {};
+  const certUrl = String(b.certificate_image_url || '').trim();
+  const certMime = String(b.certificate_image_mime || '').trim();
+  const fileName = String(b.certificate_file_name || '').trim();
+  if (!certUrl) {
+    res.status(400).json({ error: 'يرجى رفع صورة أو ملف PDF للشهادة التدريبية أولاً' });
+    return;
+  }
+  db.prepare(
+    `UPDATE trainings
+     SET certificate_image_url = ?, certificate_image_mime = ?, certificate_file_name = ?, certificate_uploaded_at = datetime('now')
+     WHERE id = ?`
+  ).run(certUrl, certMime, fileName, id);
+
+  if (b.sync_existing_certificates) {
+    db.prepare(
+      `UPDATE certificates
+       SET certificate_image_url = ?, certificate_image_mime = ?, updated_by = ?, updated_at = datetime('now')
+       WHERE training_id = ?`
+    ).run(certUrl, certMime, req.user?.email || 'admin', id);
+  }
+
+  logAudit(req, 'upload_training_certificate_template', 'training', id, {
+    certificate_image_url: certUrl,
+    certificate_image_mime: certMime,
+    sync_existing_certificates: Boolean(b.sync_existing_certificates)
+  });
+  res.json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(id));
+});
+
+router.get('/certificate-templates', requireAnyPermission(['certificates', 'trainings']), (_req: AuthedRequest, res: Response) => {
+  const rows = db
+    .prepare(
+      `SELECT t.*,
+              (SELECT COUNT(*) FROM certificates c WHERE c.training_id = t.id) as issued_certificates_count,
+              (SELECT COUNT(*) FROM certificates c WHERE c.training_id = t.id AND c.status = 'valid' AND COALESCE(c.is_published, 1) = 1) as active_certificates_count
+       FROM trainings t
+       ORDER BY t.created_at DESC`
+    )
+    .all();
+  res.json(rows);
 });
 
 router.delete('/trainings/:id', requirePermission('trainings'), (req: AuthedRequest, res: Response) => {
@@ -2155,15 +2339,19 @@ router.get('/certificates', requirePermission('certificates'), (req: AuthedReque
 router.get('/certificates/options', requirePermission('certificates'), (_req: AuthedRequest, res: Response) => {
   const members = db
     .prepare(
-      `SELECT m.id, m.member_number, m.full_name, m.email, m.governorate, m.position_title, c.name_ar as committee_name
+      `SELECT m.id, m.member_number, m.full_name, m.email, m.governorate, m.position_title, m.avatar_url, c.name_ar as committee_name
        FROM members m
        LEFT JOIN committees c ON c.id = m.committee_id
-       WHERE m.status = 'active'
+       WHERE m.status != 'archived'
        ORDER BY m.id DESC`
     )
     .all();
   const trainings = db
-    .prepare('SELECT id, title_ar, track, trainer_name, hours, start_date, registration_status FROM trainings ORDER BY created_at DESC')
+    .prepare(
+      `SELECT id, title_ar, organizer_ar, track, trainer_name, hours, start_date, registration_status,
+              certificate_image_url, certificate_image_mime, certificate_file_name, certificate_uploaded_at
+       FROM trainings ORDER BY created_at DESC`
+    )
     .all();
   const events = db
     .prepare('SELECT id, title_ar, event_type, event_date, organizer, location, status FROM events ORDER BY event_date DESC')
@@ -2386,6 +2574,14 @@ function insertSingleCertificate(params: {
   body_text_ar: string;
   primary_color: string;
   accent_color: string;
+  certificate_image_url?: string;
+  certificate_image_mime?: string;
+  training_title_snapshot?: string;
+  training_date_snapshot?: string;
+  organizer_snapshot?: string;
+  status_reason?: string;
+  is_published?: number;
+  updated_by?: string;
 }) {
   const certNumber = generateSafeCode('CERT');
   const qrToken = crypto.randomBytes(10).toString('hex');
@@ -2395,8 +2591,10 @@ function insertSingleCertificate(params: {
          certificate_number, member_id, recipient_name, recipient_email, course_title,
          issue_date, trainer_name, template_style, activity_type, training_id, event_id,
          hours_count, grade_ar, title_ar, subtitle_ar, body_text_ar, primary_color, accent_color,
+         certificate_image_url, certificate_image_mime, training_title_snapshot, training_date_snapshot, organizer_snapshot,
+         status_reason, is_published, updated_by, updated_at,
          status, qr_token
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), 'valid', ?)`
     )
     .run(
       certNumber,
@@ -2417,17 +2615,25 @@ function insertSingleCertificate(params: {
       params.body_text_ar,
       params.primary_color,
       params.accent_color,
+      params.certificate_image_url || '',
+      params.certificate_image_mime || '',
+      params.training_title_snapshot || params.course_title,
+      params.training_date_snapshot || params.issue_date,
+      params.organizer_snapshot || params.trainer_name || 'مبادرة جيل رقمي آمن',
+      params.status_reason || '',
+      params.is_published !== undefined ? Number(params.is_published) : 1,
+      params.updated_by || 'admin',
       qrToken
     );
 
-  if (params.recipient_email) {
+  if (params.recipient_email && (params.is_published === undefined || Number(params.is_published) === 1)) {
     db.prepare(
       `INSERT INTO notifications (target_email, title_ar, message_ar, ref_type, ref_id)
        VALUES (?, ?, ?, 'certificate', ?)`
     ).run(
       params.recipient_email,
-      'شهادة إلكترونية جديدة معتمدة',
-      `تم إصدار شهادة "${params.course_title}" برقم ${certNumber}. يمكنك عرضها وتحميلها من بوابة العضو.`,
+      'شهادة تدريبية جديدة معتمدة',
+      `تم إصدار شهادة "${params.course_title}" برقم ${certNumber}. يمكنك عرضها وتحميلها من صفحة شهاداتي التدريبية.`,
       certNumber
     );
   }
@@ -2435,29 +2641,143 @@ function insertSingleCertificate(params: {
   return db.prepare('SELECT * FROM certificates WHERE id = ?').get(info.lastInsertRowid) as any;
 }
 
+router.post('/certificates/issue-for-training', requirePermission('certificates'), (req: AuthedRequest, res: Response) => {
+  const b = req.body || {};
+  const trainingId = Number(b.training_id || 0);
+  if (!trainingId) {
+    res.status(400).json({ error: 'يرجى تحديد التدريب أولاً' });
+    return;
+  }
+  const training = db.prepare('SELECT * FROM trainings WHERE id = ?').get(trainingId) as any;
+  if (!training) {
+    res.status(404).json({ error: 'التدريب المحدد غير موجود' });
+    return;
+  }
+
+  const memberIds: number[] = Array.isArray(b.member_ids)
+    ? b.member_ids.map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0)
+    : [];
+  if (memberIds.length === 0) {
+    res.status(400).json({ error: 'يرجى اختيار عضو واحد على الأقل ممن اجتازوا التدريب' });
+    return;
+  }
+
+  const certImageUrl = String(b.certificate_image_url || training.certificate_image_url || '').trim();
+  const certImageMime = String(b.certificate_image_mime || training.certificate_image_mime || '').trim();
+  if (!certImageUrl) {
+    res.status(400).json({ error: 'يرجى رفع صورة أو ملف الشهادة التدريبية الرسمية أولاً قبل الإصدار' });
+    return;
+  }
+
+  // Save the uploaded file as the training's official template if it wasn't saved yet or requested
+  if (b.certificate_image_url && b.certificate_image_url !== training.certificate_image_url) {
+    db.prepare(
+      `UPDATE trainings
+       SET certificate_image_url = ?, certificate_image_mime = ?, certificate_file_name = COALESCE(NULLIF(?, ''), certificate_file_name), certificate_uploaded_at = datetime('now')
+       WHERE id = ?`
+    ).run(certImageUrl, certImageMime, String(b.certificate_file_name || ''), trainingId);
+  }
+
+  const skipExisting = b.skip_existing !== false;
+  const isPublished = b.is_published !== false ? 1 : 0;
+  const issueDate = String(b.issue_date || new Date().toISOString().slice(0, 10));
+  const created: any[] = [];
+  let skipped = 0;
+
+  for (const mId of memberIds) {
+    const m = db.prepare('SELECT id, member_number, full_name, email FROM members WHERE id = ?').get(mId) as any;
+    if (!m) continue;
+
+    if (skipExisting) {
+      const dup = db
+        .prepare("SELECT id FROM certificates WHERE training_id = ? AND member_id = ? AND status = 'valid' LIMIT 1")
+        .get(trainingId, m.id);
+      if (dup) {
+        skipped++;
+        continue;
+      }
+    }
+
+    const row = insertSingleCertificate({
+      member_id: m.id,
+      recipient_name: m.full_name,
+      recipient_email: m.email || '',
+      course_title: String(b.course_title || training.title_ar),
+      issue_date: issueDate,
+      trainer_name: String(b.trainer_name || training.trainer_name || training.organizer_ar || 'مبادرة جيل رقمي آمن'),
+      template_style: certImageUrl ? 'uploaded_image' : 'official_navy',
+      activity_type: 'training',
+      training_id: trainingId,
+      event_id: null,
+      hours_count: Number(b.hours_count ?? training.hours ?? 0),
+      grade_ar: String(b.grade_ar || ''),
+      title_ar: String(b.title_ar || 'شهادة إتمام برنامج تدريبي'),
+      subtitle_ar: '',
+      body_text_ar: '',
+      primary_color: '#062056',
+      accent_color: '#D4AF37',
+      certificate_image_url: certImageUrl,
+      certificate_image_mime: certImageMime,
+      training_title_snapshot: training.title_ar,
+      training_date_snapshot: String(b.training_date_snapshot || training.start_date || issueDate),
+      organizer_snapshot: String(b.organizer_snapshot || training.organizer_ar || 'مبادرة جيل رقمي آمن'),
+      is_published: isPublished,
+      updated_by: req.user?.email || 'admin'
+    });
+    created.push(row);
+  }
+
+  if (created.length === 0 && skipped === 0) {
+    res.status(404).json({ error: 'لم يتم العثور على الأعضاء المحددين' });
+    return;
+  }
+
+  logAudit(req, 'issue_training_certificates', 'certificate', `training:${trainingId}`, {
+    training_id: trainingId,
+    count: created.length,
+    skipped,
+    is_published: isPublished,
+    certificate_image_url: certImageUrl
+  });
+
+  res.json({ created, count: created.length, skipped });
+});
+
 router.post('/certificates', requirePermission('certificates'), (req: AuthedRequest, res: Response) => {
   const b = req.body || {};
-  const courseTitle = String(b.course_title || '').trim();
+  const trainingId = b.training_id ? Number(b.training_id) : null;
+  const linkedTraining = trainingId ? (db.prepare('SELECT * FROM trainings WHERE id = ?').get(trainingId) as any) : null;
+  const courseTitle = String(b.course_title || linkedTraining?.title_ar || '').trim();
   if (!courseTitle) {
     res.status(400).json({ error: 'اسم التدريب أو الورشة أو الدوري مطلوب لإصدار الشهادة' });
     return;
   }
 
+  const certImageUrl = String(b.certificate_image_url || linkedTraining?.certificate_image_url || '').trim();
+  const certImageMime = String(b.certificate_image_mime || linkedTraining?.certificate_image_mime || '').trim();
+
   const basePayload = {
     course_title: courseTitle,
     issue_date: String(b.issue_date || new Date().toISOString().slice(0, 10)),
-    trainer_name: String(b.trainer_name || 'إدارة التدريب والتثقيف'),
-    template_style: String(b.template_style || 'official_navy'),
+    trainer_name: String(b.trainer_name || linkedTraining?.trainer_name || linkedTraining?.organizer_ar || 'إدارة التدريب والتثقيف'),
+    template_style: certImageUrl ? 'uploaded_image' : String(b.template_style || 'official_navy'),
     activity_type: String(b.activity_type || 'training'),
-    training_id: b.training_id ? Number(b.training_id) : null,
+    training_id: trainingId,
     event_id: b.event_id ? Number(b.event_id) : null,
-    hours_count: Number(b.hours_count || 0),
+    hours_count: Number(b.hours_count ?? linkedTraining?.hours ?? 0),
     grade_ar: String(b.grade_ar || ''),
     title_ar: String(b.title_ar || 'شهادة إتمام وتقدير رسمية'),
     subtitle_ar: String(b.subtitle_ar || ''),
     body_text_ar: String(b.body_text_ar || ''),
     primary_color: String(b.primary_color || '#0A192F'),
-    accent_color: String(b.accent_color || '#06B6D4')
+    accent_color: String(b.accent_color || '#06B6D4'),
+    certificate_image_url: certImageUrl,
+    certificate_image_mime: certImageMime,
+    training_title_snapshot: linkedTraining?.title_ar || courseTitle,
+    training_date_snapshot: String(b.training_date_snapshot || linkedTraining?.start_date || b.issue_date || new Date().toISOString().slice(0, 10)),
+    organizer_snapshot: String(b.organizer_snapshot || linkedTraining?.organizer_ar || 'مبادرة جيل رقمي آمن'),
+    is_published: b.is_published !== undefined ? (b.is_published ? 1 : 0) : 1,
+    updated_by: req.user?.email || 'admin'
   };
 
   const memberIds: number[] = Array.isArray(b.member_ids)
@@ -2559,11 +2879,14 @@ router.post('/certificates/award-from-program', requirePermission('certificates'
         ? 'periodic'
         : 'workshop');
 
+  const certImageUrl = String(b.certificate_image_url || program.certificate_image_url || '').trim();
+  const certImageMime = String(b.certificate_image_mime || program.certificate_image_mime || '').trim();
+
   const basePayload = {
     course_title: String(b.course_title || program.title_ar),
     issue_date: String(b.issue_date || new Date().toISOString().slice(0, 10)),
-    trainer_name: String(b.trainer_name || program.trainer_name || program.organizer || 'إدارة التدريب والتثقيف'),
-    template_style: String(b.template_style || 'official_navy'),
+    trainer_name: String(b.trainer_name || program.trainer_name || program.organizer_ar || program.organizer || 'إدارة التدريب والتثقيف'),
+    template_style: certImageUrl ? 'uploaded_image' : String(b.template_style || 'official_navy'),
     activity_type: String(defaultActivityType),
     training_id: sourceType === 'training' ? sourceId : null,
     event_id: sourceType === 'event' ? sourceId : null,
@@ -2580,7 +2903,14 @@ router.post('/certificates/award-from-program', requirePermission('certificates'
     subtitle_ar: String(b.subtitle_ar || ''),
     body_text_ar: String(b.body_text_ar || ''),
     primary_color: String(b.primary_color || '#0A192F'),
-    accent_color: String(b.accent_color || '#06B6D4')
+    accent_color: String(b.accent_color || '#06B6D4'),
+    certificate_image_url: certImageUrl,
+    certificate_image_mime: certImageMime,
+    training_title_snapshot: program.title_ar,
+    training_date_snapshot: String(program.start_date || program.event_date || b.issue_date || new Date().toISOString().slice(0, 10)),
+    organizer_snapshot: String(program.organizer_ar || program.organizer || 'مبادرة جيل رقمي آمن'),
+    is_published: b.is_published !== undefined ? (b.is_published ? 1 : 0) : 1,
+    updated_by: req.user?.email || 'admin'
   };
 
   const created: any[] = [];
@@ -2646,11 +2976,23 @@ router.patch('/certificates/:id', requirePermission('certificates'), (req: Authe
     return;
   }
   const b = req.body;
+  const nextStatus = b.status ?? existing.status;
+  const nextReason =
+    b.status_reason !== undefined
+      ? String(b.status_reason).trim()
+      : nextStatus === 'valid'
+        ? ''
+        : existing.status_reason || '';
+
   db.prepare(
     `UPDATE certificates SET
       recipient_name = ?, recipient_email = ?, course_title = ?, issue_date = ?, trainer_name = ?,
-      status = ?, template_style = ?, activity_type = ?, hours_count = ?, grade_ar = ?,
-      title_ar = ?, subtitle_ar = ?, body_text_ar = ?, primary_color = ?, accent_color = ?
+      status = ?, status_reason = ?, is_published = ?,
+      template_style = ?, activity_type = ?, hours_count = ?, grade_ar = ?,
+      title_ar = ?, subtitle_ar = ?, body_text_ar = ?, primary_color = ?, accent_color = ?,
+      certificate_image_url = ?, certificate_image_mime = ?,
+      training_title_snapshot = ?, training_date_snapshot = ?, organizer_snapshot = ?,
+      updated_by = ?, updated_at = datetime('now')
      WHERE id = ?`
   ).run(
     b.recipient_name ?? existing.recipient_name,
@@ -2658,7 +3000,9 @@ router.patch('/certificates/:id', requirePermission('certificates'), (req: Authe
     b.course_title ?? existing.course_title,
     b.issue_date ?? existing.issue_date,
     b.trainer_name ?? existing.trainer_name,
-    b.status ?? existing.status,
+    nextStatus,
+    nextReason,
+    b.is_published !== undefined ? (b.is_published ? 1 : 0) : existing.is_published ?? 1,
     b.template_style ?? existing.template_style,
     b.activity_type ?? existing.activity_type ?? 'training',
     b.hours_count !== undefined ? Number(b.hours_count) : Number(existing.hours_count || 0),
@@ -2668,9 +3012,27 @@ router.patch('/certificates/:id', requirePermission('certificates'), (req: Authe
     b.body_text_ar ?? existing.body_text_ar ?? '',
     b.primary_color ?? existing.primary_color ?? '#0A192F',
     b.accent_color ?? existing.accent_color ?? '#06B6D4',
+    b.certificate_image_url !== undefined ? String(b.certificate_image_url || '') : existing.certificate_image_url || '',
+    b.certificate_image_mime !== undefined ? String(b.certificate_image_mime || '') : existing.certificate_image_mime || '',
+    b.training_title_snapshot ?? existing.training_title_snapshot ?? existing.course_title,
+    b.training_date_snapshot ?? existing.training_date_snapshot ?? existing.issue_date,
+    b.organizer_snapshot ?? existing.organizer_snapshot ?? 'مبادرة جيل رقمي آمن',
+    req.user?.email || 'admin',
     id
   );
-  logAudit(req, 'update', 'certificate', id, req.body);
+  const actionName =
+    nextStatus !== existing.status
+      ? nextStatus === 'suspended'
+        ? 'suspend_certificate'
+        : nextStatus === 'valid'
+          ? 'reactivate_certificate'
+          : 'update_certificate_status'
+      : b.is_published !== undefined && Number(b.is_published) !== Number(existing.is_published ?? 1)
+        ? b.is_published
+          ? 'publish_certificate'
+          : 'hide_certificate'
+        : 'update';
+  logAudit(req, actionName, 'certificate', id, req.body);
   res.json(db.prepare('SELECT * FROM certificates WHERE id = ?').get(id));
 });
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Edit3, MapPin, Plus, Save, Trash2, Upload, Users, X } from 'lucide-react';
+import { Award, Edit3, FileText, MapPin, Plus, Save, Trash2, Upload, Users, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { uploadAdminFile } from './adminHelpers';
+import { uploadAdminFile, uploadAdminFileWithMeta } from './adminHelpers';
 import { apiFetch } from '../../lib/authFetch';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 
@@ -1256,6 +1256,7 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
   const [editing, setEditing] = useState<any>(null);
   const [traineesModal, setTraineesModal] = useState<{ trainingId: number; title: string; list: any[] } | null>(null);
   const [notice, setNotice] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const [form, setForm] = useState<any>({});
 
   const flash = (msg: string) => {
@@ -1281,7 +1282,7 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
   return (
     <div className="space-y-4">
       <AdminSectionSaveBar
-        sectionName={mode === 'trainings' ? 'البرامج التدريبية' : 'المبادرات والمشروعات'}
+        sectionName={mode === 'trainings' ? 'إدارة التدريبات' : 'المبادرات والمشروعات'}
         notice={notice}
         onSave={async () => {
           await load();
@@ -1291,22 +1292,41 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
 
       <div className="flex justify-between items-center bg-white border border-slate-200 rounded-xl p-4">
         <h3 className="font-bold text-slate-900">
-          {mode === 'trainings' ? 'إدارة البرامج التدريبية' : 'إدارة المبادرات والمشروعات'} ({items.length})
+          {mode === 'trainings' ? 'إدارة التدريبات والشهادات الخاصة بها' : 'إدارة المبادرات والمشروعات'} ({items.length})
         </h3>
         <button
           type="button"
           onClick={() => {
             setEditing(null);
+            setUploadError('');
             setForm(
               mode === 'trainings'
-                ? { title_ar: '', track: 'cybersecurity', trainer_name: '', description_ar: '', cover_image: '', start_date: '', hours: 16, delivery_mode: 'hybrid', location: '', location_url: '', seats_total: 50, external_registration_url: '', registration_status: 'open' }
+                ? {
+                    title_ar: '',
+                    track: 'cybersecurity',
+                    trainer_name: '',
+                    organizer_ar: 'مبادرة جيل رقمي آمن',
+                    description_ar: '',
+                    cover_image: '',
+                    certificate_image_url: '',
+                    certificate_image_mime: '',
+                    certificate_file_name: '',
+                    start_date: '',
+                    hours: 16,
+                    delivery_mode: 'hybrid',
+                    location: '',
+                    location_url: '',
+                    seats_total: 50,
+                    external_registration_url: '',
+                    registration_status: 'open'
+                  }
                 : { title_ar: '', description_ar: '', objectives_ar: '', target_audience_ar: '', cover_image: '', cover_alt: '', share_image_url: '', logo_url: '', execution_date: '2026', attendance_mode: 'onsite', location: '', location_url: '', external_url: '', partners_text: '', results_ar: '', status: 'active', gallery: [] }
             );
             setModal(true);
           }}
           className="px-3.5 py-2 text-xs font-semibold bg-blue-700 text-white rounded-lg inline-flex items-center gap-1"
         >
-          <Plus className="w-3.5 h-3.5" /> {mode === 'trainings' ? 'إضافة دورة' : 'إضافة مشروع / مبادرة'}
+          <Plus className="w-3.5 h-3.5" /> {mode === 'trainings' ? 'إضافة تدريب جديد' : 'إضافة مشروع / مبادرة'}
         </button>
       </div>
 
@@ -1318,6 +1338,20 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
               <div className="min-w-0 flex-1">
                 <h4 className="font-bold text-sm text-slate-950 truncate">{item.title_ar}</h4>
                 <p className="text-slate-600 line-clamp-2 mt-0.5">{item.description_ar}</p>
+                {mode === 'trainings' && (
+                  <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
+                    {item.organizer_ar && <span className="text-slate-600">الجهة: {item.organizer_ar}</span>}
+                    {item.certificate_image_url ? (
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
+                        ملف شهادة التدريب مرفوع ✓
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800">
+                        لم تُرفع صورة شهادة بعد
+                      </span>
+                    )}
+                  </div>
+                )}
                 {(item.location || item.location_url) && (
                   <p className="text-[11px] text-rose-700 truncate mt-1 inline-flex items-center gap-1">
                     <MapPin className="w-3 h-3 shrink-0" /> {item.location || 'لوكيشن مضاف ✓'}
@@ -1393,7 +1427,7 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
               <input required placeholder="العنوان" value={form.title_ar || ''} onChange={(e) => setForm({ ...form, title_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               {mode === 'trainings' ? (
                 <>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <select value={form.track} onChange={(e) => setForm({ ...form, track: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg">
                       <option value="cybersecurity">الأمن السيبراني</option>
                       <option value="programming">البرمجة</option>
@@ -1406,6 +1440,7 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                       <option value="entrepreneurship">ريادة الأعمال</option>
                     </select>
                     <input placeholder="اسم المدرب" value={form.trainer_name || ''} onChange={(e) => setForm({ ...form, trainer_name: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
+                    <input placeholder="الجهة المنظمة أو المنفذة *" value={form.organizer_ar || ''} onChange={(e) => setForm({ ...form, organizer_ar: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <input type="date" value={form.start_date || ''} onChange={(e) => setForm({ ...form, start_date: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
@@ -1454,10 +1489,68 @@ export const AdminTrainingsProjectsTab: React.FC<{ mode: 'trainings' | 'projects
                     </div>
                     <input dir="ltr" placeholder="رابط الكورس / التسجيل الخارجي (Link) اختياري" value={form.external_registration_url || ''} onChange={(e) => setForm({ ...form, external_registration_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-num" />
                   </div>
-                  <textarea required rows={3} placeholder="الوصف" value={form.description_ar || ''} onChange={(e) => setForm({ ...form, description_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+                  <textarea required rows={3} placeholder="وصف التدريب وأهدافه *" value={form.description_ar || ''} onChange={(e) => setForm({ ...form, description_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+
+                  {/* Official Training Certificate Upload + Preview Before Save */}
+                  <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold text-slate-900">صورة الشهادة الرسمية للتدريب (PNG / JPG / PDF)</p>
+                      {form.certificate_image_url && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, certificate_image_url: '', certificate_image_mime: '', certificate_file_name: '' })}
+                          className="text-rose-600 font-semibold hover:underline"
+                        >
+                          إزالة الملف
+                        </button>
+                      )}
+                    </div>
+                    {uploadError && <p className="text-rose-700 font-semibold bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg">{uploadError}</p>}
+                    {form.certificate_image_url && (
+                      <div className="bg-white border border-slate-200 rounded-lg p-2 flex items-center gap-3">
+                        {form.certificate_image_mime?.includes('pdf') || /\.pdf(\?|$)/i.test(form.certificate_image_url) ? (
+                          <div className="w-16 h-12 rounded bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700 shrink-0">
+                            <FileText className="w-6 h-6" />
+                          </div>
+                        ) : (
+                          <img src={form.certificate_image_url} alt="معاينة الشهادة" className="w-24 h-16 object-contain rounded border bg-slate-50 shrink-0" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-emerald-700">ملف الشهادة جاهز للحفظ ✓</p>
+                          <p className="text-[11px] text-slate-500 truncate">{form.certificate_file_name || form.certificate_image_url}</p>
+                        </div>
+                      </div>
+                    )}
+                    <label className="flex items-center justify-center gap-2 border border-dashed border-blue-400 bg-white hover:bg-blue-50 rounded-lg py-2.5 cursor-pointer font-semibold text-blue-800">
+                      <Upload className="w-4 h-4" />
+                      <span>{form.certificate_image_url ? 'استبدال صورة / ملف الشهادة (PNG / JPG / PDF)' : 'رفع صورة / ملف الشهادة الخاصة بالتدريب'}</span>
+                      <input
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          setUploadError('');
+                          try {
+                            const res = await uploadAdminFileWithMeta(f, 'certificates');
+                            setForm({
+                              ...form,
+                              certificate_image_url: res.url,
+                              certificate_image_mime: res.mimetype,
+                              certificate_file_name: res.filename
+                            });
+                          } catch (err: any) {
+                            setUploadError(err?.message || 'فشل رفع ملف الشهادة');
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
                   <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-lg py-2 cursor-pointer">
                     <Upload className="w-4 h-4 text-blue-700" />
-                    <span>{form.cover_image ? 'تم رفع الصورة ✓' : 'رفع صورة الغلاف'}</span>
+                    <span>{form.cover_image ? 'تم رفع صورة الغلاف ✓' : 'رفع صورة الغلاف'}</span>
                     <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setForm({ ...form, cover_image: await uploadAdminFile(f, 'images') }); }} />
                   </label>
                 </>

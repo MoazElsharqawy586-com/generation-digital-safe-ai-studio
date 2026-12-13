@@ -14,7 +14,7 @@ if (!fs.existsSync(DATA_DIR)) {
 if (!fs.existsSync(BACKUPS_DIR)) {
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 }
-for (const sub of ['images', 'logos', 'avatars', 'documents', 'media']) {
+for (const sub of ['images', 'logos', 'avatars', 'documents', 'media', 'certificates']) {
   const dir = path.join(UPLOADS_DIR, sub);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -543,6 +543,19 @@ function ensureColumn(table: string, column: string, definition: string) {
 }
 
 function ensureSchemaMigrations() {
+  // Always create a verified pre-migration backup snapshot once before applying v2 upgrades
+  try {
+    const preBackupDone = db.prepare("SELECT value FROM settings WHERE key = 'backup_pre_official_card_v2_2026_12_13'").get();
+    if (!preBackupDone) {
+      const snap = createVerifiedBackupSnapshot('pre_v2_official');
+      if (snap.integrityOk) {
+        db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('backup_pre_official_card_v2_2026_12_13', ?, datetime('now'))").run(snap.filename);
+      }
+    }
+  } catch (err) {
+    console.warn('Pre-migration backup notice:', err);
+  }
+
   ensureColumn('members', 'national_id_number', "TEXT DEFAULT ''");
   ensureColumn('members', 'national_id_front_url', "TEXT DEFAULT ''");
   ensureColumn('members', 'national_id_back_url', "TEXT DEFAULT ''");
@@ -576,27 +589,30 @@ function ensureSchemaMigrations() {
   ensureColumn('leadership', 'governorate', "TEXT DEFAULT ''");
 
   // Customizable electronic card design text, leadership signatures & custom fields
-  ensureColumn('card_designs', 'header_title_ar', "TEXT DEFAULT 'مبادرة جيل رقمي آمن'");
+  ensureColumn('card_designs', 'header_title_ar', "TEXT DEFAULT 'جيل رقمي آمن'");
   ensureColumn('card_designs', 'header_title_en', "TEXT DEFAULT 'SAFE DIGITAL GENERATION'");
-  ensureColumn('card_designs', 'header_subtitle_ar', "TEXT DEFAULT 'معًا لمستقبل رقمي آمن'");
+  ensureColumn('card_designs', 'header_subtitle_ar', "TEXT DEFAULT 'معاً لمستقبل رقمي آمن'");
   ensureColumn('card_designs', 'card_badge_ar', "TEXT DEFAULT 'كارنيه عضوية'");
-  ensureColumn('card_designs', 'side_slogan_ar', "TEXT DEFAULT 'جيل واعٍ .. مجتمع أكثر أماناً'");
+  ensureColumn('card_designs', 'side_slogan_ar', "TEXT DEFAULT 'جيل واع .. مجتمع أكثر أماناً'");
   ensureColumn('card_designs', 'verify_badge_ar', "TEXT DEFAULT 'تحقق من صحة الكارنيه'");
   ensureColumn('card_designs', 'vp_title_ar', "TEXT DEFAULT 'نائب رئيس المبادرة'");
-  ensureColumn('card_designs', 'vp_names_ar', "TEXT DEFAULT 'د. داليا نصار\nأ. أحمد نصار\nأ. أماني عبد الفتاح'");
+  ensureColumn('card_designs', 'vp_names_ar', "TEXT DEFAULT 'أ. أحمد نصار\nأ. أماني عبد الفتاح\nد. داليا نصار'");
   ensureColumn('card_designs', 'president_title_ar', "TEXT DEFAULT 'رئيس المبادرة'");
-  ensureColumn('card_designs', 'president_name_ar', "TEXT DEFAULT 'أ. معاذ الشرقاوي'");
+  ensureColumn('card_designs', 'president_name_ar', "TEXT DEFAULT 'م. معاذ محمود الشرقاوي'");
   ensureColumn('card_designs', 'president_signature_url', "TEXT DEFAULT ''");
   ensureColumn('card_designs', 'president_signature_text', "TEXT DEFAULT ''");
+  ensureColumn('card_designs', 'founder_label_ar', "TEXT DEFAULT 'مؤسس المبادرة'");
+  ensureColumn('card_designs', 'founder_name_ar', "TEXT DEFAULT 'م / معاذ محمود الشرقاوي'");
+  ensureColumn('card_designs', 'template_version', "TEXT DEFAULT 'official_v2'");
   ensureColumn('card_designs', 'stamp_url', "TEXT DEFAULT '/assets/aistudio/file_000000006a4c820a8bb98e0bc0a1a48d_248264a5.png'");
   ensureColumn('card_designs', 'show_stamp', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('card_designs', 'stamp_position', "TEXT DEFAULT 'over_signature'");
   ensureColumn('card_designs', 'whatsapp_number', "TEXT DEFAULT '01277714301'");
   ensureColumn('card_designs', 'back_title_ar', "TEXT DEFAULT 'شركاء النجاح والشراكات المؤسسية'");
-  ensureColumn('card_designs', 'back_slogan_ar', "TEXT DEFAULT 'معاً ... نبني مجتمعاً رقمياً آمناً'");
+  ensureColumn('card_designs', 'back_slogan_ar', "TEXT DEFAULT 'معاً لمستقبل رقمي آمن'");
   ensureColumn('card_designs', 'extra_rows_json', "TEXT DEFAULT '[]'");
 
-  // Extended certificate fields for trainings, workshops, periodic courses & AI-crafted templates
+  // Extended certificate fields for trainings, workshops, periodic courses & uploaded official certificates
   ensureColumn('certificates', 'activity_type', "TEXT DEFAULT 'training'");
   ensureColumn('certificates', 'training_id', 'INTEGER');
   ensureColumn('certificates', 'event_id', 'INTEGER');
@@ -607,12 +623,26 @@ function ensureSchemaMigrations() {
   ensureColumn('certificates', 'body_text_ar', "TEXT DEFAULT ''");
   ensureColumn('certificates', 'primary_color', "TEXT DEFAULT '#0A192F'");
   ensureColumn('certificates', 'accent_color', "TEXT DEFAULT '#06B6D4'");
+  ensureColumn('certificates', 'certificate_image_url', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'certificate_image_mime', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'training_title_snapshot', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'training_date_snapshot', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'organizer_snapshot', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'status_reason', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'is_published', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('certificates', 'updated_by', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'updated_at', "TEXT DEFAULT ''");
 
-  // Offline/Hybrid location, Google Maps link & external link support for events, trainings & projects
+  // Offline/Hybrid location, Google Maps link, organizer & uploaded official certificate file for trainings
   ensureColumn('events', 'attendance_mode', "TEXT NOT NULL DEFAULT 'onsite'");
   ensureColumn('events', 'location_url', "TEXT DEFAULT ''");
   ensureColumn('trainings', 'location', "TEXT DEFAULT ''");
   ensureColumn('trainings', 'location_url', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'organizer_ar', "TEXT DEFAULT 'مبادرة جيل رقمي آمن'");
+  ensureColumn('trainings', 'certificate_image_url', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'certificate_image_mime', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'certificate_file_name', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'certificate_uploaded_at', "TEXT DEFAULT ''");
   ensureColumn('projects', 'attendance_mode', "TEXT NOT NULL DEFAULT 'onsite'");
   ensureColumn('projects', 'location', "TEXT DEFAULT ''");
   ensureColumn('projects', 'location_url', "TEXT DEFAULT ''");
@@ -684,6 +714,10 @@ function ensureSchemaMigrations() {
   ensureColumn('membership_cards', 'archived_at', "TEXT DEFAULT ''");
   ensureColumn('membership_cards', 'archived_by', "TEXT DEFAULT ''");
   ensureColumn('membership_cards', 'archive_reason', "TEXT DEFAULT ''");
+  ensureColumn('membership_cards', 'card_version', 'INTEGER NOT NULL DEFAULT 2');
+  ensureColumn('membership_cards', 'template_version', "TEXT NOT NULL DEFAULT 'official_v2'");
+  ensureColumn('membership_cards', 'suspend_reason', "TEXT DEFAULT ''");
+  ensureColumn('membership_cards', 'updated_at', "TEXT DEFAULT ''");
 
   ensureColumn('admins', 'committee_id', 'INTEGER');
   ensureColumn('admins', 'scope_type', "TEXT DEFAULT 'global'");
@@ -769,6 +803,57 @@ function migrateLogosAndDefaults() {
   db.prepare('UPDATE card_designs SET stamp_url = ? WHERE stamp_url IS NULL').run(OFFICIAL_STAMP_LOGO);
   db.prepare("UPDATE card_designs SET stamp_position = 'over_signature' WHERE stamp_position IS NULL").run();
   db.prepare("UPDATE card_designs SET whatsapp_number = '01277714301' WHERE whatsapp_number IS NULL").run();
+
+  // Safe one-time migration to Official Card Design v2 & founder naming update (never deletes any card or member)
+  const officialCardV2Flag = db.prepare("SELECT value FROM settings WHERE key = 'migration_official_card_v2_2026_12_13'").get();
+  if (!officialCardV2Flag) {
+    db.prepare(
+      `UPDATE card_designs
+       SET president_name_ar = 'م. معاذ محمود الشرقاوي',
+           founder_label_ar = 'مؤسس المبادرة',
+           founder_name_ar = 'م / معاذ محمود الشرقاوي',
+           header_title_ar = 'جيل رقمي آمن',
+           header_subtitle_ar = 'معاً لمستقبل رقمي آمن',
+           side_slogan_ar = 'جيل واع .. مجتمع أكثر أماناً',
+           back_slogan_ar = 'معاً لمستقبل رقمي آمن',
+           vp_names_ar = ?,
+           template_version = 'official_v2',
+           updated_at = datetime('now')
+       WHERE founder_name_ar IS NULL
+          OR trim(founder_name_ar) = ''`
+    ).run('أ. أحمد نصار\nأ. أماني عبد الفتاح\nد. داليا نصار');
+
+    // Mark any pre-existing cards prior to this migration as legacy v1 in place (preserved for history/archiving)
+    db.prepare(
+      `UPDATE membership_cards
+       SET card_version = 1, template_version = 'legacy_v1'
+       WHERE template_version = 'official_v2' AND created_at < datetime('now', '-5 seconds')`
+    ).run();
+
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('migration_official_card_v2_2026_12_13', '1', datetime('now'))").run();
+  }
+
+  // Safe migration updating م. معاذ محمود فتحي -> م. معاذ محمود الشرقاوي in card_designs
+  const sharkawyNameFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_president_sharkawy_2026_12_13'").get();
+  if (!sharkawyNameFlag) {
+    db.prepare(
+      `UPDATE card_designs
+       SET president_name_ar = CASE
+             WHEN president_name_ar LIKE '%معاذ محمود فتحي%' OR president_name_ar LIKE '%الشرقاوي%' THEN 'م. معاذ محمود الشرقاوي'
+             ELSE president_name_ar
+           END,
+           founder_name_ar = CASE
+             WHEN founder_name_ar LIKE '%معاذ محمود فتحي%' OR founder_name_ar LIKE '%الشرقاوي%' THEN 'م / معاذ محمود الشرقاوي'
+             ELSE founder_name_ar
+           END,
+           updated_at = datetime('now')
+       WHERE president_name_ar LIKE '%معاذ محمود فتحي%'
+          OR founder_name_ar LIKE '%معاذ محمود فتحي%'
+          OR president_name_ar LIKE '%الشرقاوي%'
+          OR founder_name_ar LIKE '%الشرقاوي%'`
+    ).run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('migration_president_sharkawy_2026_12_13', '1', datetime('now'))").run();
+  }
 
   // Seed initial Brand Logos manager rows if none exist
   const logoCount = (db.prepare('SELECT COUNT(*) as c FROM brand_logos').get() as { c: number }).c;
@@ -1676,15 +1761,17 @@ export function issueOrUpdateSingleCardForMember(params: {
   designId?: number | null;
   expiryDate?: string;
   reissue?: boolean;
+  archiveReason?: string;
 }): { card: any; created: boolean } | null {
   const member = db.prepare('SELECT * FROM members WHERE id = ?').get(params.memberId) as any;
   if (!member) return null;
 
+  const actor = params.issuedBy || 'admin';
   const existingCard = db
     .prepare("SELECT * FROM membership_cards WHERE member_id = ? AND status != 'archived' ORDER BY id DESC LIMIT 1")
     .get(member.id) as any;
 
-  if (existingCard && !params.reissue) {
+  if (existingCard && !params.reissue && Number(existingCard.card_version || 1) >= 2) {
     return { card: existingCard, created: false };
   }
 
@@ -1698,29 +1785,51 @@ export function issueOrUpdateSingleCardForMember(params: {
         ? ''
         : member.expires_at || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-  if (existingCard && params.reissue) {
-    const newQr = crypto.randomBytes(12).toString('hex');
-    db.prepare(
-      `UPDATE membership_cards
-       SET design_id = ?, issue_date = date('now'), expiry_date = ?, status = 'active', qr_token = ?, issued_by = ?
-       WHERE id = ?`
-    ).run(designId, exp, newQr, params.issuedBy || 'admin', existingCard.id);
-    const updated = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(existingCard.id);
-    recordCardHistory(existingCard.id, member.id, existingCard.card_number, 'reissued', 'إعادة إصدار وتحديث بيانات الكارنيه', params.issuedBy || 'admin');
-    return { card: updated, created: false };
-  }
+  const tx = db.transaction(() => {
+    const activePriorCards = db
+      .prepare("SELECT id, card_number FROM membership_cards WHERE member_id = ? AND status != 'archived'")
+      .all(member.id) as { id: number; card_number: string }[];
 
-  const cardNumber = generateSafeCode('CARD');
-  const qrToken = crypto.randomBytes(12).toString('hex');
-  const info = db
-    .prepare(
-      `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
-       VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?)`
-    )
-    .run(member.id, cardNumber, designId, exp, qrToken, params.issuedBy || 'admin');
-  const card = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(info.lastInsertRowid);
-  recordCardHistory(Number(info.lastInsertRowid), member.id, cardNumber, 'issued', 'إصدار كارنيه عضوية إلكتروني جديد', params.issuedBy || 'admin');
-  return { card, created: true };
+    if (activePriorCards.length > 0) {
+      const reason = params.archiveReason || 'إصدار النسخة الرسمية المعتمدة للكارنيه v2';
+      db.prepare(
+        `UPDATE membership_cards
+         SET status = 'archived',
+             archived_at = datetime('now'),
+             archived_by = ?,
+             archive_reason = COALESCE(NULLIF(archive_reason, ''), ?),
+             updated_at = datetime('now')
+         WHERE member_id = ? AND status != 'archived'`
+      ).run(actor, reason, member.id);
+
+      for (const oldCard of activePriorCards) {
+        recordCardHistory(oldCard.id, member.id, oldCard.card_number, 'archived', reason, actor);
+      }
+    }
+
+    const cardNumber = generateSafeCode('CARD');
+    const qrToken = crypto.randomBytes(12).toString('hex');
+    const info = db
+      .prepare(
+        `INSERT INTO membership_cards (
+          member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by,
+          card_version, template_version, updated_at
+        ) VALUES (?, ?, ?, date('now'), ?, 'active', ?, ?, 2, 'official_v2', datetime('now'))`
+      )
+      .run(member.id, cardNumber, designId, exp, qrToken, actor);
+    const card = db.prepare('SELECT * FROM membership_cards WHERE id = ?').get(info.lastInsertRowid);
+    recordCardHistory(
+      Number(info.lastInsertRowid),
+      member.id,
+      cardNumber,
+      activePriorCards.length > 0 ? 'reissued' : 'issued',
+      activePriorCards.length > 0 ? 'إصدار الكارنيه الرسمي الجديد وأرشفة الكارنيه السابق' : 'إصدار كارنيه عضوية رسمي جديد',
+      actor
+    );
+    return { card, created: true };
+  });
+
+  return tx();
 }
 
 export function saveMediaBlob(params: {

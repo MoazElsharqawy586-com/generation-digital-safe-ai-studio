@@ -1,0 +1,501 @@
+import http from 'http';
+import crypto from 'crypto';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { getFreshUserSession, SESSION_COOKIE_NAME, verifySession } from './auth.ts';
+import { db } from './db.ts';
+import {
+  checkLectureAccess,
+  finalizeAllOpenAttendanceForLecture,
+  recordLectureAttendanceJoin,
+  resolveParticipantDisplay,
+  updateLectureAttendanceProgress
+} from './academy-db.ts';
+
+export interface RoomPeerState {
+  peerId: string;
+  userId: number;
+  name: string;
+  identifier: string;
+  role: 'admin' | 'instructor' | 'trainee';
+  avatar: string;
+  micOn: boolean;
+  camOn: boolean;
+  screenSharing: boolean;
+  handRaised: boolean;
+  mutedByHost: boolean;
+  attendanceLogId: number;
+  joinedAt: number;
+  ws: WebSocket;
+}
+
+const rooms = new Map<number, Map<string, RoomPeerState>>();
+const ALLOWED_REACTIONS = new Set(['👏', '❤️', '👍', '💡', '🎉', '🔥']);
+
+function parseCookiesHeader(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function serializePeer(p: RoomPeerState) {
+  return {
+    peerId: p.peerId,
+    userId: p.userId,
+    name: p.name,
+    identifier: p.identifier,
+    role: p.role,
+    avatar: p.avatar,
+    micOn: p.micOn,
+    camOn: p.camOn,
+    screenSharing: p.screenSharing,
+    handRaised: p.handRaised,
+    mutedByHost: p.mutedByHost,
+    joinedAt: p.joinedAt
+  };
+}
+
+function sendJson(ws: WebSocket, payload: unknown): void {
+  if (ws.readyState === ws.OPEN) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // ignore closed socket race
+    }
+  }
+}
+
+function broadcastToRoom(lectureId: number, payload: unknown, excludePeerId?: string): void {
+  const room = rooms.get(lectureId);
+  if (!room) return;
+  const serialized = JSON.stringify(payload);
+  for (const [pid, peer] of room.entries()) {
+    if (excludePeerId && pid === excludePeerId) continue;
+    if (peer.ws.readyState === peer.ws.OPEN) {
+      try {
+        peer.ws.send(serialized);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function getLiveRoomParticipantCounts(): Record<number, number> {
+  const out: Record<number, number> = {};
+  for (const [lid, peers] of rooms.entries()) {
+    out[lid] = peers.size;
+  }
+  return out;
+}
+
+export function notifyRoomPolicyChanged(lectureId: number): void {
+  const lecture = db.prepare('SELECT * FROM academy_lectures WHERE id = ?').get(lectureId) as any;
+  if (!lecture) return;
+  broadcastToRoom(lectureId, {
+    type: 'room:policy',
+    permissions: {
+      allow_trainee_mic: Boolean(lecture.allow_trainee_mic),
+      allow_trainee_camera: Boolean(lecture.allow_trainee_camera),
+      allow_trainee_screenshare: Boolean(lecture.allow_trainee_screenshare),
+      allow_chat: Boolean(lecture.allow_chat),
+      allow_qa: Boolean(lecture.allow_qa)
+    },
+    status: lecture.status
+  });
+}
+
+export function notifyRoomEnded(lectureId: number, endedByName = 'المحاضر'): void {
+  finalizeAllOpenAttendanceForLecture(lectureId);
+  broadcastToRoom(lectureId, {
+    type: 'room:ended',
+    endedByName,
+    message: 'تم إنهاء المحاضرة المباشرة من قِبل المحاضر/الإدارة وتم حفظ سجل الحضور.'
+  });
+  const room = rooms.get(lectureId);
+  if (room) {
+    for (const peer of room.values()) {
+      try {
+        peer.ws.close(4000, 'Lecture ended');
+      } catch {
+        // ignore
+      }
+    }
+    rooms.delete(lectureId);
+  }
+}
+
+export function attachAcademyWebSocketServer(httpServer: http.Server): void {
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    try {
+      const host = request.headers.host || 'localhost:3000';
+      const parsedUrl = new URL(request.url || '/', `http://${host}`);
+      if (parsedUrl.pathname !== '/ws/academy-room') {
+        return;
+      }
+
+      const lectureId = Number(parsedUrl.searchParams.get('lectureId') || 0);
+      const queryToken = parsedUrl.searchParams.get('token') || '';
+      const cookies = parseCookiesHeader(request.headers.cookie);
+      const sessionToken = queryToken || cookies[SESSION_COOKIE_NAME];
+      const payload = verifySession(sessionToken);
+      const user = payload ? getFreshUserSession(payload.userId) : null;
+
+      if (!user || !lectureId) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      const access = checkLectureAccess(user, lectureId);
+      if (!access.allowed || !access.role || !access.lecture) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, { user, access, lectureId });
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (ws: WebSocket, ctx: { user: any; access: any; lectureId: number }) => {
+    const { user, access, lectureId } = ctx;
+    const role = access.role as 'admin' | 'instructor' | 'trainee';
+    const lecture = access.lecture;
+    const display = resolveParticipantDisplay(user, role, access);
+
+    if (lecture.status === 'ended' && role === 'trainee') {
+      sendJson(ws, { type: 'room:ended', message: 'انتهت هذه المحاضرة بالفعل.' });
+      ws.close(4000, 'Ended');
+      return;
+    }
+
+    // If instructor or admin joins a scheduled lecture, automatically mark it live if not already started
+    if ((role === 'instructor' || role === 'admin') && lecture.status === 'scheduled') {
+      db.prepare(
+        `UPDATE academy_lectures
+         SET status = 'live',
+             started_at = COALESCE(NULLIF(started_at, ''), datetime('now')),
+             started_by_user_id = COALESCE(started_by_user_id, ?),
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(user.userId, lectureId);
+    }
+
+    let room = rooms.get(lectureId);
+    if (!room) {
+      room = new Map<string, RoomPeerState>();
+      rooms.set(lectureId, room);
+    }
+
+    // Disconnect previous stale socket from the exact same userId in this room (prevents ghost duplicates)
+    for (const [oldPid, oldPeer] of room.entries()) {
+      if (oldPeer.userId === user.userId) {
+        room.delete(oldPid);
+        broadcastToRoom(lectureId, { type: 'peer:left', peerId: oldPid, userId: oldPeer.userId });
+        try {
+          oldPeer.ws.close(4009, 'Replaced by newer session');
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const attLog = recordLectureAttendanceJoin({
+      lectureId,
+      courseId: lecture.course_id,
+      userId: user.userId,
+      traineeId: display.traineeId,
+      participantName: display.name,
+      participantIdentifier: display.identifier,
+      participantRole: role
+    });
+
+    const peerId = `p_${user.userId}_${crypto.randomBytes(3).toString('hex')}`;
+    const peerState: RoomPeerState = {
+      peerId,
+      userId: user.userId,
+      name: display.name,
+      identifier: display.identifier,
+      role,
+      avatar: display.avatar,
+      micOn: false,
+      camOn: false,
+      screenSharing: false,
+      handRaised: false,
+      mutedByHost: false,
+      attendanceLogId: attLog.id,
+      joinedAt: Date.now(),
+      ws
+    };
+
+    room.set(peerId, peerState);
+
+    const recentMessages = db
+      .prepare('SELECT * FROM academy_lecture_messages WHERE lecture_id = ? ORDER BY id ASC LIMIT 200')
+      .all(lectureId);
+
+    const freshLecture = db.prepare('SELECT * FROM academy_lectures WHERE id = ?').get(lectureId) as any;
+
+    sendJson(ws, {
+      type: 'room:init',
+      selfPeerId: peerId,
+      attendanceLogId: attLog.id,
+      peers: Array.from(room.values()).map(serializePeer),
+      messages: recentMessages,
+      permissions: {
+        allow_trainee_mic: Boolean(freshLecture?.allow_trainee_mic),
+        allow_trainee_camera: Boolean(freshLecture?.allow_trainee_camera),
+        allow_trainee_screenshare: Boolean(freshLecture?.allow_trainee_screenshare),
+        allow_chat: Boolean(freshLecture?.allow_chat),
+        allow_qa: Boolean(freshLecture?.allow_qa)
+      },
+      lectureStatus: freshLecture?.status || lecture.status
+    });
+
+    broadcastToRoom(lectureId, { type: 'peer:joined', peer: serializePeer(peerState) }, peerId);
+
+    const heartbeatTimer = setInterval(() => {
+      try {
+        updateLectureAttendanceProgress(peerState.attendanceLogId, false);
+        sendJson(ws, { type: 'pong', ts: Date.now() });
+      } catch {
+        // ignore
+      }
+    }, 20000);
+
+    ws.on('message', (raw) => {
+      let msg: any = null;
+      try {
+        msg = JSON.parse(String(raw || '{}'));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') return;
+      const currentLecture = db.prepare('SELECT * FROM academy_lectures WHERE id = ?').get(lectureId) as any;
+      if (!currentLecture) return;
+
+      // 1. WebRTC P2P signaling relay inside room
+      if (msg.type === 'rtc:offer' || msg.type === 'rtc:answer' || msg.type === 'rtc:ice-candidate') {
+        const target = room?.get(String(msg.targetPeerId || ''));
+        if (target) {
+          sendJson(target.ws, {
+            type: msg.type,
+            fromPeerId: peerId,
+            sdp: msg.sdp,
+            candidate: msg.candidate
+          });
+        }
+        return;
+      }
+
+      // 2. Media state sync with server-side policy enforcement
+      if (msg.type === 'media:state') {
+        const wantMic = Boolean(msg.micOn);
+        const wantCam = Boolean(msg.camOn);
+        const wantScreen = Boolean(msg.screenSharing);
+
+        if (role === 'trainee') {
+          peerState.micOn = wantMic && Boolean(currentLecture.allow_trainee_mic) && !peerState.mutedByHost;
+          peerState.camOn = wantCam && Boolean(currentLecture.allow_trainee_camera);
+          peerState.screenSharing = wantScreen && Boolean(currentLecture.allow_trainee_screenshare);
+        } else {
+          peerState.micOn = wantMic;
+          peerState.camOn = wantCam;
+          peerState.screenSharing = wantScreen;
+        }
+        broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(peerState) });
+        return;
+      }
+
+      // 3. Hand raise toggle
+      if (msg.type === 'hand:toggle') {
+        peerState.handRaised = msg.handRaised !== undefined ? Boolean(msg.handRaised) : !peerState.handRaised;
+        broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(peerState) });
+        return;
+      }
+
+      // 4. Emoji reaction burst
+      if (msg.type === 'reaction:send') {
+        const emoji = String(msg.emoji || '');
+        if (!ALLOWED_REACTIONS.has(emoji)) return;
+        broadcastToRoom(lectureId, {
+          type: 'reaction:burst',
+          id: `${peerId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          peerId,
+          senderName: peerState.name,
+          emoji,
+          ts: Date.now()
+        });
+        return;
+      }
+
+      // 5. Active speaker update
+      if (msg.type === 'speaker:active') {
+        broadcastToRoom(lectureId, {
+          type: 'speaker:updated',
+          peerId,
+          name: peerState.name,
+          speaking: Boolean(msg.speaking)
+        });
+        return;
+      }
+
+      // 6. Live Chat & Q&A persisted to SQLite
+      if (msg.type === 'chat:send') {
+        const messageType = msg.messageType === 'question' ? 'question' : 'chat';
+        if (role === 'trainee') {
+          if (messageType === 'chat' && !currentLecture.allow_chat) {
+            sendJson(ws, { type: 'room:notice', error: 'المحادثة النصية مغلقة حاليًا من المحاضر' });
+            return;
+          }
+          if (messageType === 'question' && !currentLecture.allow_qa) {
+            sendJson(ws, { type: 'room:notice', error: 'إرسال الأسئلة مغلق حاليًا من المحاضر' });
+            return;
+          }
+        }
+        const body = String(msg.body || '').trim().slice(0, 1200);
+        if (!body) return;
+
+        const info = db
+          .prepare(
+            `INSERT INTO academy_lecture_messages (lecture_id, user_id, sender_name, sender_role, sender_avatar, message_type, body)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(lectureId, user.userId, peerState.name, role, peerState.avatar, messageType, body);
+
+        const saved = db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(Number(info.lastInsertRowid));
+        broadcastToRoom(lectureId, { type: 'chat:message', message: saved });
+        return;
+      }
+
+      // 7. Host-only moderation & meeting controls
+      if (role === 'instructor' || role === 'admin') {
+        if (msg.type === 'host:mute-peer') {
+          const target = room?.get(String(msg.targetPeerId || ''));
+          if (target) {
+            target.micOn = false;
+            target.mutedByHost = true;
+            broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(target) });
+            sendJson(target.ws, { type: 'host:force-mute', byName: peerState.name });
+          }
+          return;
+        }
+
+        if (msg.type === 'host:unmute-peer') {
+          const target = room?.get(String(msg.targetPeerId || ''));
+          if (target) {
+            target.mutedByHost = false;
+            broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(target) });
+            sendJson(target.ws, { type: 'room:notice', info: `سمح لك ${peerState.name} بفتح الميكروفون` });
+          }
+          return;
+        }
+
+        if (msg.type === 'host:mute-all') {
+          for (const target of room?.values() || []) {
+            if (target.peerId === peerId || target.role !== 'trainee') continue;
+            target.micOn = false;
+            target.mutedByHost = true;
+            broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(target) });
+            sendJson(target.ws, { type: 'host:force-mute', byName: peerState.name });
+          }
+          return;
+        }
+
+        if (msg.type === 'host:lower-hand') {
+          const target = room?.get(String(msg.targetPeerId || ''));
+          if (target) {
+            target.handRaised = false;
+            broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(target) });
+          }
+          return;
+        }
+
+        if (msg.type === 'host:toggle-policy') {
+          const key = String(msg.key || '');
+          const val = msg.value ? 1 : 0;
+          const allowedCols: Record<string, string> = {
+            allow_trainee_mic: 'allow_trainee_mic',
+            allow_trainee_camera: 'allow_trainee_camera',
+            allow_trainee_screenshare: 'allow_trainee_screenshare',
+            allow_chat: 'allow_chat',
+            allow_qa: 'allow_qa'
+          };
+          const col = allowedCols[key];
+          if (col) {
+            db.prepare(`UPDATE academy_lectures SET ${col} = ?, updated_at = datetime('now') WHERE id = ?`).run(val, lectureId);
+            if (col === 'allow_trainee_screenshare' && val === 0) {
+              for (const t of room?.values() || []) {
+                if (t.role === 'trainee' && t.screenSharing) {
+                  t.screenSharing = false;
+                  broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(t) });
+                  sendJson(t.ws, { type: 'host:force-stop-screen' });
+                }
+              }
+            }
+            notifyRoomPolicyChanged(lectureId);
+          }
+          return;
+        }
+
+        if (msg.type === 'qa:answer') {
+          const msgId = Number(msg.messageId || 0);
+          const answerText = String(msg.answerText || '').trim();
+          if (!msgId) return;
+          db.prepare(
+            `UPDATE academy_lecture_messages
+             SET is_answered = 1, answer_text = ?, answered_by = ?
+             WHERE id = ? AND lecture_id = ?`
+          ).run(answerText || 'تمت الإجابة أثناء المحاضرة', peerState.name, msgId, lectureId);
+          const updated = db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(msgId);
+          if (updated) {
+            broadcastToRoom(lectureId, { type: 'qa:updated', message: updated });
+          }
+          return;
+        }
+
+        if (msg.type === 'host:end-meeting') {
+          db.prepare(
+            `UPDATE academy_lectures
+             SET status = 'ended',
+                 ended_at = COALESCE(NULLIF(ended_at, ''), datetime('now')),
+                 ended_by_user_id = ?,
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          ).run(user.userId, lectureId);
+          notifyRoomEnded(lectureId, peerState.name);
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      clearInterval(heartbeatTimer);
+      updateLectureAttendanceProgress(peerState.attendanceLogId, true);
+      const currentRoom = rooms.get(lectureId);
+      if (currentRoom && currentRoom.get(peerId) === peerState) {
+        currentRoom.delete(peerId);
+        broadcastToRoom(lectureId, { type: 'peer:left', peerId, userId: peerState.userId });
+        if (currentRoom.size === 0) {
+          rooms.delete(lectureId);
+        }
+      }
+    });
+  });
+}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, Globe, LogIn, Menu, Shield, UserCheck, X } from 'lucide-react';
+import { Award, ChevronDown, Globe, LogIn, Menu, Shield, UserCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from './SafeImage';
 
@@ -27,7 +27,8 @@ export const Navbar: React.FC = () => {
       id: 'programs',
       label: t('التدريب والبرامج', 'Training'),
       items: [
-        { label: t('أكاديمية التدريب والدورات', 'Training Academy'), path: '/courses' },
+        { label: t('الأكاديمية التدريبية المباشرة', 'Live Training Academy'), path: '/student-portal/academy' },
+        { label: t('أكاديمية التدريب والدورات', 'Training Courses'), path: '/courses' },
         { label: t('بوابة المتدرب', 'Trainee Portal'), path: '/student-portal' },
         { label: t('البرامج التدريبية المباشرة', 'Training Tracks'), path: '/trainings' },
         { label: t('الأنشطة والفعاليات', 'Events & Activities'), path: '/events' },
@@ -140,15 +141,26 @@ export const Navbar: React.FC = () => {
           </button>
 
           {user ? (
-            <button
-              type="button"
-              onClick={() => handleLink(user.adminRole ? '/admin' : '/member')}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              title={user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Portal')}
-            >
-              {user.adminRole ? <Shield className="w-4 h-4 text-blue-700" /> : <UserCheck className="w-4 h-4 text-blue-700" />}
-              <span className="hidden sm:inline">{user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Portal')}</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleLink('/my-certificates')}
+                className="hidden md:inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title={t('شهاداتي التدريبية', 'My Certificates')}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>{t('شهاداتي', 'My Certs')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLink(user.adminRole ? '/admin' : '/member')}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title={user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Portal')}
+              >
+                {user.adminRole ? <Shield className="w-4 h-4 text-blue-700" /> : <UserCheck className="w-4 h-4 text-blue-700" />}
+                <span className="hidden sm:inline">{user.adminRole ? t('لوحة الإدارة', 'Admin') : t('بوابة العضو', 'Portal')}</span>
+              </button>
+            </div>
           ) : (
             <button
               type="button"
@@ -208,7 +220,8 @@ export const Navbar: React.FC = () => {
               ['/', t('الرئيسية', 'Home')],
               ['/committees', t('اللجان وفرق العمل', 'Committees')],
               ['/org-structure', t('الهيكل التنظيمي', 'Org Structure')],
-              ['/courses', t('أكاديمية التدريب', 'Academy')],
+              ['/courses', t('دليل الدورات', 'Courses')],
+              ['/student-portal/academy', t('الأكاديمية التدريبية', 'Live Academy')],
               ['/student-portal', t('بوابة المتدرب', 'Trainee Portal')],
               ['/news-and-events', t('الأخبار والفعاليات', 'News & Events')],
               ['/about', t('من نحن', 'About Us')],
@@ -220,6 +233,7 @@ export const Navbar: React.FC = () => {
               ['/library', t('المكتبة الرقمية', 'Library')],
               ['/partners', t('الشركاء', 'Partners')],
               ['/verify', t('التحقق QR', 'Verify QR')],
+              ['/my-certificates', t('شهاداتي التدريبية', 'My Certificates')],
               ['/contact', t('تواصل معنا', 'Contact')]
             ].map(([p, label]) => (
               <button

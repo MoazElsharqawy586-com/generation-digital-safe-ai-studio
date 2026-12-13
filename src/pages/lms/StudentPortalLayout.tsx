@@ -9,7 +9,8 @@ import {
   Home,
   LayoutDashboard,
   LogOut,
-  User
+  User,
+  Video
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
@@ -50,6 +51,7 @@ export const StudentPortalShell: React.FC<{
   }
 
   const navItems = [
+    { label: 'الأكاديمية التدريبية', path: '/student-portal/academy', icon: Video },
     { label: 'لوحة المتدرب', path: '/student-portal', icon: LayoutDashboard },
     { label: 'دوراتي التدريبية', path: '/student-portal/courses', icon: BookOpen },
     { label: 'الاختبارات', path: '/student-portal/exams', icon: FileCheck2 },

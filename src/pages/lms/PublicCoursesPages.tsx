@@ -18,6 +18,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { SafeImage } from '../../components/SafeImage';
 import { CourseCoverVisual } from '../../components/CourseCoverVisual';
+import { CertificateView } from '../../components/CertificateView';
 import { trackEvent } from '../../lib/analytics';
 
 const TRACK_LABELS: Record<string, string> = {
@@ -681,21 +682,17 @@ export const VerifyCertificatePage: React.FC = () => {
 
           {err && <p className="text-sm text-rose-600 font-semibold">{err}</p>}
           {data?.certificate && (
-            <div className="border border-emerald-200 bg-emerald-50/50 rounded-2xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="space-y-1.5 text-sm">
-                <p className="inline-flex items-center gap-1.5 font-bold text-emerald-800">
+            <div className="space-y-4">
+              <div className={`border rounded-2xl p-4 flex items-center justify-between gap-3 ${data.valid ? 'border-emerald-200 bg-emerald-50/70' : 'border-rose-200 bg-rose-50/70'}`}>
+                <p className={`inline-flex items-center gap-1.5 font-bold text-sm ${data.valid ? 'text-emerald-800' : 'text-rose-800'}`}>
                   <ShieldCheck className="w-5 h-5" />
-                  <span>{data.valid ? 'شهادة رسمية صالحة وموثقة ✓' : 'تم إلغاء هذه الشهادة'}</span>
+                  <span>{data.valid ? 'شهادة رسمية صالحة وموثقة ✓' : 'هذه الشهادة موقوفة أو ملغاة'}</span>
                 </p>
-                <p className="font-bold text-slate-950 text-base">{data.certificate.recipient_name}</p>
-                <p className="text-blue-800 font-semibold">{data.certificate.course_title}</p>
-                <p className="text-xs text-slate-600 font-mono-num">
-                  رقم الشهادة: {data.certificate.certificate_number} · تاريخ الإصدار: {data.certificate.issue_date}
-                </p>
+                <span className={`px-3 py-1 rounded-lg text-xs font-bold ${data.valid ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                  {data.valid ? 'سارية' : 'موقوفة'}
+                </span>
               </div>
-              {data.qrDataUrl && (
-                <img src={data.qrDataUrl} alt="QR Verification" className="w-28 h-28 rounded-xl border border-slate-200 bg-white p-1" />
-              )}
+              <CertificateView cert={data.certificate} qrDataUrl={data.qrDataUrl || ''} compactActions={!data.valid} />
             </div>
           )}
         </div>

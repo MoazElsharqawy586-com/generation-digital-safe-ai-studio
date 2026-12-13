@@ -1,18 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Calendar,
-  CalendarCheck,
-  CheckCircle2,
-  CreditCard,
+  Check,
   Download,
   FileText,
   Printer,
   QrCode,
   RotateCw,
-  Settings,
-  Tag,
-  User,
-  Users
+  User
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
@@ -51,9 +45,6 @@ interface ElectronicCardViewProps {
 const OFFICIAL_SDG_LOGO = '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
 const OFFICIAL_HEKAYET_LOGO = '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg';
 const OFFICIAL_MOSS_LOGO = '/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg';
-const OFFICIAL_STAMP_URL = '/assets/aistudio/file_000000006a4c820a8bb98e0bc0a1a48d_248264a5.png';
-const DEFAULT_UMBRELLA_NOTE =
-  'تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي';
 
 function formatCardDate(dateStr?: string): string {
   if (!dateStr) return '—';
@@ -143,7 +134,7 @@ function drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, spikes:
   ctx.fill();
 }
 
-function drawCyberBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, baseBg: string, accent: string) {
+function drawCyberBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, baseBg: string, accent: string, showPoly = false) {
   const grad = ctx.createLinearGradient(0, 0, W, H);
   grad.addColorStop(0, baseBg || '#062056');
   grad.addColorStop(0.5, '#083284');
@@ -151,41 +142,73 @@ function drawCyberBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  const glow = ctx.createRadialGradient(W * 0.78, H * 0.56, 20, W * 0.78, H * 0.56, 360);
-  glow.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
-  glow.addColorStop(0.55, 'rgba(37, 99, 235, 0.14)');
-  glow.addColorStop(1, 'rgba(4, 20, 60, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
-
-  const leftGlow = ctx.createRadialGradient(W * 0.16, H * 0.52, 20, W * 0.16, H * 0.52, 280);
-  leftGlow.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+  const leftGlow = ctx.createRadialGradient(W * 0.14, H * 0.52, 20, W * 0.14, H * 0.52, 290);
+  leftGlow.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+  leftGlow.addColorStop(0.6, 'rgba(37, 99, 235, 0.14)');
   leftGlow.addColorStop(1, 'rgba(4, 20, 60, 0)');
   ctx.fillStyle = leftGlow;
   ctx.fillRect(0, 0, W, H);
 
+  const rightGlow = ctx.createRadialGradient(W * 0.85, H * 0.52, 20, W * 0.85, H * 0.52, 320);
+  rightGlow.addColorStop(0, 'rgba(37, 99, 235, 0.22)');
+  rightGlow.addColorStop(1, 'rgba(4, 20, 60, 0)');
+  ctx.fillStyle = rightGlow;
+  ctx.fillRect(0, 0, W, H);
+
+  if (showPoly) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+    ctx.lineWidth = 1.5;
+    const polys: [number, number][][] = [
+      [
+        [0, H],
+        [0, H - 180],
+        [130, H - 155]
+      ],
+      [
+        [0, H],
+        [130, H - 155],
+        [220, H]
+      ],
+      [
+        [130, H - 155],
+        [280, H - 70],
+        [220, H]
+      ]
+    ];
+    for (const poly of polys) {
+      ctx.beginPath();
+      poly.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   ctx.save();
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
+  ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
   ctx.lineWidth = 2;
   const traces: [number, number][][] = [
     [
-      [0, 260],
-      [75, 260],
-      [115, 300],
-      [115, 420]
+      [0, 265],
+      [75, 265],
+      [115, 305],
+      [115, 425]
     ],
     [
-      [0, 320],
-      [55, 320],
-      [88, 353],
+      [0, 345],
+      [52, 345],
+      [88, 381],
       [88, 560],
-      [130, 602]
+      [125, 597]
     ],
     [
-      [0, 620],
-      [90, 620],
-      [140, 670],
-      [280, 670]
+      [0, 635],
+      [88, 635],
+      [135, 682],
+      [265, 682]
     ],
     [
       [W, 250],
@@ -199,12 +222,6 @@ function drawCyberBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, 
       [W - 105, 375],
       [W - 105, 535],
       [W - 165, 595]
-    ],
-    [
-      [W, 590],
-      [W - 90, 590],
-      [W - 135, 635],
-      [W - 270, 635]
     ]
   ];
   for (const trace of traces) {
@@ -230,7 +247,7 @@ function drawCyberBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, 
     [760, 215, 2],
     [1040, 640, 2]
   ];
-  ctx.fillStyle = 'rgba(224, 242, 254, 0.45)';
+  ctx.fillStyle = 'rgba(224, 242, 254, 0.5)';
   for (const [sx, sy, sr] of stars) {
     ctx.beginPath();
     ctx.arc(sx, sy, sr, 0, Math.PI * 2);
@@ -239,18 +256,18 @@ function drawCyberBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, 
   ctx.restore();
 }
 
-function drawGoldRibbon(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, label: string, showStars = true) {
+function drawGoldRibbon(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, label: string, showStars = true, darkText = true) {
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
   ctx.shadowBlur = 14;
   ctx.shadowOffsetY = 4;
 
   const gold = ctx.createLinearGradient(x, y, x + w, y + h);
-  gold.addColorStop(0, '#ca8a04');
-  gold.addColorStop(0.2, '#fde68a');
-  gold.addColorStop(0.5, '#f59e0b');
-  gold.addColorStop(0.8, '#fde047');
-  gold.addColorStop(1, '#b45309');
+  gold.addColorStop(0, '#b47a08');
+  gold.addColorStop(0.22, '#f9e392');
+  gold.addColorStop(0.5, '#e6aa28');
+  gold.addColorStop(0.78, '#fde68a');
+  gold.addColorStop(1, '#a16207');
 
   drawRoundedRect(ctx, x, y, w, h, h / 2);
   ctx.fillStyle = gold;
@@ -259,25 +276,25 @@ function drawGoldRibbon(ctx: CanvasRenderingContext2D, x: number, y: number, w: 
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(254, 249, 195, 0.85)';
+  ctx.strokeStyle = 'rgba(254, 249, 195, 0.88)';
   ctx.stroke();
 
   drawRoundedRect(ctx, x + 4, y + 3, w - 8, h - 6, (h - 6) / 2);
   ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(146, 64, 14, 0.35)';
+  ctx.strokeStyle = 'rgba(120, 53, 15, 0.35)';
   ctx.stroke();
 
-  ctx.fillStyle = '#081b4b';
+  ctx.fillStyle = darkText ? '#061844' : '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'rtl';
-  ctx.font = `800 ${Math.round(h * 0.54)}px Cairo, sans-serif`;
+  ctx.font = `900 ${Math.round(h * 0.52)}px Cairo, sans-serif`;
   ctx.fillText(label, x + w / 2, y + h / 2 + 1, w - 90);
 
   if (showStars) {
-    ctx.fillStyle = '#fef08a';
+    ctx.fillStyle = '#fef9c3';
     ctx.strokeStyle = '#92400e';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     drawStar(ctx, x + 28, y + h / 2, 5, h * 0.24, h * 0.1);
     ctx.stroke();
     drawStar(ctx, x + w - 28, y + h / 2, 5, h * 0.24, h * 0.1);
@@ -296,10 +313,15 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
   const [side, setSide] = useState<'front' | 'back'>('front');
   const [exporting, setExporting] = useState(false);
   const [autoQrDataUrl, setAutoQrDataUrl] = useState('');
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
   const verifyCode = member.card_number || member.member_number || '';
   const verifyPath = verifyCode ? `/verify?card=${encodeURIComponent(verifyCode)}` : '/verify';
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [member.avatar_url]);
 
   useEffect(() => {
     if (qrDataUrl) {
@@ -329,38 +351,51 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
     .filter((l) => l.is_active && (l.side === 'back' || l.side === 'both'))
     .sort((a, b) => a.sort_order - b.sort_order);
 
-  const accent = design.accent_color || '#06B6D4';
-  const frontBg = design.front_bg || '#0A192F';
-  const backBg = design.back_bg || '#0F172A';
+  const accent = design.accent_color || '#38BDF8';
+  const frontBg = design.front_bg || '#062056';
+  const backBg = design.back_bg || '#062056';
   const textColor = design.text_color || '#FFFFFF';
 
   const pickText = (val: string | null | undefined, fallback: string): string =>
-    val !== undefined && val !== null ? val.trim() : fallback;
+    val !== undefined && val !== null && val.trim() !== '' ? val.trim() : fallback;
 
-  // Customizable texts from Card Designer (preserving empty "" when intentionally deleted)
-  const headerTitleAr = pickText(design.header_title_ar, 'مبادرة جيل رقمي آمن');
+  const sanitizeFounderText = (txt: string, fallback: string) =>
+    txt.includes('معاذ محمود فتحي') ? fallback : txt;
+
+  const headerTitleAr = pickText(design.header_title_ar, 'جيل رقمي آمن');
   const headerTitleEn = pickText(design.header_title_en, 'SAFE DIGITAL GENERATION');
-  const headerSubtitleAr = pickText(design.header_subtitle_ar, 'معًا لمستقبل رقمي آمن');
+  const headerSubtitleAr = pickText(design.header_subtitle_ar, 'معاً لمستقبل رقمي آمن');
   const cardBadgeAr = pickText(design.card_badge_ar, 'كارنيه عضوية');
-  const sideSloganAr = pickText(design.side_slogan_ar, 'جيل واعٍ .. مجتمع أكثر أماناً');
+  const sideSloganAr = pickText(design.side_slogan_ar, 'جيل واع .. مجتمع أكثر أماناً');
   const verifyBadgeAr = pickText(design.verify_badge_ar, 'تحقق من صحة الكارنيه');
   const vpTitleAr = pickText(design.vp_title_ar, 'نائب رئيس المبادرة');
   const vpNamesRaw =
-    design.vp_names_ar !== undefined && design.vp_names_ar !== null
+    design.vp_names_ar && design.vp_names_ar.trim()
       ? design.vp_names_ar
-      : 'د. داليا نصار\nأ. أحمد نصار\nأ. أماني عبد الفتاح';
+      : 'أ. أحمد نصار\nأ. أماني عبد الفتاح\nد. داليا نصار';
   const vpNamesLines = vpNamesRaw
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean);
   const showVpBox = Boolean(vpTitleAr || vpNamesLines.length > 0);
   const presidentTitleAr = pickText(design.president_title_ar, 'رئيس المبادرة');
-  const presidentNameAr = pickText(design.president_name_ar, 'أ. معاذ الشرقاوي');
-  const presidentSignatureUrl = design.president_signature_url?.trim() || '';
-  const presidentSignatureText = design.president_signature_text?.trim() || '';
-  const showPresidentBox = Boolean(
-    presidentTitleAr || presidentNameAr || presidentSignatureUrl || presidentSignatureText
+  const presidentNameAr = sanitizeFounderText(
+    pickText(design.president_name_ar, 'م. معاذ محمود الشرقاوي'),
+    'م. معاذ محمود الشرقاوي'
   );
+  const presidentSignatureUrl = design.president_signature_url?.trim() || '';
+  const presidentSignatureText = sanitizeFounderText(
+    design.president_signature_text?.trim() || '',
+    'م. معاذ محمود الشرقاوي'
+  );
+  const showPresidentBox = Boolean(presidentTitleAr || presidentNameAr || presidentSignatureUrl);
+
+  const founderLabelAr = pickText(design.founder_label_ar, 'مؤسس المبادرة');
+  const founderNameAr = sanitizeFounderText(
+    pickText(design.founder_name_ar, 'م / معاذ محمود الشرقاوي'),
+    'م / معاذ محمود الشرقاوي'
+  );
+
   const stampUrl = design.stamp_url?.trim() || '';
   const showStamp = Boolean(design.show_stamp) && Boolean(stampUrl);
   const stampPosition = (design.stamp_position || 'over_signature') as
@@ -369,35 +404,49 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
     | 'right_bottom'
     | 'back_left';
   const backTitleAr = pickText(design.back_title_ar, 'شركاء النجاح والشراكات المؤسسية');
-  const backSloganAr = pickText(design.back_slogan_ar, 'معاً ... نبني مجتمعاً رقمياً آمناً');
+  const backSloganAr = pickText(design.back_slogan_ar, 'معاً لمستقبل رقمي آمن');
   const extraRows = parseExtraRows(design.extra_rows_json);
 
-  const centerFrontLogo =
-    frontLogos.find((l) => l.name.trim() === 'شعار مبادرة جيل رقمي آمن') ||
-    frontLogos.find((l) => l.id === 1) ||
-    frontLogos.find((l) => l.logo_url.includes('1789831319399')) ||
-    null;
-  const centerBackLogo =
-    backLogosRaw.find((l) => l.name.trim() === 'شعار مبادرة جيل رقمي آمن') ||
-    backLogosRaw.find((l) => l.id === 1) ||
-    backLogosRaw.find((l) => l.logo_url.includes('1789831319399')) ||
-    centerFrontLogo;
-  const centerInitiativeLogo = centerFrontLogo?.logo_url || '';
-  const backCenterInitiativeLogo = centerBackLogo?.logo_url || '';
-  const displaySealLogos = frontLogos.filter((l) => l.id !== centerFrontLogo?.id);
-  const displayBackLogos = backLogosRaw;
+  // Resolve primary emblems for Header & Emblem
+  const sdgLogoUrl =
+    frontLogos.find((l) => l.name.includes('جيل رقمي') || l.logo_url.includes('1789831319399'))?.logo_url ||
+    OFFICIAL_SDG_LOGO;
+  const mossLogoUrl =
+    frontLogos.find((l) => l.name.includes('التضامن') || l.logo_url.includes('1792797530698'))?.logo_url ||
+    OFFICIAL_MOSS_LOGO;
+  const hekayetLogoUrl =
+    frontLogos.find((l) => l.name.includes('حكاية') || l.logo_url.includes('1790438684231'))?.logo_url ||
+    OFFICIAL_HEKAYET_LOGO;
 
-  const rawFooterNote = design.footer_note_ar;
-  const trimmedFooterNote =
-    rawFooterNote !== undefined && rawFooterNote !== null ? rawFooterNote.trim() : DEFAULT_UMBRELLA_NOTE;
-  const isDefaultUmbrella =
-    trimmedFooterNote === DEFAULT_UMBRELLA_NOTE ||
-    (trimmedFooterNote.includes('حكاية وطن') &&
-      trimmedFooterNote.includes('1279') &&
-      trimmedFooterNote.includes('المشهر برقم 1279'));
+  // Extra custom front partner logos (beyond the core 3)
+  const extraFrontLogos = frontLogos.filter(
+    (l) =>
+      !l.logo_url.includes('1789831319399') &&
+      !l.logo_url.includes('1792797530698') &&
+      !l.logo_url.includes('1790438684231')
+  );
+
+  // Back showcase logos: ensure MOSS -> Hekayet Watan -> SDG order in the 3 white square tiles + any added back logos
+  const orderedBackLogos: { id: string | number; name: string; logo_url: string }[] = (() => {
+    const baseThree = [
+      { id: 'moss', name: 'وزارة التضامن الاجتماعي', logo_url: mossLogoUrl },
+      { id: 'hekayet', name: 'حكاية وطن', logo_url: hekayetLogoUrl },
+      { id: 'sdg', name: 'مبادرة جيل رقمي آمن', logo_url: sdgLogoUrl }
+    ];
+    const extras = backLogosRaw.filter(
+      (l) =>
+        !l.logo_url.includes('1789831319399') &&
+        !l.logo_url.includes('1792797530698') &&
+        !l.logo_url.includes('1790438684231')
+    );
+    return [...baseThree, ...extras];
+  })();
 
   const formattedPosition =
-    member.position_title && member.governorate && member.position_title.includes('محافظة') && !member.position_title.includes(member.governorate)
+    member.position_title &&
+    member.governorate &&
+    member.position_title.includes('محافظة') &&
+    !member.position_title.includes(member.governorate)
       ? `${member.position_title} — ${member.governorate}`
       : member.position_title || 'عضو';
 
@@ -406,26 +455,21 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
   const hasExpiryDate = Boolean(member.expiry_date && member.expiry_date !== 'permanent' && member.expiry_date !== 'none');
 
   const memberRows = [
-    { label: 'الاسم:', value: member.full_name, icon: User, mono: false },
-    ...(member.national_id_number
-      ? [{ label: 'الرقم القومي:', value: member.national_id_number, icon: Tag, mono: true }]
-      : []),
-    { label: 'رقم العضوية:', value: member.member_number || member.card_number, icon: CreditCard, mono: true },
+    { label: 'الاسم:', value: member.full_name, mono: false },
+    { label: 'رقم العضوية:', value: member.member_number || member.card_number, mono: true },
     {
       label: 'اللجنة:',
       value: member.committee_name || (isPresidentMember ? 'القيادة العليا' : 'عام'),
-      icon: Settings,
       mono: false
     },
-    { label: 'المنصب:', value: formattedPosition, icon: Users, mono: false },
-    { label: 'تاريخ الإصدار:', value: formatCardDate(member.issue_date), icon: Calendar, mono: true },
+    { label: 'المنصب:', value: formattedPosition, mono: false },
+    { label: 'تاريخ الإصدار:', value: formatCardDate(member.issue_date), mono: true },
     ...(design.show_expiry && hasExpiryDate
-      ? [{ label: 'تاريخ الانتهاء:', value: formatCardDate(member.expiry_date), icon: CalendarCheck, mono: true }]
+      ? [{ label: 'تاريخ الانتهاء:', value: formatCardDate(member.expiry_date), mono: true }]
       : []),
     ...extraRows.map((r) => ({
       label: r.label ? (r.label.endsWith(':') ? r.label : `${r.label}:`) : 'بيان:',
       value: r.value,
-      icon: Tag,
       mono: false
     }))
   ];
@@ -433,7 +477,10 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
   const sideSloganLines = !sideSloganAr
     ? []
     : sideSloganAr.includes('..')
-      ? sideSloganAr.split('..').map((part, idx, arr) => (idx < arr.length - 1 ? `${part.trim()} ..` : part.trim())).filter(Boolean)
+      ? sideSloganAr
+          .split('..')
+          .map((part, idx, arr) => (idx < arr.length - 1 ? `${part.trim()} ..` : part.trim()))
+          .filter(Boolean)
       : [sideSloganAr];
 
   const renderCardCanvasDataUrl = async (targetSide: 'front' | 'back'): Promise<string | null> => {
@@ -451,37 +498,37 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
     if (!ctx) return null;
     ctx.scale(DPI_SCALE, DPI_SCALE);
 
-    drawCyberBackdrop(ctx, W, H, targetSide === 'front' ? frontBg : backBg, accent);
+    drawCyberBackdrop(ctx, W, H, targetSide === 'front' ? frontBg : backBg, accent, targetSide === 'back');
 
     if (targetSide === 'front') {
-      // 1. Top Curved White/Silver Header Band (full coverage behind all header text)
+      // 1. Top Curved White/Pearl Header Band
       ctx.save();
-      const headerGrad = ctx.createLinearGradient(0, 0, 0, 192);
+      const headerGrad = ctx.createLinearGradient(0, 0, 0, 178);
       headerGrad.addColorStop(0, '#ffffff');
-      headerGrad.addColorStop(0.8, '#f8fafc');
-      headerGrad.addColorStop(1, '#e0f2fe');
+      headerGrad.addColorStop(0.82, '#f8fafc');
+      headerGrad.addColorStop(1, '#e2e8f0');
 
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(W, 0);
-      ctx.lineTo(W, 156);
-      ctx.bezierCurveTo(W * 0.72, 192, W * 0.28, 192, 0, 156);
+      ctx.lineTo(W, 148);
+      ctx.bezierCurveTo(W * 0.72, 184, W * 0.28, 184, 0, 148);
       ctx.closePath();
       ctx.fillStyle = headerGrad;
       ctx.fill();
 
       ctx.beginPath();
-      ctx.moveTo(0, 156);
-      ctx.bezierCurveTo(W * 0.28, 192, W * 0.72, 192, W, 156);
+      ctx.moveTo(0, 148);
+      ctx.bezierCurveTo(W * 0.28, 184, W * 0.72, 184, W, 148);
       ctx.lineWidth = 6;
-      ctx.strokeStyle = '#1d4ed8';
+      ctx.strokeStyle = '#1e40af';
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(0, 162);
-      ctx.bezierCurveTo(W * 0.28, 198, W * 0.72, 198, W, 162);
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#f59e0b';
+      ctx.moveTo(0, 154);
+      ctx.bezierCurveTo(W * 0.28, 190, W * 0.72, 190, W, 154);
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#d97706';
       ctx.stroke();
       ctx.restore();
 
@@ -491,277 +538,287 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
         exportQrUrl = await QRCode.toDataURL(`${origin}${verifyPath}`, { width: 240, margin: 1 }).catch(() => '');
       }
 
-      const [sdgImg, avatarImg, qrImg, sigImg, stampImg, ...sealImgs] = await Promise.all([
-        loadImg(centerInitiativeLogo),
+      const [sdgImg, mossImg, hekayetImg, avatarImg, qrImg, sigImg, stampImg, ...extraImgs] = await Promise.all([
+        loadImg(sdgLogoUrl),
+        loadImg(mossLogoUrl),
+        loadImg(hekayetLogoUrl),
         loadImg(member.avatar_url || ''),
         loadImg(exportQrUrl),
         loadImg(presidentSignatureUrl),
         loadImg(showStamp ? stampUrl : ''),
-        ...displaySealLogos.map((l) => loadImg(l.logo_url))
+        ...extraFrontLogos.map((l) => loadImg(l.logo_url))
       ]);
 
-      // Header Right Block: Umbrella Text
-      if (isDefaultUmbrella || trimmedFooterNote) {
-        ctx.save();
-        ctx.fillStyle = '#081b4b';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.direction = 'rtl';
-        const rightCenterX = W - 185;
-        if (isDefaultUmbrella) {
-          ctx.font = '800 17px Cairo, sans-serif';
-          ctx.fillText('تحت مظلة', rightCenterX, 24);
-          ctx.font = '700 14px Cairo, sans-serif';
-          ctx.fillText('الاتحاد النوعي للجمعيات', rightCenterX, 44);
-          ctx.fillText('العاملة في مجال التنمية المجتمعية', rightCenterX, 64);
-          ctx.font = '800 22px Cairo, sans-serif';
-          ctx.fillText('(حكاية وطن)', rightCenterX, 91);
-          ctx.font = '700 14px Cairo, sans-serif';
-          ctx.fillText('المشهر برقم 1279 لسنة 2025', rightCenterX, 116);
-          ctx.fillText('بوزارة التضامن الاجتماعي', rightCenterX, 136);
-        } else {
-          ctx.font = '700 15px Cairo, sans-serif';
-          const words = trimmedFooterNote.split(/\s+/);
-          const lines: string[] = [];
-          let line = '';
-          for (const w of words) {
-            const test = line ? `${line} ${w}` : w;
-            if (test.length > 28) {
-              lines.push(line);
-              line = w;
-            } else {
-              line = test;
-            }
-          }
-          if (line) lines.push(line);
-          lines.slice(0, 5).forEach((ln, idx) => {
-            ctx.fillText(ln, rightCenterX, 34 + idx * 24, 330);
-          });
-        }
-        ctx.restore();
-      }
-
-      // Header Center Block: Initiative Emblem + Brand Lockup
-      ctx.save();
-      if (sdgImg) {
+      // Header RIGHT Side (RTL): MOSS + Hekayet Watan Seals (near x=1000..1160)
+      const drawCircularHeaderSeal = (img: HTMLImageElement | null, cx: number, cy: number, r: number) => {
+        if (!img) return;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(695, 78, 52, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.stroke();
         ctx.clip();
-        drawImageContain(ctx, sdgImg, 645, 28, 100, 100);
+        drawImageContain(ctx, img, cx - r + 4, cy - r + 4, (r - 4) * 2, (r - 4) * 2);
         ctx.restore();
-      }
-      const titleCenterX = sdgImg ? 515 : 585;
+      };
+
+      drawCircularHeaderSeal(hekayetImg, W - 90, 78, 46);
+      drawCircularHeaderSeal(mossImg, W - 198, 78, 46);
+      extraImgs.forEach((img, idx) => {
+        drawCircularHeaderSeal(img, W - 296 - idx * 82, 78, 36);
+      });
+
+      // Header LEFT Side: SDG Circular Seal
+      drawCircularHeaderSeal(sdgImg, 92, 78, 46);
+
+      // Header CENTER: Gold Title + Gold En Title + Dark Navy Subtitle
+      ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (headerTitleAr) {
         ctx.direction = 'rtl';
-        ctx.fillStyle = '#081b4b';
-        ctx.font = '800 33px Cairo, sans-serif';
-        ctx.fillText(headerTitleAr, titleCenterX, 48, 280);
+        const titleGoldGrad = ctx.createLinearGradient(450, 26, 750, 74);
+        titleGoldGrad.addColorStop(0, '#92400e');
+        titleGoldGrad.addColorStop(0.5, '#ca8a04');
+        titleGoldGrad.addColorStop(1, '#a16207');
+        ctx.fillStyle = titleGoldGrad;
+        ctx.font = '900 38px Cairo, sans-serif';
+        ctx.fillText(headerTitleAr, W / 2, 48, 360);
       }
-
       if (headerTitleEn) {
         ctx.direction = 'ltr';
-        ctx.fillStyle = '#0284c7';
+        ctx.fillStyle = '#b45309';
         ctx.font = '800 18px Cairo, sans-serif';
-        ctx.fillText(headerTitleEn, titleCenterX, 84, 280);
+        ctx.fillText(headerTitleEn, W / 2, 88, 360);
       }
-
       if (headerSubtitleAr) {
         ctx.direction = 'rtl';
-        ctx.fillStyle = '#1e293b';
-        ctx.font = '700 16px Cairo, sans-serif';
-        ctx.fillText(headerSubtitleAr, titleCenterX, 116, 280);
+        ctx.fillStyle = '#061a44';
+        ctx.font = '800 18px Cairo, sans-serif';
+        ctx.fillText(headerSubtitleAr, W / 2, 120, 360);
       }
       ctx.restore();
 
-      // Header Left Block: Institutional & Admin-Added Seals (wraps cleanly for any count)
-      const sealCount = displaySealLogos.length;
-      const sealPerRow = sealCount <= 4 ? Math.max(1, sealCount) : Math.ceil(sealCount / 2);
-      const sealRows = sealCount === 0 ? 0 : Math.ceil(sealCount / sealPerRow);
-      const sealSize = sealRows <= 1 ? (sealCount <= 2 ? 96 : sealCount === 3 ? 80 : 62) : Math.min(54, Math.floor(310 / sealPerRow) - 6);
-      const sealGap = sealRows <= 1 ? (sealCount <= 2 ? 16 : 10) : 8;
-      sealImgs.forEach((img, idx) => {
-        const logoMeta = displaySealLogos[idx];
-        const sizeScale = Math.min(1.12, Math.max(0.82, (logoMeta?.width_px || 42) / 42));
-        const dSize = Math.round(sealSize * sizeScale);
-        const rIdx = Math.floor(idx / sealPerRow);
-        const cIdx = idx % sealPerRow;
-        const sx = 28 + cIdx * (sealSize + sealGap);
-        const sy = (sealRows <= 1 ? 22 : 14) + rIdx * (sealSize + 6) + Math.round((sealSize - dSize) / 2);
-        ctx.save();
+      // 2. Centered Metallic Gold Ribbon: كارنيه عضوية
+      if (cardBadgeAr) {
+        drawGoldRibbon(ctx, 378, 178, 444, 48, cardBadgeAr, true, true);
+      }
+
+      // 3. RIGHT COLUMN (x = 948..1164): Portrait -> President Signature Box -> QR -> Verify Pill
+      const px = 964;
+      const py = 208;
+      const pw = 188;
+      const ph = 186;
+
+      ctx.save();
+      drawRoundedRect(ctx, px, py, pw, ph, 16);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.stroke();
+      ctx.clip();
+      if (avatarImg) {
+        drawImageCover(ctx, avatarImg, px + 4, py + 4, pw - 8, ph - 8);
+      } else {
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(px, py, pw, ph);
+        ctx.fillStyle = '#94a3b8';
         ctx.beginPath();
-        ctx.arc(sx + dSize / 2, sy + dSize / 2, dSize / 2, 0, Math.PI * 2);
+        ctx.arc(px + pw / 2, py + ph * 0.36, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px + pw / 2, py + ph * 0.92, 58, Math.PI, 0, false);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(100,116,139,0.85)';
+        drawRoundedRect(ctx, px + 40, py + ph - 40, pw - 80, 28, 14);
+        ctx.fill();
         ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'rtl';
+        ctx.font = '800 15px Cairo, sans-serif';
+        ctx.fillText('صورة العضو', px + pw / 2, py + ph - 25);
+      }
+      ctx.restore();
+
+      // Cream/white President Name Box right below Photo
+      const presBoxX = 944;
+      const presBoxY = 402;
+      const presBoxW = 228;
+      const presBoxH = 104;
+      if (showPresidentBox) {
+        ctx.save();
+        drawRoundedRect(ctx, presBoxX, presBoxY, presBoxW, presBoxH, 14);
+        ctx.fillStyle = '#faf8f2';
         ctx.fill();
         ctx.lineWidth = 2.5;
-        ctx.strokeStyle = '#cbd5e1';
+        ctx.strokeStyle = '#d4af37';
         ctx.stroke();
-        ctx.clip();
-        if (img) drawImageContain(ctx, img, sx + 5, sy + 5, dSize - 10, dSize - 10);
-        ctx.restore();
-      });
 
-      // 2. Gold Membership Ribbon
-      if (cardBadgeAr) {
-        drawGoldRibbon(ctx, 375, 184, 450, 52, cardBadgeAr, true);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'rtl';
+        if (presidentTitleAr) {
+          ctx.fillStyle = '#062056';
+          ctx.font = '800 17px Cairo, sans-serif';
+          ctx.fillText(`${presidentTitleAr} /`, presBoxX + presBoxW / 2, presBoxY + 26, presBoxW - 16);
+        }
+
+        if (sigImg) {
+          drawImageContain(ctx, sigImg, presBoxX + 24, presBoxY + 42, presBoxW - 48, 36);
+        }
+        if (presidentNameAr) {
+          ctx.fillStyle = '#062056';
+          ctx.font = '800 19px Cairo, sans-serif';
+          ctx.fillText(presidentNameAr, presBoxX + presBoxW / 2, sigImg ? presBoxY + 86 : presBoxY + 58, presBoxW - 14);
+        }
+        if (!sigImg && (presidentSignatureText || presidentNameAr)) {
+          ctx.beginPath();
+          ctx.moveTo(presBoxX + 42, presBoxY + 84);
+          ctx.bezierCurveTo(presBoxX + 95, presBoxY + 76, presBoxX + 145, presBoxY + 88, presBoxX + presBoxW - 38, presBoxY + 78);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#1d4ed8';
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
-      // 3. Right Column: Official Stamp (when placed on right) or Initiative Emblem + Slogan (Shield & WhatsApp removed)
+      if (showStamp && stampImg && stampPosition === 'over_signature') {
+        const scxS = 955;
+        const scyS = 398;
+        const sRad = 48;
+        ctx.save();
+        ctx.translate(scxS, scyS);
+        ctx.rotate(-0.18);
+        ctx.beginPath();
+        ctx.arc(0, 0, sRad, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#1e3a8a';
+        ctx.stroke();
+        ctx.clip();
+        drawImageContain(ctx, stampImg, -sRad + 3, -sRad + 3, (sRad - 3) * 2, (sRad - 3) * 2);
+        ctx.restore();
+      }
+
+      // QR Frame below President Box
+      const qSize = 114;
+      const qx = presBoxX + (presBoxW - qSize) / 2;
+      const qy = 516;
       ctx.save();
-      const scx = 1048;
-
-      if (showStamp && stampImg && stampPosition === 'right_center') {
-        const stampR = 92;
-        const stampCy = 320;
-        ctx.save();
-        ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-        ctx.shadowBlur = 18;
-        ctx.beginPath();
-        ctx.arc(scx, stampCy, stampR, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#fbbf24';
-        ctx.stroke();
-        ctx.clip();
-        drawImageContain(ctx, stampImg, scx - stampR + 4, stampCy - stampR + 4, (stampR - 4) * 2, (stampR - 4) * 2);
-        ctx.restore();
-
-        ctx.fillStyle = textColor;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.direction = 'rtl';
-        ctx.font = '800 24px Cairo, sans-serif';
-        sideSloganLines.slice(0, 2).forEach((ln, idx) => {
-          ctx.fillText(ln, scx, 456 + idx * 36, 224);
-        });
-      } else if (showStamp && stampImg && stampPosition === 'right_bottom') {
-        ctx.fillStyle = textColor;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.direction = 'rtl';
-        ctx.font = '800 24px Cairo, sans-serif';
-        sideSloganLines.slice(0, 2).forEach((ln, idx) => {
-          ctx.fillText(ln, scx, 286 + idx * 36, 224);
-        });
-
-        const stampR = 88;
-        const stampCy = 468;
-        ctx.save();
-        ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-        ctx.shadowBlur = 18;
-        ctx.beginPath();
-        ctx.arc(scx, stampCy, stampR, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#fbbf24';
-        ctx.stroke();
-        ctx.clip();
-        drawImageContain(ctx, stampImg, scx - stampR + 4, stampCy - stampR + 4, (stampR - 4) * 2, (stampR - 4) * 2);
-        ctx.restore();
-      } else {
-        if (sdgImg) {
-          const emblemR = 68;
-          const emblemCy = 326;
-          ctx.save();
-          ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-          ctx.shadowBlur = 16;
-          ctx.beginPath();
-          ctx.arc(scx, emblemCy, emblemR, 0, Math.PI * 2);
-          ctx.fillStyle = '#ffffff';
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.lineWidth = 4;
-          ctx.strokeStyle = '#38bdf8';
-          ctx.stroke();
-          ctx.clip();
-          drawImageContain(ctx, sdgImg, scx - emblemR + 6, emblemCy - emblemR + 6, (emblemR - 6) * 2, (emblemR - 6) * 2);
-          ctx.restore();
-        }
-        ctx.fillStyle = textColor;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.direction = 'rtl';
-        ctx.font = '800 25px Cairo, sans-serif';
-        sideSloganLines.slice(0, 2).forEach((ln, idx) => {
-          ctx.fillText(ln, scx, 442 + idx * 38, 224);
-        });
+      drawRoundedRect(ctx, qx, qy, qSize, qSize, 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.stroke();
+      if (qrImg) {
+        ctx.drawImage(qrImg, qx + 7, qy + 7, qSize - 14, qSize - 14);
       }
       ctx.restore();
 
-      // 4. Center Column: Tabular Info Rows + Opposite Side Vice Presidents Block
-      const rowLeft = 282;
-      const rowRight = 900;
+      // Verify Pill Button at Bottom Right
+      if (verifyBadgeAr) {
+        const vbx = 944;
+        const vby = 642;
+        const vbw = 228;
+        const vbh = 44;
+        ctx.save();
+        drawRoundedRect(ctx, vbx, vby, vbw, vbh, vbh / 2);
+        ctx.fillStyle = '#061a44';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(147, 197, 253, 0.72)';
+        ctx.stroke();
+
+        // Gold check circle on left of badge
+        ctx.beginPath();
+        ctx.arc(vbx + 26, vby + vbh / 2, 12, 0, Math.PI * 2);
+        ctx.fillStyle = '#e6aa28';
+        ctx.fill();
+
+        ctx.strokeStyle = '#061a44';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(vbx + 20, vby + vbh / 2);
+        ctx.lineTo(vbx + 25, vby + vbh / 2 + 5);
+        ctx.lineTo(vbx + 32, vby + vbh / 2 - 4);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'rtl';
+        ctx.font = '800 15px Cairo, sans-serif';
+        ctx.fillText(verifyBadgeAr, vbx + vbw / 2 + 12, vby + vbh / 2 + 1, vbw - 52);
+        ctx.restore();
+      }
+
+      // 4. CENTER COLUMN (x = 290..918): 5 Data Pill Rows + Vice Presidents Card
+      const rowLeft = 290;
+      const rowRight = 918;
       const rowW = rowRight - rowLeft;
-      const tagW = 205;
+      const tagW = 200;
       const totalRows = memberRows.length;
-      const maxStackH = showVpBox ? 290 : 420;
-      const rowGap = Math.min(44, Math.floor(maxStackH / Math.max(1, totalRows)));
-      const rowH = Math.min(38, Math.max(20, rowGap - 4));
-      const startY = 250;
+      const maxStackH = showVpBox ? 286 : 420;
+      const rowGap = Math.min(54, Math.floor(maxStackH / Math.max(1, totalRows)));
+      const rowH = Math.min(44, Math.max(22, rowGap - 8));
+      const startY = 242;
 
       memberRows.forEach((row, idx) => {
         const ry = startY + idx * rowGap;
 
         ctx.save();
-        const barGrad = ctx.createLinearGradient(rowLeft, ry, rowRight, ry);
-        barGrad.addColorStop(0, '#ffffff');
-        barGrad.addColorStop(1, '#f1f5f9');
-        drawRoundedRect(ctx, rowLeft, ry, rowW - 8, rowH, rowH / 2);
-        ctx.fillStyle = barGrad;
+        drawRoundedRect(ctx, rowLeft, ry, rowW, rowH, rowH / 2);
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
         ctx.lineWidth = 1.5;
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = '#e2e8f0';
         ctx.stroke();
 
         ctx.fillStyle = '#04133a';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.direction = row.mono ? 'ltr' : 'rtl';
-        const fontSize = Math.max(12, Math.min(21, Math.round(rowH * 0.56)));
+        const fontSize = Math.max(13, Math.min(22, Math.round(rowH * 0.5)));
         ctx.font = row.mono ? `800 ${fontSize}px "IBM Plex Mono", Cairo, monospace` : `800 ${fontSize}px Cairo, sans-serif`;
         const valCenterX = rowLeft + (rowW - tagW) / 2;
-        ctx.fillText(row.value || '—', valCenterX, ry + rowH / 2 + 1, rowW - tagW - 22);
+        ctx.fillText(row.value || '—', valCenterX, ry + rowH / 2 + 1, rowW - tagW - 24);
 
         const tagX = rowRight - tagW;
         const tagGrad = ctx.createLinearGradient(tagX, ry, rowRight, ry);
-        tagGrad.addColorStop(0, '#0a3d91');
-        tagGrad.addColorStop(1, '#04194a');
+        tagGrad.addColorStop(0, '#0c459f');
+        tagGrad.addColorStop(1, '#062056');
         drawRoundedRect(ctx, tagX, ry, tagW, rowH, rowH / 2);
         ctx.fillStyle = tagGrad;
         ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = 'rgba(147, 197, 253, 0.55)';
-        ctx.stroke();
 
-        ctx.fillStyle = '#e0f2fe';
+        ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(rowRight - 22, ry + rowH / 2, Math.min(6, rowH * 0.18), 0, Math.PI * 2);
+        ctx.arc(rowRight - 22, ry + rowH / 2, Math.min(5.5, rowH * 0.16), 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'right';
         ctx.direction = 'rtl';
-        const lblFontSize = Math.max(11, Math.min(18, Math.round(rowH * 0.48)));
+        const lblFontSize = Math.max(12, Math.min(18, Math.round(rowH * 0.45)));
         ctx.font = `800 ${lblFontSize}px Cairo, sans-serif`;
         ctx.fillText(row.label, rowRight - 36, ry + rowH / 2 + 1, tagW - 42);
         ctx.restore();
       });
 
-      // Opposite Side Block: Vice Presidents Names (في الناحية الأخرى أسماء النواب)
+      // Vice Presidents Box directly beneath data rows
       if (showVpBox) {
-        const vpY = 554;
-        const vpH = 152;
+        const vpY = 542;
+        const vpH = 148;
         ctx.save();
-        drawRoundedRect(ctx, rowLeft, vpY, rowW, vpH, 20);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+        drawRoundedRect(ctx, rowLeft, vpY, rowW, vpH, 18);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.97)';
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#ffffff';
@@ -773,8 +830,8 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
           const vpHeaderX = rowLeft + (rowW - vpHeaderW) / 2;
           const vpHeaderY = vpY + 12;
           const vpHeaderGrad = ctx.createLinearGradient(vpHeaderX, vpHeaderY, vpHeaderX + vpHeaderW, vpHeaderY);
-          vpHeaderGrad.addColorStop(0, '#0a3d91');
-          vpHeaderGrad.addColorStop(1, '#04194a');
+          vpHeaderGrad.addColorStop(0, '#0c459f');
+          vpHeaderGrad.addColorStop(1, '#062056');
           drawRoundedRect(ctx, vpHeaderX, vpHeaderY, vpHeaderW, vpHeaderH, vpHeaderH / 2);
           ctx.fillStyle = vpHeaderGrad;
           ctx.fill();
@@ -797,10 +854,10 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
           ctx.font = `800 ${vpList.length <= 2 ? 22 : 20}px Cairo, sans-serif`;
           vpList.forEach((name, idx) => {
             const itemCenterX = rowRight - colW * (idx + 0.5);
-            ctx.fillText(name, itemCenterX, vpY + (vpTitleAr ? 98 : 76), colW - 20);
+            ctx.fillText(name, itemCenterX, vpY + (vpTitleAr ? 96 : 74), colW - 20);
             if (idx < vpList.length - 1) {
               ctx.fillStyle = '#cbd5e1';
-              ctx.fillRect(rowRight - colW * (idx + 1), vpY + 68, 2, 58);
+              ctx.fillRect(rowRight - colW * (idx + 1), vpY + 66, 2, 56);
               ctx.fillStyle = '#04133a';
             }
           });
@@ -811,297 +868,160 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
             const colIdx = Math.floor(idx / half);
             const rowIdx = idx % half;
             const xPos = colIdx === 0 ? rowLeft + rowW * 0.72 : rowLeft + rowW * 0.28;
-            ctx.fillText(name, xPos, vpY + 68 + rowIdx * 28, rowW * 0.44);
+            ctx.fillText(name, xPos, vpY + 66 + rowIdx * 28, rowW * 0.44);
           });
         }
         ctx.restore();
       }
 
-      // 5. Left Column: Portrait -> President Name & Signature Below Portrait -> QR -> Verify Badge
-      const px = 54;
-      const py = 212;
-      const pw = 190;
-      const ph = 188;
-
+      // 5. LEFT COLUMN (x = 30..272): Glowing SDG Emblem + Slogan
       ctx.save();
-      drawRoundedRect(ctx, px, py, pw, ph, 16);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.lineWidth = 4.5;
-      ctx.strokeStyle = '#e2e8f0';
-      ctx.stroke();
-      ctx.clip();
-      if (avatarImg) {
-        drawImageCover(ctx, avatarImg, px + 4, py + 4, pw - 8, ph - 8);
-      } else {
-        ctx.fillStyle = '#f1f5f9';
-        ctx.fillRect(px, py, pw, ph);
-        ctx.fillStyle = '#94a3b8';
+      const lcx = 152;
+      if (showStamp && stampImg && (stampPosition === 'right_center' || stampPosition === 'right_bottom')) {
+        const stampR = 76;
+        const stampCy = 350;
         ctx.beginPath();
-        ctx.arc(px + pw / 2, py + ph * 0.36, 30, 0, Math.PI * 2);
+        ctx.arc(lcx, stampCy, stampR, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
-        ctx.beginPath();
-        ctx.arc(px + pw / 2, py + ph * 0.92, 56, Math.PI, 0, false);
-        ctx.fill();
-        ctx.fillStyle = '#334155';
-        ctx.textAlign = 'center';
-        ctx.direction = 'rtl';
-        ctx.font = '800 17px Cairo, sans-serif';
-        ctx.fillText('صورة العضو', px + pw / 2, py + ph - 20);
-      }
-      ctx.restore();
-
-      const presBoxX = 36;
-      const presBoxY = 408;
-      const presBoxW = 226;
-      const presBoxH = 112;
-      if (showPresidentBox) {
-        ctx.save();
-        drawRoundedRect(ctx, presBoxX, presBoxY, presBoxW, presBoxH, 14);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-        ctx.fill();
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 4;
         ctx.strokeStyle = '#fbbf24';
         ctx.stroke();
-
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.direction = 'rtl';
-        if (presidentTitleAr) {
-          ctx.fillStyle = '#0a3d91';
-          ctx.font = '800 15px Cairo, sans-serif';
-          ctx.fillText(presidentTitleAr, presBoxX + presBoxW / 2, presBoxY + 20, presBoxW - 16);
-        }
-
-        if (presidentNameAr) {
-          ctx.fillStyle = '#04133a';
-          ctx.font = '800 19px Cairo, sans-serif';
-          ctx.fillText(presidentNameAr, presBoxX + presBoxW / 2, presBoxY + 46, presBoxW - 14);
-        }
-
-        if (sigImg) {
-          drawImageContain(ctx, sigImg, presBoxX + 26, presBoxY + 58, presBoxW - 52, 46);
-        } else if (presidentSignatureText || presidentNameAr) {
-          const sigLabel = presidentSignatureText || presidentNameAr;
-          ctx.fillStyle = '#1e3a8a';
-          ctx.font = 'italic 700 16px Cairo, serif';
-          ctx.fillText(sigLabel, presBoxX + presBoxW / 2, presBoxY + 76, presBoxW - 24);
-          ctx.beginPath();
-          ctx.moveTo(presBoxX + 42, presBoxY + 95);
-          ctx.bezierCurveTo(presBoxX + 95, presBoxY + 86, presBoxX + 145, presBoxY + 102, presBoxX + presBoxW - 38, presBoxY + 90);
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#1d4ed8';
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      if (showStamp && stampImg && stampPosition === 'over_signature') {
-        const scxLeft = 232;
-        const scyLeft = 404;
-        const sRad = 54;
-        ctx.save();
-        ctx.translate(scxLeft, scyLeft);
-        ctx.rotate(-0.18);
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.35)';
-        ctx.shadowBlur = 10;
+        ctx.clip();
+        drawImageContain(ctx, stampImg, lcx - stampR + 4, stampCy - stampR + 4, (stampR - 4) * 2, (stampR - 4) * 2);
+      } else if (sdgImg) {
+        const emblemR = 76;
+        const emblemCy = 350;
+        ctx.shadowColor = 'rgba(125, 211, 252, 0.75)';
+        ctx.shadowBlur = 24;
         ctx.beginPath();
-        ctx.arc(0, 0, sRad, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+        ctx.arc(lcx, emblemCy, emblemR, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
         ctx.shadowBlur = 0;
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = 'rgba(30, 58, 138, 0.45)';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#7dd3fc';
         ctx.stroke();
         ctx.clip();
-        drawImageContain(ctx, stampImg, -sRad + 3, -sRad + 3, (sRad - 3) * 2, (sRad - 3) * 2);
-        ctx.restore();
-      }
-
-      const qSize = 118;
-      const qx = presBoxX + (presBoxW - qSize) / 2;
-      const qy = 528;
-      ctx.save();
-      drawRoundedRect(ctx, qx, qy, qSize, qSize, 14);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#bae6fd';
-      ctx.stroke();
-      if (qrImg) {
-        ctx.drawImage(qrImg, qx + 8, qy + 8, qSize - 16, qSize - 16);
+        drawImageContain(ctx, sdgImg, lcx - emblemR + 6, emblemCy - emblemR + 6, (emblemR - 6) * 2, (emblemR - 6) * 2);
       }
       ctx.restore();
 
-      if (verifyBadgeAr) {
-        const vbx = 36;
-        const vby = 656;
-        const vbw = 226;
-        const vbh = 40;
-        ctx.save();
-        drawRoundedRect(ctx, vbx, vby, vbw, vbh, vbh / 2);
-        ctx.fillStyle = '#061a44';
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.7)';
-        ctx.stroke();
-        ctx.fillStyle = '#ffffff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.direction = 'rtl';
-        ctx.font = '700 16px Cairo, sans-serif';
-        ctx.fillText(`✓  ${verifyBadgeAr}`, vbx + vbw / 2, vby + vbh / 2 + 1, vbw - 18);
-        ctx.restore();
-      }
+      ctx.save();
+      ctx.fillStyle = '#fde68a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = 'rtl';
+      ctx.font = '900 22px Cairo, sans-serif';
+      sideSloganLines.slice(0, 2).forEach((ln, idx) => {
+        ctx.fillStyle = idx === 0 ? '#f5d061' : '#ffffff';
+        ctx.fillText(ln, lcx, 466 + idx * 34, 236);
+      });
+      ctx.restore();
     } else {
-      // BACK SIDE
-      const [sdgImg, backStampImg, ...partnerImgs] = await Promise.all([
-        loadImg(backCenterInitiativeLogo),
+      // BACK SIDE (Strictly matching back reference image)
+      const [backStampImg, ...tileImgs] = await Promise.all([
         loadImg(showStamp && stampPosition === 'back_left' ? stampUrl : ''),
-        ...displayBackLogos.map((l) => loadImg(l.logo_url))
+        ...orderedBackLogos.map((l) => loadImg(l.logo_url))
       ]);
 
+      // 1. Top Gold Metallic Title Ribbon
       if (backTitleAr) {
-        drawGoldRibbon(ctx, 210, 34, 780, 54, backTitleAr, true);
+        drawGoldRibbon(ctx, 210, 32, 780, 56, backTitleAr, true, true);
       }
 
-      const count = displayBackLogos.length;
-      const maxPerRow = count <= 6 ? count : count <= 12 ? Math.ceil(count / 2) : count <= 18 ? Math.ceil(count / 3) : Math.ceil(count / 4);
-      const cols = Math.max(1, maxPerRow);
-      const rows = Math.max(1, Math.ceil(count / cols));
-      const gapX = count <= 5 ? 26 : count <= 12 ? 18 : 14;
-      const gapY = rows === 1 ? 0 : rows === 2 ? 18 : 12;
-      const areaW = W - 96;
-      const areaH = 344;
-      const topCardY = 108;
+      // 2. Centered White Square Partner Tiles (MOSS, Hekayet Watan, SDG + extras)
+      const count = orderedBackLogos.length;
+      const cols = count <= 3 ? count : Math.min(4, count);
+      const rows = Math.ceil(count / cols);
+      const tileSize = rows === 1 && count <= 3 ? 216 : rows === 1 ? 180 : 136;
+      const gapX = rows === 1 && count <= 3 ? 52 : 28;
+      const gapY = 20;
+      const gridTopY = rows === 1 ? 148 : 112;
 
-      const slotW = Math.min(rows === 1 && cols <= 3 ? 250 : 210, Math.floor((areaW - (cols - 1) * gapX) / cols));
-      const slotH = Math.min(rows === 1 ? 290 : 190, Math.floor((areaH - (rows - 1) * gapY) / rows));
-      const totalGridH = rows * slotH + (rows - 1) * gapY;
-      const startGridY = topCardY + Math.max(0, Math.floor((areaH - totalGridH) / 2));
-
-      displayBackLogos.forEach((logo, idx) => {
-        const rowIdx = Math.floor(idx / cols);
-        const colIdx = idx % cols;
-        const itemsInThisRow = rowIdx < rows - 1 ? cols : count - rowIdx * cols;
-        const rowW = itemsInThisRow * slotW + (itemsInThisRow - 1) * gapX;
+      orderedBackLogos.forEach((_, idx) => {
+        const r = Math.floor(idx / cols);
+        const c = idx % cols;
+        const itemsInRow = r < rows - 1 ? cols : count - r * cols;
+        const rowW = itemsInRow * tileSize + (itemsInRow - 1) * gapX;
         const startX = (W - rowW) / 2;
-        const cx = startX + colIdx * (slotW + gapX);
-        const cy = startGridY + rowIdx * (slotH + gapY);
+        // RTL ordering: first item on right
+        const tx = startX + (itemsInRow - 1 - c) * (tileSize + gapX);
+        const ty = gridTopY + r * (tileSize + gapY);
 
-        const img = partnerImgs[idx];
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 6;
+        drawRoundedRect(ctx, tx, ty, tileSize, tileSize, 6);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.restore();
+
+        const img = tileImgs[idx];
         if (img) {
-          ctx.save();
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-          ctx.shadowBlur = 12;
-          ctx.shadowOffsetY = 3;
-          const sizeScale = Math.min(1.12, Math.max(0.78, (logo.width_px || 48) / 48));
-          const drawW = Math.min(slotW, Math.round(slotW * sizeScale));
-          const drawH = Math.min(slotH, Math.round(slotH * sizeScale));
-          const dx = cx + (slotW - drawW) / 2;
-          const dy = cy + (slotH - drawH) / 2;
-          drawImageContain(ctx, img, dx, dy, drawW, drawH);
-          ctx.restore();
+          drawImageContain(ctx, img, tx + 14, ty + 14, tileSize - 28, tileSize - 28);
         }
       });
 
-      // Egyptian Flag Wave on Bottom-Right
+      // 3. Founder Label & Name Centered Below Tiles
+      const founderBaseY = rows === 1 ? 446 : 472;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = 'rtl';
+      if (founderLabelAr) {
+        ctx.fillStyle = '#eab308';
+        ctx.font = '900 36px Cairo, sans-serif';
+        ctx.fillText(founderLabelAr, W / 2, founderBaseY, 640);
+      }
+      if (founderNameAr) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 44px Cairo, sans-serif';
+        ctx.fillText(founderNameAr, W / 2, founderBaseY + 62, 760);
+      }
+      ctx.restore();
+
+      // 4. Sweeping Diagonal Egyptian Flag on Bottom-Right with Gold Trim
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(W, 470);
-      ctx.bezierCurveTo(W - 140, 520, W - 260, 625, W - 470, H);
+      ctx.moveTo(W, 456);
+      ctx.bezierCurveTo(W - 150, 520, W - 290, 620, W - 472, H);
       ctx.lineTo(W, H);
       ctx.closePath();
       ctx.clip();
 
       ctx.fillStyle = '#ce1126';
-      ctx.fillRect(W - 500, 470, 500, 115);
+      ctx.fillRect(W - 500, 456, 500, 118);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(W - 500, 585, 500, 75);
+      ctx.fillRect(W - 500, 574, 500, 82);
       ctx.fillStyle = '#09090b';
-      ctx.fillRect(W - 500, 660, 500, 95);
+      ctx.fillRect(W - 500, 656, 500, 98);
       ctx.restore();
 
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(W, 470);
-      ctx.bezierCurveTo(W - 140, 520, W - 260, 625, W - 470, H);
-      ctx.lineWidth = 6;
+      ctx.moveTo(W, 456);
+      ctx.bezierCurveTo(W - 150, 520, W - 290, 620, W - 472, H);
+      ctx.lineWidth = 8;
       ctx.strokeStyle = '#f59e0b';
       ctx.stroke();
       ctx.restore();
 
-      // Pyramids Silhouette Bottom-Left
-      ctx.save();
-      ctx.fillStyle = 'rgba(14, 116, 144, 0.42)';
-      ctx.strokeStyle = 'rgba(103, 232, 249, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(20, H);
-      ctx.lineTo(130, 595);
-      ctx.lineTo(240, H);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(180, H);
-      ctx.lineTo(265, 620);
-      ctx.lineTo(350, H);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-
-      // Centered Initiative Logo + Bilingual Name
-      ctx.save();
-      if (sdgImg) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(710, 550, 56, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#38bdf8';
-        ctx.stroke();
-        ctx.clip();
-        drawImageContain(ctx, sdgImg, 656, 496, 108, 108);
-        ctx.restore();
-      }
-      const backTitleCenterX = sdgImg ? 510 : 590;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      if (headerTitleAr) {
-        ctx.direction = 'rtl';
-        ctx.fillStyle = textColor;
-        ctx.font = '800 38px Cairo, sans-serif';
-        ctx.fillText(headerTitleAr, backTitleCenterX, 535, 300);
-      }
-
-      if (headerTitleEn) {
-        ctx.direction = 'ltr';
-        ctx.fillStyle = '#67e8f9';
-        ctx.font = '800 19px Cairo, sans-serif';
-        ctx.fillText(headerTitleEn, backTitleCenterX, 578, 300);
-      }
-      ctx.restore();
-
+      // 5. Bottom-Left Gold Slogan Pill + Card ID
       if (backSloganAr) {
-        drawGoldRibbon(ctx, 295, 646, 610, 52, backSloganAr, false);
+        drawGoldRibbon(ctx, 162, H - 118, 565, 58, backSloganAr, false, true);
       }
 
       if (showStamp && backStampImg && stampPosition === 'back_left') {
-        const bsx = 128;
-        const bsy = 618;
-        const bsr = 68;
+        const bsx = 92;
+        const bsy = H - 110;
+        const bsr = 48;
         ctx.save();
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.4)';
-        ctx.shadowBlur = 12;
         ctx.beginPath();
         ctx.arc(bsx, bsy, bsr, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
-        ctx.shadowBlur = 0;
         ctx.lineWidth = 3;
         ctx.strokeStyle = '#fbbf24';
         ctx.stroke();
@@ -1111,11 +1031,11 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
       }
 
       ctx.save();
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.78)';
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
       ctx.textAlign = 'left';
       ctx.direction = 'ltr';
-      ctx.font = '600 15px "IBM Plex Mono", monospace';
-      ctx.fillText(member.card_number, 28, H - 20);
+      ctx.font = '700 16px "IBM Plex Mono", monospace';
+      ctx.fillText(member.card_number, 28, H - 22);
       ctx.restore();
     }
 
@@ -1154,21 +1074,16 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
         const offset = 1.5;
         doc.setDrawColor(100, 116, 139);
         doc.setLineWidth(0.25);
-        // Top-left
         doc.line(x - offset - m, y, x - offset, y);
         doc.line(x, y - offset - m, x, y - offset);
-        // Top-right
         doc.line(x + w + offset, y, x + w + offset + m, y);
         doc.line(x + w, y - offset - m, x + w, y - offset);
-        // Bottom-left
         doc.line(x - offset - m, y + h, x - offset, y + h);
         doc.line(x, y + h + offset, x, y + h + offset + m);
-        // Bottom-right
         doc.line(x + w + offset, y + h, x + w + offset + m, y + h);
         doc.line(x + w, y + h + offset, x + w, y + h + offset + m);
       };
 
-      // Page 1: True-to-scale 1:1 A4 Print & Cut Sheet (CR80 85.6 x 54 mm for Lanyard ID Holder)
       const pdf = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -1176,13 +1091,13 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
       });
 
       const pageWidth = pdf.internal.pageSize.getWidth();
-      pdf.setFillColor(10, 25, 47);
+      pdf.setFillColor(6, 32, 86);
       pdf.rect(0, 0, pageWidth, 22, 'F');
       pdf.setTextColor(255, 255, 255);
       pdf.setFontSize(12);
       pdf.text('SAFE DIGITAL GENERATION — OFFICIAL ID BADGE (CR80 1:1)', pageWidth / 2, 9.5, { align: 'center' });
       pdf.setFontSize(8.5);
-      pdf.setTextColor(56, 189, 248);
+      pdf.setTextColor(253, 230, 138);
       pdf.text(
         `Member: ${member.member_number}  |  Card: ${member.card_number}  |  Print at 100% Scale (85.6 x 54 mm)`,
         pageWidth / 2,
@@ -1206,7 +1121,6 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
       pdf.addImage(backDataUrl, 'PNG', x, backY, cardW, cardH, undefined, 'FAST');
       drawCropMarks(pdf, x, backY, cardW, cardH);
 
-      // Fold-over pair for effortless instant ID lanyard sleeve insert
       pdf.text('FOLD & INSERT INTO ID HOLDER (Back-to-Back 85.6 x 54 mm)', x, foldFrontY - 3);
       pdf.addImage(frontDataUrl, 'PNG', x, foldFrontY, cardW, cardH, undefined, 'FAST');
       pdf.addImage(backDataUrl, 'PNG', x, foldBackY, cardW, cardH, undefined, 'FAST');
@@ -1224,7 +1138,6 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
         { align: 'center' }
       );
 
-      // Pages 2 & 3: Direct edge-to-edge CR80 (85.6 x 54 mm) for PVC Card Printers
       pdf.addPage([cardW, cardH], 'landscape');
       pdf.addImage(frontDataUrl, 'PNG', 0, 0, cardW, cardH, undefined, 'FAST');
       pdf.addPage([cardW, cardH], 'landscape');
@@ -1245,226 +1158,238 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
       className="pointer-events-none absolute inset-0 w-full h-full opacity-35"
     >
       <g stroke={accent} strokeWidth="2" fill="none">
-        <path d="M0 260 H75 L115 300 V420" />
-        <path d="M0 320 H55 L88 353 V560 L130 602" />
-        <path d="M0 620 H90 L140 670 H280" />
+        <path d="M0 265 H75 L115 305 V425" />
+        <path d="M0 345 H52 L88 381 V560 L125 597" />
+        <path d="M0 635 H88 L135 682 H265" />
         <path d="M1200 250 H1115 L1065 300 V410" />
         <path d="M1200 330 H1140 L1095 375 V535 L1035 595" />
-        <path d="M1200 590 H1110 L1065 635 H930" />
       </g>
       <g fill={accent}>
-        <circle cx="115" cy="420" r="4" />
-        <circle cx="130" cy="602" r="4" />
-        <circle cx="280" cy="670" r="4" />
+        <circle cx="115" cy="425" r="4" />
+        <circle cx="125" cy="597" r="4" />
+        <circle cx="265" cy="682" r="4" />
         <circle cx="1065" cy="410" r="4" />
         <circle cx="1035" cy="595" r="4" />
-        <circle cx="930" cy="635" r="4" />
       </g>
     </svg>
   );
 
-  const compactRows = memberRows.length > 6;
-
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const compactRows = memberRows.length > 5;
 
   const FrontCard = (
     <div
       dir="rtl"
       style={{
-        background: `radial-gradient(circle at 80% 55%, rgba(56,189,248,0.28) 0%, rgba(10,58,138,0.18) 38%, transparent 70%), linear-gradient(135deg, ${frontBg} 0%, #0a3480 52%, #04133a 100%)`,
+        background: `radial-gradient(circle at 14% 52%, rgba(56,189,248,0.26) 0%, rgba(10,58,138,0.18) 38%, transparent 70%), linear-gradient(135deg, ${frontBg} 0%, #083284 52%, #04143c 100%)`,
         color: textColor
       }}
-      className="print-id-card relative w-full max-w-[540px] aspect-[85.6/54] min-h-[330px] rounded-xl overflow-hidden shadow-xl border border-cyan-300/40 select-none flex flex-col"
+      className="print-id-card relative w-full max-w-[560px] aspect-[85.6/54] min-h-[340px] rounded-xl overflow-hidden shadow-2xl border border-amber-300/35 select-none flex flex-col"
     >
       {circuitSvg}
-      {/* Sweeping Gold & Cyan Bottom Corner Ribbons matching reference mockup */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 1200 750"
-        preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 w-full h-full z-0"
-      >
-        <defs>
-          <linearGradient id="sdgCornerGold" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#ca8a04" />
-            <stop offset="45%" stopColor="#fde68a" />
-            <stop offset="100%" stopColor="#b45309" />
-          </linearGradient>
-        </defs>
-        <path d="M0,590 C130,680 280,720 430,750 L0,750 Z" fill="rgba(14,116,144,0.35)" />
-        <path d="M0,625 C120,695 250,730 380,750 L0,750 Z" fill="url(#sdgCornerGold)" opacity="0.88" />
-        <path d="M1200,590 C1070,680 920,720 770,750 L1200,750 Z" fill="rgba(14,116,144,0.35)" />
-        <path d="M1200,625 C1080,695 950,730 820,750 L1200,750 Z" fill="url(#sdgCornerGold)" opacity="0.88" />
-      </svg>
 
-      {/* Top Curved White Header Band (SVG covers full text zone cleanly) */}
-      <div className="relative z-10 shrink-0 px-3 sm:px-4 pt-2 pb-3">
+      {/* Top Curved Pearl-White Header Band matching official front template */}
+      <div className="relative z-10 shrink-0 px-3 sm:px-5 pt-2 pb-3.5">
         <svg
           aria-hidden="true"
-          viewBox="0 0 1200 196"
+          viewBox="0 0 1200 190"
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 w-full h-full"
         >
           <defs>
-            <linearGradient id="sdgHeaderFill" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id="sdgHeaderPearl" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="82%" stopColor="#f8fafc" />
-              <stop offset="100%" stopColor="#e0f2fe" />
+              <stop offset="84%" stopColor="#f8fafc" />
+              <stop offset="100%" stopColor="#e2e8f0" />
             </linearGradient>
           </defs>
-          <path d="M0,0 L1200,0 L1200,162 C880,194 320,194 0,162 Z" fill="url(#sdgHeaderFill)" />
-          <path d="M0,162 C320,194 880,194 1200,162" fill="none" stroke="#1d4ed8" strokeWidth="6" />
-          <path d="M0,168 C320,200 880,200 1200,168" fill="none" stroke="#f59e0b" strokeWidth="3" />
+          <path d="M0,0 L1200,0 L1200,152 C880,188 320,188 0,152 Z" fill="url(#sdgHeaderPearl)" />
+          <path d="M0,152 C320,188 880,188 1200,152" fill="none" stroke="#1e40af" strokeWidth="6" />
+          <path d="M0,158 C320,194 880,194 1200,158" fill="none" stroke="#d97706" strokeWidth="3.5" />
         </svg>
 
-        <div className="relative z-10 grid grid-cols-12 items-center gap-1 text-slate-900">
-          {/* Right Zone: Umbrella Text */}
-          <div className="col-span-4 text-center leading-[1.22] text-[#04133a]">
-            {isDefaultUmbrella ? (
-              <>
-                <p className="text-[7px] sm:text-[8.5px] font-black">تحت مظلة</p>
-                <p className="text-[6.5px] sm:text-[7.5px] font-bold">الاتحاد النوعي للجمعيات</p>
-                <p className="text-[6.5px] sm:text-[7.5px] font-bold">العاملة في مجال التنمية المجتمعية</p>
-                <p className="text-[8.5px] sm:text-[10.5px] font-black leading-tight text-[#0a2f7a]">(حكاية وطن)</p>
-                <p className="text-[6.5px] sm:text-[7.5px] font-bold">المشهر برقم 1279 لسنة 2025</p>
-                <p className="text-[6.5px] sm:text-[7.5px] font-bold">بوزارة التضامن الاجتماعي</p>
-              </>
-            ) : trimmedFooterNote ? (
-              <p className="text-[7px] sm:text-[8.5px] font-bold leading-snug line-clamp-4">{trimmedFooterNote}</p>
-            ) : null}
-          </div>
-
-          {/* Center Zone: Emblem + Bilingual Title */}
-          <div className="col-span-5 flex items-center justify-center gap-1.5 sm:gap-2">
-            {centerInitiativeLogo && (
-              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white shadow-sm border border-sky-200 p-0.5 shrink-0 overflow-hidden flex items-center justify-center">
-                <SafeImage src={centerInitiativeLogo} alt={headerTitleAr || 'شعار المبادرة'} className="w-full h-full object-contain rounded-full" />
-              </div>
-            )}
-            <div className="text-center min-w-0">
-              {headerTitleAr && (
-                <p className="text-[11px] sm:text-[14.5px] font-black text-[#04133a] font-display leading-tight">
-                  {headerTitleAr}
-                </p>
-              )}
-              {headerTitleEn && (
-                <p className="text-[6px] sm:text-[7.5px] font-extrabold tracking-tight text-sky-700 uppercase mt-0.5">
-                  {headerTitleEn}
-                </p>
-              )}
-              {headerSubtitleAr && (
-                <p className="text-[6.5px] sm:text-[8px] font-bold text-slate-800">
-                  {headerSubtitleAr}
-                </p>
-              )}
+        <div className="relative z-10 grid grid-cols-12 items-center gap-1">
+          {/* Right (RTL first): Hekayet Watan + Ministry of Social Solidarity */}
+          <div className="col-span-4 flex items-center justify-start gap-1.5 sm:gap-2">
+            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white p-0.5 shadow border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+              <SafeImage src={hekayetLogoUrl} alt="حكاية وطن" className="w-full h-full object-contain rounded-full" />
             </div>
+            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white p-0.5 shadow border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+              <SafeImage src={mossLogoUrl} alt="وزارة التضامن الاجتماعي" className="w-full h-full object-contain rounded-full" />
+            </div>
+            {extraFrontLogos.slice(0, 2).map((l) => (
+              <div
+                key={l.id}
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white p-0.5 shadow border border-slate-200 overflow-hidden flex items-center justify-center shrink-0"
+              >
+                <SafeImage src={l.logo_url} alt={l.name} className="w-full h-full object-contain rounded-full" />
+              </div>
+            ))}
           </div>
 
-          {/* Left Zone: Institutional & Added Front Seals */}
-          <div className="col-span-3 flex items-center justify-end gap-1 flex-wrap">
-            {displaySealLogos.map((logo) => {
-              const scale = Math.min(1.15, Math.max(0.82, (logo.width_px || 42) / 42));
-              const basePx =
-                displaySealLogos.length > 5 ? 20 : displaySealLogos.length > 3 ? 25 : displaySealLogos.length > 2 ? 28 : 36;
-              const pxSize = Math.round(basePx * scale);
-              return (
-                <div
-                  key={logo.id}
-                  title={logo.name}
-                  style={{ width: `${pxSize}px`, height: `${pxSize}px` }}
-                  className="rounded-full bg-white p-0.5 shadow border border-slate-200 overflow-hidden flex items-center justify-center shrink-0"
-                >
-                  <SafeImage src={logo.logo_url} alt={logo.name} className="w-full h-full object-contain rounded-full" />
-                </div>
-              );
-            })}
+          {/* Center: Gold Brand Lockup + Navy Tagline */}
+          <div className="col-span-5 text-center leading-tight">
+            {headerTitleAr && (
+              <p className="text-[14px] sm:text-[18px] font-black text-amber-700 font-display leading-none tracking-tight">
+                {headerTitleAr}
+              </p>
+            )}
+            {headerTitleEn && (
+              <p className="text-[6.5px] sm:text-[8.5px] font-extrabold tracking-wide text-amber-700 uppercase mt-0.5" dir="ltr">
+                {headerTitleEn}
+              </p>
+            )}
+            {headerSubtitleAr && (
+              <p className="text-[7px] sm:text-[8.5px] font-extrabold text-[#061a44] mt-0.5">
+                {headerSubtitleAr}
+              </p>
+            )}
+          </div>
+
+          {/* Left (RTL last): Circular SDG Initiative Emblem */}
+          <div className="col-span-3 flex items-center justify-end">
+            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white p-0.5 shadow border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+              <SafeImage src={sdgLogoUrl} alt={headerTitleAr} className="w-full h-full object-contain rounded-full" />
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Gold Ribbon Banner */}
+      {/* Centered Metallic Gold Pill Ribbon */}
       {cardBadgeAr ? (
-        <div className="relative z-10 flex justify-center -mt-1.5 mb-1.5">
+        <div className="relative z-10 flex justify-center -mt-2 mb-1">
           <div
-            className="px-5 sm:px-7 py-0.5 rounded-full shadow-md border border-amber-200/90 flex items-center gap-2"
+            className="px-6 sm:px-9 py-0.5 rounded-full shadow-md border border-amber-200/90 flex items-center gap-2.5"
             style={{
-              background: 'linear-gradient(135deg, #ca8a04 0%, #fde68a 26%, #f59e0b 54%, #fde047 80%, #b45309 100%)'
+              background: 'linear-gradient(135deg, #b47a08 0%, #f9e392 26%, #e6aa28 54%, #fde68a 80%, #a16207 100%)'
             }}
           >
             <span className="text-amber-100 drop-shadow text-[9px] sm:text-[11px]">★</span>
-            <span className="text-[9.5px] sm:text-[12px] font-black text-[#04133a] font-display whitespace-nowrap">
+            <span className="text-[10px] sm:text-[12.5px] font-black text-[#061844] font-display whitespace-nowrap">
               {cardBadgeAr}
             </span>
             <span className="text-amber-100 drop-shadow text-[9px] sm:text-[11px]">★</span>
           </div>
         </div>
       ) : (
-        <div className="mb-1.5" />
+        <div className="mb-1" />
       )}
 
-      {/* Main 3-Column Body */}
-      <div className="relative z-10 flex-1 px-2.5 sm:px-3.5 pb-2.5 grid grid-cols-[19%_1fr_24%] gap-2 items-stretch">
-        {/* Right Column: Official Stamp (if right) or Initiative Emblem + Slogan */}
-        <div className="flex flex-col items-center justify-center gap-2 pt-1 pb-2">
-          {showStamp && stampPosition === 'right_center' && (
-            <div className="w-16 h-16 sm:w-[82px] sm:h-[82px] rounded-full bg-white p-0.5 sm:p-1 border-2 border-amber-300 shadow-[0_0_16px_rgba(56,189,248,0.4)] overflow-hidden flex items-center justify-center shrink-0">
-              <SafeImage src={stampUrl} alt="الختم الرسمي للمبادرة" className="w-full h-full object-contain rounded-full" />
+      {/* Main 3-Column Body (RTL): Right=Photo+President+QR | Center=Rows+VP | Left=Emblem+Slogan */}
+      <div className="relative z-10 flex-1 px-2.5 sm:px-3.5 pb-2.5 grid grid-cols-[23%_1fr_21%] gap-2 items-stretch">
+        {/* RIGHT Column (RTL first): Member Portrait -> President Name Box -> QR -> Verify Pill */}
+        <div className="flex flex-col items-center justify-between gap-1">
+          <div className="relative w-full flex flex-col items-center gap-1">
+            <div className="relative w-full max-w-[74px] sm:max-w-[88px] aspect-square rounded-xl overflow-hidden bg-slate-100 border-2 border-white shadow-md">
+              {member.avatar_url && !avatarFailed ? (
+                <img
+                  src={member.avatar_url}
+                  alt={member.full_name}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-b from-slate-100 to-slate-200 flex flex-col items-center justify-end p-1.5 text-center text-slate-600 relative">
+                  <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-slate-400/75 flex items-center justify-center mb-1">
+                    <User className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-500/80 text-white text-[6.5px] sm:text-[7.5px] font-bold leading-tight">
+                    صورة العضو
+                  </span>
+                </div>
+              )}
+              {member.card_status === 'suspended' && (
+                <div className="absolute inset-x-0 bottom-0 bg-red-700/90 text-white text-[6.5px] font-bold text-center py-0.5">
+                  عضوية موقوفة
+                </div>
+              )}
             </div>
-          )}
 
-          {centerInitiativeLogo && (!showStamp || (stampPosition !== 'right_center' && stampPosition !== 'right_bottom')) && (
-            <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-white p-1 border-2 border-cyan-300 shadow-[0_0_16px_rgba(56,189,248,0.4)] overflow-hidden flex items-center justify-center shrink-0">
-              <SafeImage src={centerInitiativeLogo} alt={headerTitleAr || 'شعار المبادرة'} className="w-full h-full object-contain rounded-full" />
-            </div>
-          )}
+            {showPresidentBox && (
+              <div className="w-full rounded-lg bg-[#faf8f2] border border-amber-400/90 shadow-sm px-1 py-1 text-center leading-tight">
+                {presidentTitleAr && (
+                  <p className="text-[6.5px] sm:text-[7.5px] font-extrabold text-[#062056]">{presidentTitleAr} /</p>
+                )}
+                {presidentSignatureUrl && (
+                  <img src={presidentSignatureUrl} alt="إمضاء رئيس المبادرة" className="h-3.5 sm:h-4 mx-auto object-contain mt-0.5" />
+                )}
+                {presidentNameAr && (
+                  <p className="text-[7px] sm:text-[8.5px] font-black text-[#062056] truncate mt-0.5">{presidentNameAr}</p>
+                )}
+                {!presidentSignatureUrl && (
+                  <svg viewBox="0 0 80 8" className="w-10 sm:w-12 h-1.5 mx-auto text-blue-800">
+                    <path d="M4,5 Q28,1 48,5 T76,3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                )}
+              </div>
+            )}
 
-          {sideSloganLines.length > 0 && (
-            <div className="leading-snug font-black text-[7.5px] sm:text-[9.5px] text-center drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
-              {sideSloganLines.map((ln, idx) => (
-                <p key={idx}>{ln}</p>
-              ))}
-            </div>
-          )}
+            {showStamp && stampPosition === 'over_signature' && (
+              <div className="pointer-events-none absolute -left-1 top-[42%] z-20 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/95 p-0.5 border border-blue-900/40 shadow-md -rotate-12 overflow-hidden flex items-center justify-center">
+                <SafeImage src={stampUrl} alt="الختم الرسمي" className="w-full h-full object-contain rounded-full" />
+              </div>
+            )}
+          </div>
 
-          {showStamp && stampPosition === 'right_bottom' && (
-            <div className="w-16 h-16 sm:w-[80px] sm:h-[80px] rounded-full bg-white p-0.5 sm:p-1 border-2 border-amber-300 shadow-[0_0_16px_rgba(56,189,248,0.4)] overflow-hidden flex items-center justify-center shrink-0">
-              <SafeImage src={stampUrl} alt="الختم الرسمي للمبادرة" className="w-full h-full object-contain rounded-full" />
-            </div>
+          <a
+            href={verifyPath}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="فتح صفحة التحقق الرقمي"
+            className="bg-white p-0.5 sm:p-1 rounded-md shadow border border-slate-200 hover:border-amber-300 transition-colors"
+          >
+            {effectiveQrDataUrl ? (
+              <img src={effectiveQrDataUrl} alt="QR Verification" className="w-9 h-9 sm:w-11 sm:h-11 object-contain" />
+            ) : (
+              <div className="w-9 h-9 sm:w-11 sm:h-11 flex items-center justify-center text-slate-500">
+                <QrCode className="w-6 h-6 sm:w-7 sm:h-7" />
+              </div>
+            )}
+          </a>
+
+          {verifyBadgeAr && (
+            <a
+              href={verifyPath}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full rounded-full bg-[#061a44] hover:bg-[#0b2a6b] border border-sky-200/75 px-1.5 py-0.5 sm:py-1 flex items-center justify-center gap-1 text-white shadow transition-colors"
+            >
+              <span className="text-[6px] sm:text-[7.5px] font-bold whitespace-nowrap">{verifyBadgeAr}</span>
+              <span className="w-3 h-3 rounded-full bg-amber-400 text-[#061a44] flex items-center justify-center shrink-0">
+                <Check className="w-2 h-2 stroke-[3]" />
+              </span>
+            </a>
           )}
         </div>
 
-        {/* Center Column: Tabular Info Rows + Opposite Side Vice Presidents Box */}
+        {/* CENTER Column: 5 Info Pill Rows + Vice Presidents Box */}
         <div className="flex flex-col justify-between min-w-0 gap-1.5">
-          <div className="space-y-0.5 sm:space-y-1">
-            {memberRows.map((row, idx) => {
-              const Icon = row.icon;
-              return (
-                <div
-                  key={`${row.label}-${idx}`}
-                  className={`flex items-stretch ${memberRows.length > 8 ? 'min-h-[15px]' : 'min-h-[17px] sm:min-h-[20px]'} rounded-full overflow-hidden shadow-sm border border-white bg-white`}
-                >
-                  <div className="min-w-[66px] sm:min-w-[84px] shrink-0 flex items-center gap-1 px-1.5 sm:px-2 bg-gradient-to-l from-[#04194a] to-[#0b439c] text-white rounded-full">
-                    <Icon className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-cyan-200 shrink-0" />
-                    <span className="text-[7px] sm:text-[8.5px] font-bold whitespace-nowrap">{row.label}</span>
-                  </div>
-                  <div className="flex-1 min-w-0 flex items-center justify-center px-1.5 py-0.5 text-[#04133a]">
-                    <span
-                      className={`${memberRows.length > 8 ? 'text-[6.5px] sm:text-[7.5px]' : compactRows ? 'text-[7px] sm:text-[8.5px]' : 'text-[7.5px] sm:text-[9px]'} font-black leading-tight text-center break-words ${row.mono ? 'font-mono-num' : ''}`}
-                      dir={row.mono ? 'ltr' : 'rtl'}
-                    >
-                      {row.value || '—'}
-                    </span>
-                  </div>
+          <div className="space-y-1">
+            {memberRows.map((row, idx) => (
+              <div
+                key={`${row.label}-${idx}`}
+                className={`flex items-stretch ${memberRows.length > 7 ? 'min-h-[16px]' : 'min-h-[19px] sm:min-h-[22px]'} rounded-full overflow-hidden shadow-sm border border-white bg-white`}
+              >
+                <div className="min-w-[66px] sm:min-w-[82px] shrink-0 flex items-center gap-1.5 px-2 bg-gradient-to-l from-[#062056] to-[#0c459f] text-white rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0" />
+                  <span className="text-[7px] sm:text-[8.5px] font-bold whitespace-nowrap">{row.label}</span>
                 </div>
-              );
-            })}
+                <div className="flex-1 min-w-0 flex items-center justify-center px-1.5 py-0.5 text-[#04133a]">
+                  <span
+                    className={`${compactRows ? 'text-[7px] sm:text-[8.5px]' : 'text-[8px] sm:text-[9.5px]'} font-black leading-tight text-center break-words ${row.mono ? 'font-mono-num' : ''}`}
+                    dir={row.mono ? 'ltr' : 'rtl'}
+                  >
+                    {row.value || '—'}
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
 
-          {/* Opposite Side: Vice Presidents Names Box */}
           {showVpBox && (
-            <div className="rounded-lg bg-white/95 border border-white shadow-inner px-2 py-1.5 text-[#04133a] flex flex-col items-center gap-1">
+            <div className="rounded-xl bg-white/97 border border-white shadow-inner px-2 py-1.5 text-[#04133a] flex flex-col items-center gap-1">
               {vpTitleAr && (
-                <span className="px-3 py-0.5 rounded-full bg-gradient-to-l from-[#04194a] to-[#0a3d91] text-white text-[7px] sm:text-[8.5px] font-black leading-tight">
+                <span className="px-3.5 py-0.5 rounded-full bg-gradient-to-l from-[#062056] to-[#0c459f] text-white text-[7px] sm:text-[8.5px] font-black leading-tight">
                   {vpTitleAr}
                 </span>
               )}
@@ -1491,223 +1416,140 @@ export const ElectronicCardView: React.FC<ElectronicCardViewProps> = ({
           )}
         </div>
 
-        {/* Left Column: Portrait -> President Name & Signature Under Photo -> QR -> Verify */}
-        <div className="flex flex-col items-center justify-between gap-1">
-          <div className="relative w-full flex flex-col items-center gap-1">
-            <div className="relative w-full max-w-[68px] sm:max-w-[82px] aspect-[4/4.2] rounded-lg overflow-hidden bg-slate-100 border-2 border-white shadow-md">
-              {member.avatar_url && !avatarFailed ? (
-                <img
-                  src={member.avatar_url}
-                  alt={member.full_name}
-                  referrerPolicy="no-referrer"
-                  onError={() => setAvatarFailed(true)}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full bg-gradient-to-b from-slate-100 to-slate-200 flex flex-col items-center justify-center p-1 text-center text-slate-600">
-                  <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-slate-300/80 flex items-center justify-center mb-0.5">
-                    <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500" />
-                  </div>
-                  <span className="text-[7px] sm:text-[8px] font-extrabold text-slate-700 leading-tight">صورة الشخص</span>
-                </div>
-              )}
-              {member.card_status === 'suspended' && (
-                <div className="absolute inset-x-0 bottom-0 bg-red-700/90 text-white text-[6.5px] font-bold text-center py-0.5">
-                  عضوية موقوفة
-                </div>
-              )}
+        {/* LEFT Column (RTL last): Glowing SDG Emblem + Two-Tone Slogan */}
+        <div className="flex flex-col items-center justify-center gap-2 pt-1 pb-2">
+          {showStamp && (stampPosition === 'right_center' || stampPosition === 'right_bottom') ? (
+            <div className="w-16 h-16 sm:w-[82px] sm:h-[82px] rounded-full bg-white p-1 border-2 border-amber-300 shadow-[0_0_20px_rgba(125,211,252,0.55)] overflow-hidden flex items-center justify-center shrink-0">
+              <SafeImage src={stampUrl} alt="الختم الرسمي للمبادرة" className="w-full h-full object-contain rounded-full" />
             </div>
+          ) : (
+            <div className="w-14 h-14 sm:w-[76px] sm:h-[76px] rounded-full bg-white p-1 border-2 border-sky-300 shadow-[0_0_24px_rgba(125,211,252,0.75)] overflow-hidden flex items-center justify-center shrink-0">
+              <SafeImage src={sdgLogoUrl} alt={headerTitleAr} className="w-full h-full object-contain rounded-full" />
+            </div>
+          )}
 
-            {/* President Name + Signature directly under Photo */}
-            {showPresidentBox && (
-              <div className="w-full rounded-md bg-white/95 border border-amber-400 shadow-sm px-1.5 py-0.5 text-center leading-tight">
-                {presidentTitleAr && <p className="text-[6px] sm:text-[7px] font-extrabold text-[#0a3d91]">{presidentTitleAr}</p>}
-                {presidentNameAr && <p className="text-[7px] sm:text-[8.5px] font-black text-[#04133a] truncate">{presidentNameAr}</p>}
-                {presidentSignatureUrl ? (
-                  <img src={presidentSignatureUrl} alt="إمضاء رئيس المبادرة" className="h-3.5 sm:h-4.5 mx-auto object-contain mt-0.5" />
-                ) : (presidentSignatureText || presidentNameAr) ? (
-                  <div className="flex flex-col items-center">
-                    <span className="text-[6px] sm:text-[7.5px] italic font-bold text-blue-900 leading-none mt-0.5">
-                      {presidentSignatureText || presidentNameAr}
-                    </span>
-                    <svg viewBox="0 0 80 10" className="w-10 sm:w-12 h-1.5 text-blue-700">
-                      <path d="M4,6 Q28,1 48,6 T76,4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-                    </svg>
-                  </div>
-                ) : null}
-              </div>
-            )}
-
-            {showStamp && stampPosition === 'over_signature' && (
-              <div className="pointer-events-none absolute -right-1 top-[43%] z-20 w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-white/95 p-0.5 border border-blue-900/40 shadow-md -rotate-12 overflow-hidden flex items-center justify-center">
-                <SafeImage src={stampUrl} alt="الختم الرسمي" className="w-full h-full object-contain rounded-full" />
-              </div>
-            )}
-          </div>
-
-          <a
-            href={verifyPath}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="فتح صفحة التحقق الرقمي"
-            className="bg-white p-0.5 sm:p-1 rounded-md shadow border border-sky-200 hover:border-cyan-400 transition-colors"
-          >
-            {effectiveQrDataUrl ? (
-              <img src={effectiveQrDataUrl} alt="QR Verification" className="w-9 h-9 sm:w-11 sm:h-11 object-contain" />
-            ) : (
-              <div className="w-9 h-9 sm:w-11 sm:h-11 flex items-center justify-center text-slate-500">
-                <QrCode className="w-6 h-6 sm:w-7 sm:h-7" />
-              </div>
-            )}
-          </a>
-
-          {verifyBadgeAr && (
-            <a
-              href={verifyPath}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full rounded-full bg-[#061a44] hover:bg-[#0b2a6b] border border-sky-200/80 px-1.5 py-0.5 sm:py-1 flex items-center justify-center gap-1 text-white shadow transition-colors"
-            >
-              <CheckCircle2 className="w-2.5 h-2.5 text-cyan-300 shrink-0" />
-              <span className="text-[6px] sm:text-[7.5px] font-bold whitespace-nowrap">{verifyBadgeAr}</span>
-            </a>
+          {sideSloganLines.length > 0 && (
+            <div className="leading-snug font-black text-[7.5px] sm:text-[9.5px] text-center drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+              {sideSloganLines.map((ln, idx) => (
+                <p key={idx} className={idx === 0 ? 'text-amber-300' : 'text-white'}>
+                  {ln}
+                </p>
+              ))}
+            </div>
           )}
         </div>
       </div>
     </div>
   );
 
-  const backCount = displayBackLogos.length;
-  const backLayoutClass =
-    backCount <= 5
-      ? 'flex flex-wrap items-center justify-center gap-3 sm:gap-4'
-      : backCount <= 12
-        ? 'grid grid-cols-6 gap-2 sm:gap-2.5 place-items-center'
-        : backCount <= 18
-          ? 'grid grid-cols-6 gap-1.5 sm:gap-2 place-items-center'
-          : 'grid grid-cols-8 gap-1.5 place-items-center';
-
-  const backLogoSizeClass =
+  const backCount = orderedBackLogos.length;
+  const backTileClass =
     backCount <= 3
-      ? 'h-20 sm:h-24 w-24 sm:w-28'
-      : backCount <= 5
-        ? 'h-16 sm:h-20 w-16 sm:w-20'
-        : backCount <= 12
-          ? 'h-12 sm:h-14 w-full'
-          : backCount <= 18
-            ? 'h-9 sm:h-11 w-full'
-            : 'h-8 sm:h-9 w-full';
+      ? 'w-20 h-20 sm:w-28 sm:h-28 p-2 sm:p-2.5'
+      : backCount <= 6
+        ? 'w-16 h-16 sm:w-22 sm:h-22 p-1.5'
+        : 'w-14 h-14 sm:w-16 sm:h-16 p-1';
 
   const BackCard = (
     <div
       dir="rtl"
       style={{
-        background: `radial-gradient(circle at 50% 45%, rgba(56,189,248,0.22) 0%, transparent 65%), linear-gradient(135deg, ${backBg} 0%, #0a3480 52%, #04133a 100%)`,
+        background: `radial-gradient(circle at 50% 45%, rgba(56,189,248,0.22) 0%, transparent 65%), linear-gradient(135deg, ${backBg} 0%, #083284 52%, #04143c 100%)`,
         color: textColor
       }}
-      className="print-id-card relative w-full max-w-[540px] aspect-[85.6/54] min-h-[330px] rounded-xl overflow-hidden shadow-xl border border-cyan-300/40 select-none flex flex-col justify-between"
+      className="print-id-card relative w-full max-w-[560px] aspect-[85.6/54] min-h-[340px] rounded-xl overflow-hidden shadow-2xl border border-amber-300/35 select-none flex flex-col justify-between"
     >
       {circuitSvg}
 
-      {/* Top Gold Metallic Banner */}
+      {/* Bottom-left subtle polygon accents + Bottom-right sweeping Egyptian Flag wave */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1200 750"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 w-full h-full z-0"
+      >
+        <defs>
+          <clipPath id="egyptWaveDiagonal">
+            <path d="M1200,456 C1050,520 910,620 728,750 L1200,750 Z" />
+          </clipPath>
+        </defs>
+        <g fill="rgba(56,189,248,0.12)" stroke="rgba(125,211,252,0.22)" strokeWidth="1.5">
+          <polygon points="0,750 0,570 130,595" />
+          <polygon points="0,750 130,595 220,750" />
+          <polygon points="130,595 280,680 220,750" />
+        </g>
+        <g clipPath="url(#egyptWaveDiagonal)">
+          <rect x="700" y="456" width="500" height="118" fill="#ce1126" />
+          <rect x="700" y="574" width="500" height="82" fill="#ffffff" />
+          <rect x="700" y="656" width="500" height="98" fill="#09090b" />
+        </g>
+        <path d="M1200,456 C1050,520 910,620 728,750" fill="none" stroke="#f59e0b" strokeWidth="8" />
+      </svg>
+
+      {/* Top Centered Wide Gold Metallic Banner */}
       {backTitleAr ? (
-        <div className="relative z-10 pt-2.5 sm:pt-3 px-3 flex justify-center">
+        <div className="relative z-10 pt-3 sm:pt-3.5 px-4 flex justify-center">
           <div
-            className="px-5 sm:px-8 py-1 rounded-full shadow-md border border-amber-200/90 flex items-center gap-2"
+            className="px-6 sm:px-10 py-1 rounded-full shadow-md border border-amber-200/90 flex items-center gap-2.5"
             style={{
-              background: 'linear-gradient(135deg, #ca8a04 0%, #fde68a 26%, #f59e0b 54%, #fde047 80%, #b45309 100%)'
+              background: 'linear-gradient(135deg, #b47a08 0%, #f9e392 26%, #e6aa28 54%, #fde68a 80%, #a16207 100%)'
             }}
           >
             <span className="text-amber-100 drop-shadow text-[10px] sm:text-xs">★</span>
-            <span className="text-[9.5px] sm:text-[12px] font-black text-[#04133a] font-display whitespace-nowrap">
+            <span className="text-[10px] sm:text-[13px] font-black text-[#061844] font-display whitespace-nowrap">
               {backTitleAr}
             </span>
             <span className="text-amber-100 drop-shadow text-[10px] sm:text-xs">★</span>
           </div>
         </div>
       ) : (
-        <div className="pt-2" />
+        <div className="pt-3" />
       )}
 
-      {/* Partner Logos Grid / Row (Logos Only — No White Boxes) */}
-      <div className={`relative z-10 px-3 sm:px-5 py-2 flex-1 min-h-[140px] content-center ${backLayoutClass}`}>
-        {displayBackLogos.map((logo) => (
+      {/* White Square Logo Tiles Row (MOSS, Hekayet Watan, SDG + any extras) */}
+      <div className="relative z-10 px-4 sm:px-8 pt-2 flex flex-wrap items-center justify-center gap-3 sm:gap-5">
+        {orderedBackLogos.map((logo) => (
           <div
             key={logo.id}
             title={logo.name}
-            className={`${backLogoSizeClass} flex items-center justify-center`}
+            className={`${backTileClass} rounded-sm bg-white shadow-xl flex items-center justify-center shrink-0`}
           >
-            <SafeImage
-              src={logo.logo_url}
-              alt={logo.name}
-              className="max-h-full max-w-full object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
-            />
+            <SafeImage src={logo.logo_url} alt={logo.name} className="w-full h-full object-contain" />
           </div>
         ))}
       </div>
 
-      {/* Bottom Showcase Strip: Egyptian Flag Wave + Pyramids + Centered Brand + Gold Slogan */}
-      <div className="relative z-10 h-[106px] sm:h-[114px] shrink-0 flex flex-col items-center justify-end pb-2.5 overflow-hidden">
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 1200 240"
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 w-full h-full"
-        >
-          <defs>
-            <clipPath id="egyptWaveClip">
-              <path d="M1200,0 C1060,55 930,145 730,240 L1200,240 Z" />
-            </clipPath>
-          </defs>
-          <g fill="rgba(14,116,144,0.45)" stroke="rgba(103,232,249,0.35)" strokeWidth="2">
-            <polygon points="15,240 125,110 235,240" />
-            <polygon points="175,240 265,135 355,240" />
-          </g>
-          <g clipPath="url(#egyptWaveClip)">
-            <rect x="700" y="0" width="500" height="90" fill="#ce1126" />
-            <rect x="700" y="90" width="500" height="75" fill="#ffffff" />
-            <rect x="700" y="165" width="500" height="80" fill="#09090b" />
-          </g>
-          <path d="M1200,0 C1060,55 930,145 730,240" fill="none" stroke="#f59e0b" strokeWidth="5" />
-        </svg>
+      {/* Centered Founder Block */}
+      <div className="relative z-10 text-center px-4 py-1">
+        {founderLabelAr && (
+          <p className="text-sm sm:text-lg font-black text-amber-400 font-display leading-tight drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]">
+            {founderLabelAr}
+          </p>
+        )}
+        {founderNameAr && (
+          <p className="text-base sm:text-2xl font-black text-white font-display leading-tight mt-0.5 drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]">
+            {founderNameAr}
+          </p>
+        )}
+      </div>
 
-        <div className="relative z-10 flex items-center justify-center gap-2 mb-1.5">
-          {backCenterInitiativeLogo && (
-            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-white p-0.5 border border-cyan-300 shadow overflow-hidden shrink-0">
-              <SafeImage src={backCenterInitiativeLogo} alt={headerTitleAr || 'شعار المبادرة'} className="w-full h-full object-contain rounded-full" />
-            </div>
-          )}
-          {(headerTitleAr || headerTitleEn) && (
-            <div className="text-center">
-              {headerTitleAr && (
-                <p className="text-xs sm:text-sm font-black text-white font-display leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
-                  {headerTitleAr}
-                </p>
-              )}
-              {headerTitleEn && (
-                <p className="text-[6.5px] sm:text-[8px] font-extrabold text-cyan-300 tracking-wider uppercase mt-0.5 drop-shadow">
-                  {headerTitleEn}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
+      {/* Bottom Area: Gold Slogan Pill (bottom-left) + Card ID */}
+      <div className="relative z-10 h-14 sm:h-16 flex items-center justify-end px-4 sm:px-8 pb-3">
         {backSloganAr && (
           <div
-            className="relative z-10 px-5 sm:px-8 py-0.5 rounded-full shadow border border-amber-200/90"
+            className="px-6 sm:px-10 py-1 rounded-full shadow-lg border border-amber-200/90 mr-auto sm:ml-6"
             style={{
-              background: 'linear-gradient(135deg, #ca8a04 0%, #fde68a 26%, #f59e0b 54%, #fde047 80%, #b45309 100%)'
+              background: 'linear-gradient(135deg, #b47a08 0%, #f9e392 26%, #e6aa28 54%, #fde68a 80%, #a16207 100%)'
             }}
           >
-            <span className="text-[8.5px] sm:text-[10.5px] font-black text-[#04133a] font-display whitespace-nowrap">
+            <span className="text-[9.5px] sm:text-[12px] font-black text-[#061844] font-display whitespace-nowrap">
               {backSloganAr}
             </span>
           </div>
         )}
 
         {showStamp && stampPosition === 'back_left' && (
-          <div className="absolute left-4 bottom-7 z-10 w-12 h-12 sm:w-16 sm:h-16 rounded-full bg-white p-0.5 border-2 border-amber-300 shadow-lg overflow-hidden flex items-center justify-center">
+          <div className="absolute left-4 bottom-8 z-10 w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-white p-0.5 border-2 border-amber-300 shadow-lg overflow-hidden flex items-center justify-center">
             <SafeImage src={stampUrl} alt="الختم الرسمي" className="w-full h-full object-contain rounded-full" />
           </div>
         )}

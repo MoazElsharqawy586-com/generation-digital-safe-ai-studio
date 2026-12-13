@@ -1,3 +1,27 @@
+import { EGYPTIAN_GOVERNORATES } from './egyptianNationalId';
+
+export interface LmsTraineeProfile {
+  id: number;
+  user_id?: number | null;
+  trainee_number?: string;
+  member_number?: string | null;
+  member_id?: number | null;
+  full_name?: string;
+  email?: string;
+  phone?: string;
+  whatsapp?: string;
+  governorate?: string;
+  qualification?: string;
+  organization?: string;
+  job_title?: string;
+  specialization?: string;
+  avatar_url?: string;
+  is_instructor?: number | boolean;
+  status?: string;
+}
+
+export const EGYPT_GOVERNORATES: string[] = Object.values(EGYPTIAN_GOVERNORATES);
+
 export interface LmsCourse {
   id: number;
   slug?: string;

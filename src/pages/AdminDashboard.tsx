@@ -16,7 +16,8 @@ import {
   Settings,
   Shield,
   UserCheck,
-  Users
+  Users,
+  Video
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiFetch } from '../lib/authFetch';
@@ -31,6 +32,7 @@ import {
   AdminTrainingsProjectsTab
 } from './admin/AdminOrgContentSection';
 import {
+  AdminCertificateImagesTab,
   AdminCertificatesTab,
   AdminMediaLibraryTab,
   AdminPartnersTab
@@ -44,6 +46,7 @@ import {
 import { AdminLogosIdentitySection } from './admin/AdminLogosIdentitySection';
 import { AdminCommitteesWorkspaceTab, AdminOrgHierarchyTab } from './admin/AdminOrgHierarchySection';
 import { AdminLmsDashboard } from './lms/AdminLmsDashboard';
+import { AdminAcademySection } from './academy/AdminAcademySection';
 
 const AdminLoginGate: React.FC = () => {
   const { user, applyAuthSession, logout, navigate } = useApp();
@@ -205,31 +208,34 @@ export const AdminDashboard: React.FC = () => {
 
   const navItems = [
     { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, perm: 'dashboard' },
-    { id: 'logos', label: 'إدارة الشعارات والهوية البصرية', icon: ImageIcon, perm: 'logos' },
-    { id: 'applications', label: 'طلبات العضوية', icon: UserCheck, perm: 'applications' },
     { id: 'members', label: 'إدارة الأعضاء', icon: Users, perm: 'members' },
-    { id: 'cards', label: 'الكارنيهات والشعارات', icon: CreditCard, perm: 'cards' },
+    { id: 'applications', label: 'إدارة طلبات الانضمام', icon: UserCheck, perm: 'applications' },
+    { id: 'cards', label: 'إدارة الكارنيهات', icon: CreditCard, perm: 'cards' },
+    { id: 'certificates', label: 'إدارة الشهادات التدريبية', icon: Award, perm: 'certificates' },
+    { id: 'trainings', label: 'إدارة التدريبات', icon: GraduationCap, perm: 'trainings' },
+    { id: 'cert-images', label: 'إدارة صور الشهادات', icon: ImageIcon, perm: 'certificates' },
+    { id: 'admins', label: 'إدارة صلاحيات المستخدمين', icon: Shield, perm: 'admins' },
+    { id: 'audit', label: 'سجل العمليات الإدارية', icon: History, perm: 'audit' },
+    { id: 'logos', label: 'الشعارات والهوية البصرية', icon: ImageIcon, perm: 'logos' },
     { id: 'org-hierarchy', label: 'الهيكل التنظيمي والتعيينات', icon: Shield, perm: 'org:manage' },
     { id: 'leadership', label: 'القيادات', icon: Shield, perm: 'leadership' },
     { id: 'committees', label: 'اللجان', icon: Building2, perm: 'committees' },
     { id: 'committee-workspace', label: 'مساحة عمل اللجنة', icon: FolderKanban, perm: 'committees:workspace' },
+    { id: 'academy', label: 'إدارة الأكاديمية', icon: Video, perm: 'lms' },
     { id: 'lms', label: 'نظام التدريب والتعليم (LMS)', icon: GraduationCap, perm: 'lms' },
     { id: 'news', label: 'الأخبار', icon: FileText, perm: 'news' },
     { id: 'events', label: 'الأنشطة والفعاليات', icon: Calendar, perm: 'events' },
-    { id: 'trainings', label: 'البرامج التدريبية', icon: GraduationCap, perm: 'trainings' },
     { id: 'projects', label: 'المشروعات', icon: FolderKanban, perm: 'projects' },
     { id: 'media', label: 'المعرض والمكتبة', icon: ImageIcon, perm: 'media' },
-    { id: 'certificates', label: 'الشهادات الإلكترونية', icon: Award, perm: 'certificates' },
     { id: 'partners', label: 'الشركاء والشريط المتحرك', icon: BookOpen, perm: 'partners' },
     { id: 'contacts', label: 'رسائل التواصل', icon: Mail, perm: 'contacts' },
-    { id: 'settings', label: 'إعدادات الموقع و SEO', icon: Settings, perm: 'settings' },
-    { id: 'admins', label: 'المشرفون والصلاحيات', icon: Shield, perm: 'admins' },
-    { id: 'audit', label: 'سجل العمليات', icon: History, perm: 'audit' }
+    { id: 'settings', label: 'إعدادات الموقع و SEO', icon: Settings, perm: 'settings' }
   ].filter((item) => {
     if (item.id === 'logos') return hasPermission('logos') || hasPermission('settings');
     if (item.id === 'org-hierarchy') return hasPermission('org:manage') || hasPermission('leadership');
     if (item.id === 'committee-workspace') return hasPermission('committees:workspace') || hasPermission('committees');
-    if (item.id === 'lms') return hasPermission('lms') || hasPermission('trainings');
+    if (item.id === 'academy' || item.id === 'lms') return hasPermission('lms') || hasPermission('trainings');
+    if (item.id === 'cert-images') return hasPermission('certificates') || hasPermission('trainings');
     return hasPermission(item.perm);
   });
 
@@ -297,6 +303,7 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'leadership' && <AdminLeadershipTab />}
         {activeTab === 'committees' && <AdminCommitteesTab />}
         {activeTab === 'committee-workspace' && <AdminCommitteesWorkspaceTab />}
+        {activeTab === 'academy' && <AdminAcademySection />}
         {activeTab === 'lms' && <AdminLmsDashboard />}
         {activeTab === 'news' && <AdminNewsTab />}
         {activeTab === 'events' && <AdminEventsTab />}
@@ -304,6 +311,7 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'projects' && <AdminTrainingsProjectsTab mode="projects" />}
         {activeTab === 'media' && <AdminMediaLibraryTab />}
         {activeTab === 'certificates' && <AdminCertificatesTab />}
+        {activeTab === 'cert-images' && <AdminCertificateImagesTab />}
         {activeTab === 'partners' && <AdminPartnersTab />}
         {activeTab === 'contacts' && <AdminContactsTab />}
         {activeTab === 'settings' && <AdminSettingsTab />}

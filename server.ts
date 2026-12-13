@@ -8,6 +8,7 @@ import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import { db, initDatabase, generateSafeCode, generateNextMemberNumber, saveMediaBlob } from './server/db.ts';
 import { initLmsDatabase } from './server/lms-db.ts';
+import { initAcademyLiveDatabase } from './server/academy-db.ts';
 import {
   type AuthedRequest,
   SESSION_COOKIE_NAME,
@@ -20,6 +21,8 @@ import adminRoutes from './server/routes-admin.ts';
 import orgRouter from './server/routes-org.ts';
 import lmsAdminRouter from './server/routes-lms-admin.ts';
 import lmsStudentRouter from './server/routes-lms-student.ts';
+import academyRouter from './server/routes-academy.ts';
+import { attachAcademyWebSocketServer } from './server/academy-ws.ts';
 import { addLiveClient, broadcastLiveSync } from './server/liveSync.ts';
 import {
   buildRobotsTxt,
@@ -34,6 +37,7 @@ import {
 
 initDatabase();
 initLmsDatabase();
+initAcademyLiveDatabase();
 
 const app = express();
 const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
@@ -911,7 +915,8 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
   const row = db
     .prepare(
       `SELECT mc.id, mc.card_number, mc.issue_date, mc.expiry_date, mc.status as card_status, mc.design_id,
-              m.full_name, m.full_name_en, m.member_number, m.national_id_number, m.avatar_url, m.governorate, m.position_title, m.status as member_status,
+              mc.card_version, mc.template_version, mc.suspend_reason,
+              m.full_name, m.full_name_en, m.member_number, m.avatar_url, m.governorate, m.position_title, m.status as member_status,
               c.name_ar as committee_name, c.name_en as committee_name_en
        FROM membership_cards mc
        JOIN members m ON m.id = mc.member_id
@@ -921,7 +926,13 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
           OR m.member_number = ?
           OR m.national_id_number = ?
           OR mc.qr_token = ?
-       ORDER BY mc.id DESC
+       ORDER BY
+         CASE
+           WHEN mc.status = 'active' AND COALESCE(mc.card_version, 1) >= 2 THEN 0
+           WHEN mc.status != 'archived' THEN 1
+           ELSE 2
+         END,
+         mc.id DESC
        LIMIT 1`
     )
     .get(normalizedCode, normalizedCode, paddedNumeric, normalizedCode, normalizedCode) as any;
@@ -934,13 +945,13 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
       if (pendingApp) {
         const msg =
           pendingApp.status === 'rejected'
-            ? `الطلب المرتبط بهذا الرقم القومي (${pendingApp.application_number}) مرفوض حاليًا.`
-            : `الطلب (${pendingApp.application_number}) المرتبط بهذا الرقم القومي قيد المراجعة ولم يُصدر له كارنيه بعد.`;
+            ? `الطلب (${pendingApp.application_number}) مرفوض حاليًا.`
+            : `الطلب (${pendingApp.application_number}) قيد المراجعة ولم يُصدر له كارنيه بعد.`;
         res.status(404).json({ valid: false, error: msg });
         return;
       }
     }
-    res.status(404).json({ valid: false, error: 'رقم الكارنيه أو رقم العضوية أو الرقم القومي غير مسجل' });
+    res.status(404).json({ valid: false, error: 'رقم الكارنيه أو رقم العضوية غير مسجل' });
     return;
   }
 
@@ -955,8 +966,19 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
   const verifyUrl = `${baseUrl}/verify?card=${encodeURIComponent(row.card_number)}`;
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 220, margin: 1 });
 
+  const isLegacy = Number(row.card_version || 1) < 2 || row.card_status === 'archived';
+  const valid = !isLegacy && row.card_status === 'active' && row.member_status === 'active';
+  const statusLabel =
+    row.card_status === 'archived'
+      ? 'نسخة قديمة مؤرشفة'
+      : row.card_status === 'suspended' || row.member_status !== 'active'
+        ? 'موقوفة'
+        : 'سارية';
+
   res.json({
-    valid: row.card_status === 'active' && row.member_status === 'active',
+    valid,
+    statusLabel,
+    isLegacy,
     card: row,
     design,
     logos,
@@ -969,11 +991,19 @@ app.get('/api/public/verify/certificate/:certNumber', async (req, res) => {
   const code = String(req.params.certNumber || '').trim();
   const cert = db
     .prepare(
-      `SELECT certificate_number, recipient_name, course_title, issue_date, trainer_name, template_style,
-              activity_type, hours_count, grade_ar, title_ar, subtitle_ar, body_text_ar, primary_color, accent_color, status
-       FROM certificates WHERE upper(certificate_number) = upper(?)`
+      `SELECT cert.certificate_number, cert.recipient_name, cert.course_title, cert.issue_date, cert.trainer_name, cert.template_style,
+              cert.activity_type, cert.hours_count, cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
+              cert.primary_color, cert.accent_color, cert.status, cert.status_reason, COALESCE(cert.is_published, 1) as is_published,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
+              COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
+              COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
+              COALESCE(NULLIF(cert.organizer_snapshot, ''), t.organizer_ar, 'مبادرة جيل رقمي آمن') as organizer_snapshot
+       FROM certificates cert
+       LEFT JOIN trainings t ON t.id = cert.training_id
+       WHERE upper(cert.certificate_number) = upper(?) OR lower(cert.qr_token) = lower(?)`
     )
-    .get(code) as any;
+    .get(code, code) as any;
   if (!cert) {
     res.status(404).json({ valid: false, error: 'الشهادة غير موجودة' });
     return;
@@ -981,10 +1011,37 @@ app.get('/api/public/verify/certificate/:certNumber', async (req, res) => {
   const baseUrl = resolveBaseUrl(req);
   const verifyUrl = `${baseUrl}/verify?cert=${encodeURIComponent(cert.certificate_number)}`;
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 200, margin: 1 });
-  res.json({ valid: cert.status === 'valid', certificate: cert, qrDataUrl, verifyUrl });
+  const isValid = cert.status === 'valid' && Number(cert.is_published ?? 1) === 1;
+  const statusLabel = isValid ? 'سارية' : 'موقوفة';
+  res.json({ valid: isValid, statusLabel, certificate: cert, qrDataUrl, verifyUrl });
 });
 
 // ==================== MEMBER PORTAL ====================
+function fetchMemberScopedCertificates(memberId: number | null, email: string) {
+  return db
+    .prepare(
+      `SELECT cert.id, cert.certificate_number, cert.member_id, cert.recipient_name, cert.course_title, cert.issue_date,
+              cert.trainer_name, cert.template_style, cert.activity_type, cert.training_id, cert.event_id,
+              cert.hours_count, cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
+              cert.primary_color, cert.accent_color, cert.status, cert.status_reason, COALESCE(cert.is_published, 1) as is_published,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
+              COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
+              COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
+              COALESCE(NULLIF(cert.organizer_snapshot, ''), t.organizer_ar, 'مبادرة جيل رقمي آمن') as organizer_snapshot
+       FROM certificates cert
+       LEFT JOIN trainings t ON t.id = cert.training_id
+       WHERE cert.status = 'valid'
+         AND COALESCE(cert.is_published, 1) = 1
+         AND (
+           (? IS NOT NULL AND cert.member_id = ?)
+           OR (cert.member_id IS NULL AND cert.recipient_email != '' AND lower(cert.recipient_email) = lower(?))
+         )
+       ORDER BY cert.issue_date DESC, cert.id DESC`
+    )
+    .all(memberId, memberId, email) as any[];
+}
+
 app.get('/api/member/profile', requireAuth, async (req: AuthedRequest, res) => {
   const member = db
     .prepare(
@@ -998,9 +1055,7 @@ app.get('/api/member/profile', requireAuth, async (req: AuthedRequest, res) => {
     .prepare('SELECT * FROM notifications WHERE lower(target_email) = lower(?) ORDER BY created_at DESC LIMIT 20')
     .all(req.user!.email);
 
-  const rawCertificates = db
-    .prepare('SELECT * FROM certificates WHERE lower(recipient_email) = lower(?) OR member_id = ? ORDER BY issue_date DESC, id DESC')
-    .all(req.user!.email, member?.id || -1) as any[];
+  const rawCertificates = fetchMemberScopedCertificates(member?.id ?? null, req.user!.email);
 
   const baseUrl = resolveBaseUrl(req);
   const certificates = await Promise.all(
@@ -1012,20 +1067,91 @@ app.get('/api/member/profile', requireAuth, async (req: AuthedRequest, res) => {
   );
 
   let cardData: any = null;
+  let hasLegacyArchivedCard = false;
   if (member) {
-    const card = db.prepare('SELECT * FROM membership_cards WHERE member_id = ? ORDER BY id DESC LIMIT 1').get(member.id) as any;
-    if (card) {
+    const activeV2Card = db
+      .prepare(
+        `SELECT * FROM membership_cards
+         WHERE member_id = ? AND status != 'archived' AND COALESCE(card_version, 1) >= 2
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(member.id) as any;
+
+    if (activeV2Card) {
       const design =
-        db.prepare('SELECT * FROM card_designs WHERE id = ?').get(card.design_id || 1) ||
+        db.prepare('SELECT * FROM card_designs WHERE id = ?').get(activeV2Card.design_id || 1) ||
         db.prepare('SELECT * FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get();
       const logos = db.prepare('SELECT * FROM card_logos WHERE is_active = 1 ORDER BY sort_order ASC, id ASC').all();
-      const verifyUrl = `${baseUrl}/verify?card=${encodeURIComponent(card.card_number)}`;
+      const verifyUrl = `${baseUrl}/verify?card=${encodeURIComponent(activeV2Card.card_number)}`;
       const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 220, margin: 1 });
-      cardData = { card, design, logos, qrDataUrl };
+      cardData = { card: activeV2Card, design, logos, qrDataUrl };
+    } else {
+      const anyLegacy = db.prepare('SELECT id FROM membership_cards WHERE member_id = ? LIMIT 1').get(member.id);
+      hasLegacyArchivedCard = Boolean(anyLegacy);
     }
   }
 
-  res.json({ member, cardData, notifications, certificates });
+  res.json({ member, cardData, hasLegacyArchivedCard, notifications, certificates });
+});
+
+app.get('/api/member/certificates', requireAuth, async (req: AuthedRequest, res) => {
+  const member = db
+    .prepare('SELECT id, full_name, email, member_number FROM members WHERE user_id = ? OR lower(email) = lower(?)')
+    .get(req.user!.userId, req.user!.email) as any;
+
+  const rawCertificates = fetchMemberScopedCertificates(member?.id ?? null, req.user!.email);
+  const baseUrl = resolveBaseUrl(req);
+  const certificates = await Promise.all(
+    rawCertificates.map(async (c) => {
+      const verifyUrl = `${baseUrl}/verify?cert=${encodeURIComponent(c.certificate_number)}`;
+      const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 200, margin: 1 });
+      return { ...c, verifyUrl, qrDataUrl };
+    })
+  );
+
+  res.json({ certificates, member });
+});
+
+app.get('/api/member/certificates/:id', requireAuth, async (req: AuthedRequest, res) => {
+  const certId = Number(req.params.id);
+  const member = db
+    .prepare('SELECT id, email FROM members WHERE user_id = ? OR lower(email) = lower(?)')
+    .get(req.user!.userId, req.user!.email) as any;
+
+  const cert = db
+    .prepare(
+      `SELECT cert.*,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
+              COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
+              COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
+              COALESCE(NULLIF(cert.organizer_snapshot, ''), t.organizer_ar, 'مبادرة جيل رقمي آمن') as organizer_snapshot
+       FROM certificates cert
+       LEFT JOIN trainings t ON t.id = cert.training_id
+       WHERE cert.id = ?`
+    )
+    .get(certId) as any;
+
+  if (!cert) {
+    res.status(404).json({ error: 'الشهادة غير موجودة' });
+    return;
+  }
+
+  const ownsByMember = member?.id && cert.member_id && Number(cert.member_id) === Number(member.id);
+  const ownsByEmail = !cert.member_id && cert.recipient_email && cert.recipient_email.toLowerCase() === req.user!.email.toLowerCase();
+  if (!ownsByMember && !ownsByEmail) {
+    res.status(403).json({ error: 'غير مصرح لك بعرض شهادات عضو آخر' });
+    return;
+  }
+  if (cert.status !== 'valid' || Number(cert.is_published ?? 1) !== 1) {
+    res.status(403).json({ error: 'هذه الشهادة غير متاحة للعرض حاليًا' });
+    return;
+  }
+
+  const baseUrl = resolveBaseUrl(req);
+  const verifyUrl = `${baseUrl}/verify?cert=${encodeURIComponent(cert.certificate_number)}`;
+  const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 200, margin: 1 });
+  res.json({ ...cert, verifyUrl, qrDataUrl });
 });
 
 // ==================== ADMIN & LMS ROUTES ====================
@@ -1033,6 +1159,7 @@ app.use('/api/admin', orgRouter);
 app.use('/api/admin', adminRoutes);
 app.use('/api/lms', lmsStudentRouter);
 app.use('/api/lms', lmsAdminRouter);
+app.use('/api/academy', academyRouter);
 
 // ==================== URL, GOOGLE VERIFICATION, MANIFEST, SITEMAP & ROBOTS ====================
 // Explicit Google Search Console HTML Verification endpoint (never redirected to SPA)
@@ -1220,11 +1347,14 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
       desc: 'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية والشهادات الصادرة عن المبادرة.'
     },
     '/student-portal': { title: `بوابة المتدرب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/student-portal/academy': { title: `الأكاديمية التدريبية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/academy': { title: `قاعة المحاضرات المباشرة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
     '/instructor': { title: `بوابة المدرب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
     '/admin': { title: `لوحة الإدارة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
     '/dashboard': { title: `لوحة التحكم | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
     '/login': { title: `تسجيل الدخول | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/member': { title: `بوابة العضو والكارنيه الإلكتروني | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true }
+    '/member': { title: `بوابة العضو والكارنيه الإلكتروني | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
+    '/my-certificates': { title: `شهاداتي التدريبية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true }
   };
 
   let pageTitle = routeMetaMap[cleanPath]?.title || defaultTitle;
@@ -1233,7 +1363,7 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   let ogType: 'website' | 'article' = 'website';
   let ogImage = defaultShareImage;
   let ogImageAlt = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
-  const isPortalSubroute = cleanPath.startsWith('/student-portal') || cleanPath.startsWith('/instructor') || cleanPath.startsWith('/admin');
+  const isPortalSubroute = cleanPath.startsWith('/student-portal') || cleanPath.startsWith('/academy') || cleanPath.startsWith('/instructor') || cleanPath.startsWith('/admin');
   let robotsContent = routeMetaMap[cleanPath]?.noindex || isPortalSubroute ? 'noindex, nofollow' : 'index, follow';
   let extraMeta = '';
 
@@ -1605,6 +1735,7 @@ async function startServer() {
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Safe Digital Generation platform running at http://0.0.0.0:${PORT}`);
   });
+  attachAcademyWebSocketServer(server);
 
   const shutdown = () => {
     server.close(() => {

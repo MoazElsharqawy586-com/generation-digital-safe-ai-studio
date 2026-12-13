@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, Download, Printer } from 'lucide-react';
+import { Award, CheckCircle2, Download, ExternalLink, FileText, Printer, ShieldAlert } from 'lucide-react';
 import { SafeImage } from './SafeImage';
 
 export interface CertificateDisplayData {
@@ -18,6 +18,13 @@ export interface CertificateDisplayData {
   primary_color?: string;
   accent_color?: string;
   status: string;
+  status_reason?: string;
+  is_published?: number;
+  certificate_image_url?: string;
+  certificate_image_mime?: string;
+  training_title_snapshot?: string;
+  training_date_snapshot?: string;
+  organizer_snapshot?: string;
 }
 
 interface CertificateViewProps {
@@ -64,6 +71,16 @@ function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, x: number, 
 export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUrl, compactActions = false }) => {
   const [exporting, setExporting] = useState(false);
 
+  const uploadedUrl = String(cert.certificate_image_url || '').trim();
+  const hasUploadedCert = Boolean(uploadedUrl);
+  const isPdfFile = Boolean(
+    cert.certificate_image_mime?.toLowerCase().includes('pdf') || /\.pdf(\?|$)/i.test(uploadedUrl)
+  );
+  const displayTrainingTitle = cert.training_title_snapshot || cert.course_title;
+  const displayTrainingDate = cert.training_date_snapshot || cert.issue_date;
+  const displayOrganizer = cert.organizer_snapshot || cert.trainer_name || 'مبادرة جيل رقمي آمن';
+  const isValid = cert.status === 'valid' && Number(cert.is_published ?? 1) === 1;
+
   const preset = STYLE_PRESETS[cert.template_style || 'official_navy'] || STYLE_PRESETS.official_navy;
   const primaryColor = cert.primary_color || preset.primary;
   const accentColor = cert.accent_color || preset.accent;
@@ -74,7 +91,36 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
     cert.body_text_ar ||
     'تشهد إدارة مبادرة جيل رقمي آمن بأن المشارك / المتدرب قد أتم بنجاح جميع المتطلبات والمهارات العملية المقررة في:';
 
-  const downloadPng = async () => {
+  const downloadOriginalFile = async () => {
+    if (!uploadedUrl) return;
+    setExporting(true);
+    try {
+      const extMatch = uploadedUrl.match(/\.([a-z0-9]+)(?:\?|$)/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : isPdfFile ? 'pdf' : 'png';
+      const filename = `SDG-Certificate-${cert.certificate_number || 'official'}.${ext}`;
+      const res = await fetch(uploadedUrl);
+      if (res.ok) {
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+        return;
+      }
+      const fallbackLink = document.createElement('a');
+      fallbackLink.href = uploadedUrl;
+      fallbackLink.download = filename;
+      fallbackLink.click();
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const downloadLegacyCanvasPng = async () => {
     setExporting(true);
     try {
       const W = 1400;
@@ -88,7 +134,6 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle corner glow
       const bgGrad = ctx.createLinearGradient(0, 0, W, H);
       bgGrad.addColorStop(0, preset.bgTint);
       bgGrad.addColorStop(0.5, '#FFFFFF');
@@ -96,7 +141,6 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
       ctx.fillStyle = bgGrad;
       ctx.fillRect(48, 48, W - 96, H - 96);
 
-      // Outer primary border & inner accent border
       ctx.strokeStyle = primaryColor;
       ctx.lineWidth = 26;
       ctx.strokeRect(24, 24, W - 48, H - 48);
@@ -135,7 +179,6 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
       ctx.font = 'bold 48px Cairo, sans-serif';
       ctx.fillText(titleAr, W / 2, 304);
 
-      // Divider
       ctx.strokeStyle = accentColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -153,7 +196,7 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
 
       ctx.fillStyle = primaryColor;
       ctx.font = 'bold 34px Cairo, sans-serif';
-      wrapCanvasText(ctx, cert.course_title, W / 2, Math.max(afterBodyY + 115, 540), 1080, 42);
+      wrapCanvasText(ctx, displayTrainingTitle, W / 2, Math.max(afterBodyY + 115, 540), 1080, 42);
 
       const metaParts = [
         cert.hours_count && cert.hours_count > 0 ? `عدد الساعات: ${cert.hours_count} ساعة` : '',
@@ -168,7 +211,7 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
       ctx.fillStyle = '#475569';
       ctx.font = '600 20px Cairo, sans-serif';
       ctx.fillText(
-        `تاريخ الإصدار: ${cert.issue_date}   |   الجهة المانحة / المدرب: ${cert.trainer_name || 'لجنة التدريب والتثقيف'}   |   رقم الشهادة: ${cert.certificate_number}`,
+        `تاريخ التدريب/الإصدار: ${displayTrainingDate}   |   الجهة المنظمة: ${displayOrganizer}   |   رقم الشهادة: ${cert.certificate_number}`,
         W / 2,
         715
       );
@@ -194,6 +237,130 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
     }
   };
 
+  // ==================== OFFICIAL ADMIN-UPLOADED CERTIFICATE VIEW ====================
+  if (hasUploadedCert) {
+    return (
+      <div className="space-y-4">
+        <div className="print-area bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-lg max-w-4xl mx-auto">
+          {/* Certificate Header Bar */}
+          <div className="px-5 py-4 bg-[#071f4b] text-white flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs text-amber-300 font-semibold">
+                <Award className="w-4 h-4 shrink-0" />
+                <span>الشهادة التدريبية الرسمية المعتمدة — {displayOrganizer}</span>
+              </div>
+              <h3 className="text-base sm:text-lg font-bold font-display text-white">{displayTrainingTitle}</h3>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold ${
+                isValid ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40' : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+              }`}
+            >
+              {isValid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+              <span>{isValid ? 'شهادة سارية ومعتمدة' : 'موقوفة / غير متاحة'}</span>
+            </span>
+          </div>
+
+          {!isValid && cert.status_reason && (
+            <div className="px-5 py-2.5 bg-rose-50 border-b border-rose-200 text-xs text-rose-800 font-semibold">
+              سبب الإيقاف: {cert.status_reason}
+            </div>
+          )}
+
+          {/* Original Admin-Uploaded Certificate Media */}
+          <div className="p-4 sm:p-6 bg-slate-50 flex flex-col items-center justify-center">
+            {isPdfFile ? (
+              <div className="w-full space-y-3">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-2 font-semibold">
+                    <FileText className="w-4 h-4 text-rose-600" />
+                    <span>ملف الشهادة الرسمي (PDF)</span>
+                  </span>
+                  <a
+                    href={uploadedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                  >
+                    <span>فتح الملف بحجم كامل</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+                <iframe
+                  src={uploadedUrl}
+                  title={`شهادة ${displayTrainingTitle}`}
+                  className="w-full h-[540px] rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+            ) : (
+              <div className="w-full bg-white rounded-xl border border-slate-200 p-2 shadow-sm">
+                <img
+                  src={uploadedUrl}
+                  alt={`شهادة ${displayTrainingTitle} — ${cert.recipient_name}`}
+                  className="w-full max-h-[680px] object-contain mx-auto rounded-lg"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Authenticated Recipient & Training Metadata Strip */}
+          <div className="px-5 py-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2 text-xs flex-1">
+              <div>
+                <p className="text-slate-500">اسم العضو</p>
+                <p className="font-bold text-slate-950 text-sm">{cert.recipient_name}</p>
+              </div>
+              <div>
+                <p className="text-slate-500">التدريب</p>
+                <p className="font-bold text-slate-900">{displayTrainingTitle}</p>
+              </div>
+              <div>
+                <p className="text-slate-500">تاريخ التدريب</p>
+                <p className="font-bold text-slate-900 font-mono-num">{displayTrainingDate}</p>
+              </div>
+              <div>
+                <p className="text-slate-500">رقم الشهادة</p>
+                <p className="font-bold text-blue-800 font-mono-num">{cert.certificate_number}</p>
+              </div>
+            </div>
+            {qrDataUrl && (
+              <div className="flex items-center gap-2 shrink-0 border-s border-slate-200 ps-4">
+                <img src={qrDataUrl} alt="QR" className="w-16 h-16 border border-slate-200 rounded-lg p-1 bg-white" />
+                <div className="text-[11px] text-slate-500 leading-tight">
+                  <p className="font-bold text-slate-800">تحقق إلكتروني</p>
+                  <p>امسح الرمز</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {!compactActions && (
+          <div className="flex flex-wrap items-center justify-center gap-3 no-print">
+            <button
+              type="button"
+              disabled={exporting || !isValid}
+              onClick={downloadOriginalFile}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg"
+            >
+              <Download className="w-4 h-4" />
+              <span>{exporting ? 'جارٍ التحميل...' : isPdfFile ? 'تحميل الشهادة PDF' : 'تحميل الشهادة الأصلية'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-lg"
+            >
+              <Printer className="w-4 h-4" />
+              <span>طباعة الشهادة</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ==================== FALLBACK VIEW (LEGACY TEXT-ONLY CERTIFICATES WITHOUT UPLOADED FILE) ====================
   return (
     <div className="space-y-4">
       <div
@@ -207,7 +374,6 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
             background: `linear-gradient(135deg, ${preset.bgTint} 0%, #ffffff 45%, ${preset.bgTint} 100%)`
           }}
         >
-          {/* Official Seals Row */}
           <div className="flex items-center justify-between gap-4">
             <SafeImage src="/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg" alt="حكاية وطن" className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-lg bg-white p-1" />
             <SafeImage src="/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg" alt="مبادرة جيل رقمي آمن" className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg bg-white p-1" />
@@ -232,7 +398,7 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
           <p className="text-sm sm:text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">{bodyTextAr}</p>
           <p className="text-2xl sm:text-4xl font-bold text-slate-950 font-display">{cert.recipient_name}</p>
           <p className="text-xl sm:text-2xl font-bold font-display" style={{ color: primaryColor }}>
-            {cert.course_title}
+            {displayTrainingTitle}
           </p>
 
           {(Number(cert.hours_count || 0) > 0 || cert.grade_ar) && (
@@ -259,9 +425,9 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
                 رقم الشهادة: <span className="font-mono-num font-bold text-slate-900">{cert.certificate_number}</span>
               </p>
               <p>
-                تاريخ الإصدار: <span className="font-mono-num">{cert.issue_date}</span>
+                تاريخ التدريب / الإصدار: <span className="font-mono-num">{displayTrainingDate}</span>
               </p>
-              <p>الجهة المانحة / المدرب: {cert.trainer_name || 'إدارة التدريب والتثقيف'}</p>
+              <p>الجهة المنظمة / المانحة: {displayOrganizer}</p>
             </div>
             {qrDataUrl && (
               <div className="flex flex-col items-center gap-1">
@@ -281,9 +447,9 @@ export const CertificateView: React.FC<CertificateViewProps> = ({ cert, qrDataUr
         <div className="flex items-center justify-center gap-3 no-print">
           <button
             type="button"
-            disabled={exporting}
-            onClick={downloadPng}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
+            disabled={exporting || !isValid}
+            onClick={downloadLegacyCanvasPng}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white rounded-lg"
           >
             <Download className="w-4 h-4" />
             <span>{exporting ? 'جارٍ التحضير...' : 'تحميل الشهادة PNG'}</span>
