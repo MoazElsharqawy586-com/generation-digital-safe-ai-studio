@@ -4,6 +4,7 @@ import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { FloatingSocialStack } from './components/FloatingSocialStack';
 import { LiveUpdatesWidget } from './components/LiveUpdatesWidget';
+import { LiveSessionBanner } from './components/LiveSessionBanner';
 import { HomePage } from './pages/HomePage';
 import { AboutPage, GoalsPage } from './pages/AboutGoalsPages';
 import { CommitteesPage, LeadershipPage, OrgStructurePage } from './pages/LeadershipCommitteesPages';
@@ -152,6 +153,7 @@ const RouterView: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <Navbar />
+      <LiveSessionBanner />
       <main className="flex-1">{content}</main>
       <Footer />
       <FloatingSocialStack />

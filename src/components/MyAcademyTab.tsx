@@ -34,7 +34,7 @@ function fmtMinutes(sec?: number): string {
 }
 
 export const MyAcademyTab: React.FC = () => {
-  const { navigate } = useApp();
+  const { navigate, liveVersion } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [subTab, setSubTab] = useState<AcademySubTab>('overview');
@@ -59,7 +59,7 @@ export const MyAcademyTab: React.FC = () => {
 
   useEffect(() => {
     loadMyAcademy();
-  }, [loadMyAcademy]);
+  }, [loadMyAcademy, liveVersion]);
 
   const applyToProgram = async (programId: number) => {
     setSubmittingProgramId(programId);

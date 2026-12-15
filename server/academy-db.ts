@@ -183,12 +183,48 @@ export function initAcademyLiveDatabase(): void {
       FOREIGN KEY (course_id) REFERENCES trainings(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS academy_lecture_answers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lecture_id INTEGER NOT NULL,
+      message_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      sender_name TEXT NOT NULL,
+      participant_identifier TEXT DEFAULT '',
+      sender_role TEXT DEFAULT 'trainee',
+      sender_avatar TEXT DEFAULT '',
+      body TEXT NOT NULL,
+      is_correct INTEGER DEFAULT 0,
+      is_featured INTEGER DEFAULT 0,
+      host_reply TEXT DEFAULT '',
+      host_reply_by TEXT DEFAULT '',
+      host_reply_at TEXT DEFAULT '',
+      is_deleted INTEGER DEFAULT 0,
+      sent_date TEXT DEFAULT '',
+      sent_time TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (lecture_id) REFERENCES academy_lectures(id) ON DELETE CASCADE,
+      FOREIGN KEY (message_id) REFERENCES academy_lecture_messages(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS academy_room_kicks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lecture_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      kicked_by TEXT DEFAULT '',
+      reason TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(lecture_id, user_id),
+      FOREIGN KEY (lecture_id) REFERENCES academy_lectures(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_academy_days_course ON academy_program_days(course_id, day_number);
     CREATE INDEX IF NOT EXISTS idx_academy_lectures_course ON academy_lectures(course_id, status);
     CREATE INDEX IF NOT EXISTS idx_academy_lectures_sched ON academy_lectures(scheduled_start);
     CREATE INDEX IF NOT EXISTS idx_academy_att_lecture ON academy_attendance_logs(lecture_id, user_id);
     CREATE INDEX IF NOT EXISTS idx_academy_att_course ON academy_attendance_logs(course_id, trainee_id);
     CREATE INDEX IF NOT EXISTS idx_academy_msg_lecture ON academy_lecture_messages(lecture_id, id);
+    CREATE INDEX IF NOT EXISTS idx_academy_ans_msg ON academy_lecture_answers(lecture_id, message_id, id);
     CREATE INDEX IF NOT EXISTS idx_academy_mat_course ON academy_lecture_materials(course_id, lecture_id);
   `);
 
@@ -196,8 +232,9 @@ export function initAcademyLiveDatabase(): void {
   ensureColumn('academy_lectures', 'day_number', 'INTEGER DEFAULT 1');
   ensureColumn('academy_lectures', 'day_id', 'INTEGER');
   ensureColumn('academy_lectures', 'trainer_user_id', 'INTEGER');
+  ensureColumn('academy_lectures', 'allow_all_members', 'INTEGER DEFAULT 0');
 
-  // Safe additive archiving columns on academy_lecture_messages
+  // Safe additive archiving & Q&A columns on academy_lecture_messages
   ensureColumn('academy_lecture_messages', 'course_id', 'INTEGER');
   ensureColumn('academy_lecture_messages', 'participant_identifier', "TEXT DEFAULT ''");
   ensureColumn('academy_lecture_messages', 'sent_date', "TEXT DEFAULT ''");
@@ -207,6 +244,9 @@ export function initAcademyLiveDatabase(): void {
   ensureColumn('academy_lecture_messages', 'is_deleted', 'INTEGER DEFAULT 0');
   ensureColumn('academy_lecture_messages', 'deleted_by', "TEXT DEFAULT ''");
   ensureColumn('academy_lecture_messages', 'deleted_at', "TEXT DEFAULT ''");
+  ensureColumn('academy_lecture_messages', 'is_host_prompt', 'INTEGER DEFAULT 0');
+  ensureColumn('academy_lecture_messages', 'discussion_open', 'INTEGER DEFAULT 0');
+  ensureColumn('academy_lecture_messages', 'is_pinned', 'INTEGER DEFAULT 0');
 
   // Non-destructive backfill for existing messages
   try {
@@ -227,6 +267,32 @@ export function initAcademyLiveDatabase(): void {
   } catch (err) {
     console.warn('Message backfill warning:', err);
   }
+}
+
+export function getLectureMessagesWithAnswers(lectureId: number): any[] {
+  const messages = db
+    .prepare(
+      'SELECT * FROM academy_lecture_messages WHERE lecture_id = ? AND COALESCE(is_deleted, 0) = 0 ORDER BY id ASC LIMIT 400'
+    )
+    .all(lectureId) as any[];
+
+  const answers = db
+    .prepare(
+      'SELECT * FROM academy_lecture_answers WHERE lecture_id = ? AND COALESCE(is_deleted, 0) = 0 ORDER BY id ASC LIMIT 1200'
+    )
+    .all(lectureId) as any[];
+
+  const byMsg = new Map<number, any[]>();
+  for (const a of answers) {
+    const mid = Number(a.message_id);
+    if (!byMsg.has(mid)) byMsg.set(mid, []);
+    byMsg.get(mid)!.push(a);
+  }
+
+  return messages.map((m) => ({
+    ...m,
+    answers: byMsg.get(Number(m.id)) || []
+  }));
 }
 
 export function hasAcademyAdminPerm(user?: SessionPayload | null): boolean {
@@ -271,6 +337,7 @@ export function checkLectureAccess(user: SessionPayload | undefined | null, lect
               t.track as course_track,
               t.cover_image as course_cover,
               t.trainer_name as course_trainer_name,
+              COALESCE(t.members_only, 1) as course_members_only,
               COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name,
               COALESCE(i.avatar_url, '') as instructor_avatar,
               COALESCE(i.title_ar, 'محاضر معتمد') as instructor_title
@@ -297,8 +364,38 @@ export function checkLectureAccess(user: SessionPayload | undefined | null, lect
     }
   }
 
+  // Enforce session kick restriction for non-host participants
+  const kicked = db
+    .prepare('SELECT id, reason FROM academy_room_kicks WHERE lecture_id = ? AND user_id = ? LIMIT 1')
+    .get(lectureId, user.userId) as any;
+  if (kicked) {
+    return {
+      allowed: false,
+      role: null,
+      lecture,
+      reason: kicked.reason || 'تم إخراجك من هذه الجلسة بواسطة المحاضر أو الإدارة'
+    };
+  }
+
   // Check verified trainee enrollment on this exact course
   const trainee = db.prepare('SELECT * FROM lms_trainees WHERE user_id = ?').get(user.userId) as any;
+  const enrollment = trainee
+    ? (db
+        .prepare("SELECT * FROM lms_enrollments WHERE course_id = ? AND trainee_id = ? AND status IN ('active', 'completed')")
+        .get(lecture.course_id, trainee.id) as any)
+    : null;
+
+  if (enrollment) {
+    return { allowed: true, role: 'trainee', lecture, trainee, enrollment };
+  }
+
+  // Allow active approved initiative members when lecture is open to all members or course is open
+  const { isActiveMember } = getActiveMemberForUser(user.userId, user.email);
+  const openToActiveMembers = Number(lecture.allow_all_members || 0) === 1 || Number(lecture.course_members_only ?? 1) === 0;
+  if (openToActiveMembers && (isActiveMember || Number(lecture.course_members_only ?? 1) === 0)) {
+    return { allowed: true, role: 'trainee', lecture, trainee: trainee || null, enrollment: null };
+  }
+
   if (!trainee) {
     return {
       allowed: false,
@@ -308,21 +405,13 @@ export function checkLectureAccess(user: SessionPayload | undefined | null, lect
     };
   }
 
-  const enrollment = db
-    .prepare("SELECT * FROM lms_enrollments WHERE course_id = ? AND trainee_id = ? AND status IN ('active', 'completed')")
-    .get(lecture.course_id, trainee.id) as any;
-
-  if (!enrollment) {
-    return {
-      allowed: false,
-      role: null,
-      lecture,
-      trainee,
-      reason: 'غير مصرح لك بدخول هذه المحاضرة لأنك غير مسجل في الدورة التدريبية المرتبطة بها'
-    };
-  }
-
-  return { allowed: true, role: 'trainee', lecture, trainee, enrollment };
+  return {
+    allowed: false,
+    role: null,
+    lecture,
+    trainee,
+    reason: 'غير مصرح لك بدخول هذه المحاضرة لأنك غير مسجل في الدورة التدريبية المرتبطة بها'
+  };
 }
 
 export function resolveParticipantDisplay(user: SessionPayload, role: 'admin' | 'instructor' | 'trainee', access?: LectureAccessResult) {
@@ -346,6 +435,15 @@ export function resolveParticipantDisplay(user: SessionPayload, role: 'admin' | 
       identifier: access.trainee.trainee_number || memberRow?.member_number || `U-${user.userId}`,
       avatar: access.trainee.avatar_url || memberRow?.avatar_url || userRow?.avatar_url || '',
       traineeId: Number(access.trainee.id)
+    };
+  }
+
+  if (role === 'trainee') {
+    return {
+      name: memberRow?.full_name || userRow?.name || user.name,
+      identifier: memberRow?.member_number ? `M-${memberRow.member_number}` : `U-${user.userId}`,
+      avatar: memberRow?.avatar_url || userRow?.avatar_url || '',
+      traineeId: null as number | null
     };
   }
 

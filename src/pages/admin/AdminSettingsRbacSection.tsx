@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CheckSquare, Database, Download, Edit3, ExternalLink, HardDrive, KeyRound, Lock, Plus, RefreshCw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { apiFetch } from '../../lib/authFetch';
 import { adminRequest, uploadAdminFile } from './adminHelpers';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 import { WorkspaceSyncCard } from './WorkspaceSyncCard';

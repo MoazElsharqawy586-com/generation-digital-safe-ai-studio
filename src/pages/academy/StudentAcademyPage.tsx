@@ -60,7 +60,7 @@ function attendanceLabel(status?: string): { text: string; cls: string } {
 }
 
 export const StudentAcademyPage: React.FC = () => {
-  const { navigate, user } = useApp();
+  const { navigate, user, liveVersion } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -88,7 +88,7 @@ export const StudentAcademyPage: React.FC = () => {
     loadOverview();
     const timer = setInterval(loadOverview, 30000);
     return () => clearInterval(timer);
-  }, [loadOverview]);
+  }, [loadOverview, liveVersion]);
 
   const tabs: Array<{ id: AcademyTab; label: string; count?: number; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'home', label: 'الرئيسية', icon: Home },

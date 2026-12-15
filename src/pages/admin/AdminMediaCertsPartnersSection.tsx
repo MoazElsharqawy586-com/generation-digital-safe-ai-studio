@@ -1896,3 +1896,153 @@ export const AdminPartnersTab: React.FC = () => {
     </div>
   );
 };
+
+export const AdminCertificateImagesTab: React.FC = () => {
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [syncExisting, setSyncExisting] = useState<Record<number, boolean>>({});
+  const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const flashNotice = (msg: string) => {
+    setErrorMsg('');
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 3500);
+  };
+
+  const flashError = (msg: string) => {
+    setNotice('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5000);
+  };
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const data = await adminRequest('/api/admin/certificate-templates');
+      setTemplates(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل قوالب صور الشهادات');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const handleUploadTemplate = async (trainingId: number, file: File) => {
+    setSavingId(trainingId);
+    try {
+      const uploadedUrl = await uploadAdminFile(file, 'certificates');
+      await adminRequest(`/api/admin/trainings/${trainingId}/certificate-template`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          certificate_image_url: uploadedUrl,
+          certificate_image_mime: file.type || 'image/png',
+          certificate_file_name: file.name,
+          sync_existing_certificates: Boolean(syncExisting[trainingId])
+        })
+      });
+      flashNotice('تم رفع وحفظ قالب صورة الشهادة بنجاح ✓');
+      await load();
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر حفظ صورة الشهادة');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <AdminSectionSaveBar
+        sectionName="إدارة صور وقوالب الشهادات"
+        notice={notice}
+        error={errorMsg}
+        saveLabel="تحديث القائمة"
+        onSave={async () => {
+          await load();
+          flashNotice('تم تحديث قائمة قوالب الشهادات ✓');
+        }}
+      />
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs">
+        <div>
+          <h3 className="text-base font-bold text-slate-950 font-display">قوالب صور وملفات شهادات البرامج التدريبية</h3>
+          <p className="text-slate-500 mt-1">
+            يمكنك رفع صورة تصميم مخصصة أو ملف PDF لقالب الشهادة لكل برنامج تدريبي، ومزامنتها مع الشهادات الصادرة بالفعل.
+          </p>
+        </div>
+
+        {loading ? (
+          <p className="py-8 text-center text-slate-500">جارٍ تحميل البرامج التدريبية...</p>
+        ) : templates.length === 0 ? (
+          <p className="py-8 text-center text-slate-500">لا توجد برامج تدريبية مسجلة حاليًا.</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {templates.map((t) => {
+              const certUrl = String(t.certificate_image_url || '').trim();
+              const isPdf = String(t.certificate_image_mime || '').includes('pdf') || /\.pdf(\?|$)/i.test(certUrl);
+              return (
+                <div key={t.id} className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{t.title_ar}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        الشهادات الصادرة: {Number(t.issued_certificates_count || 0)} · السارية: {Number(t.active_certificates_count || 0)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {certUrl ? (
+                    <div className="bg-white border border-slate-200 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                      {isPdf ? (
+                        <a href={certUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 font-semibold hover:underline truncate">
+                          عرض قالب PDF: {t.certificate_file_name || 'شهادة.pdf'}
+                        </a>
+                      ) : (
+                        <img src={certUrl} alt={t.title_ar} className="h-20 w-full object-contain rounded bg-slate-50" />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-dashed border-slate-300 rounded-lg p-3 text-center text-slate-400">
+                      لا يوجد قالب مخصص مرفوع لهذا البرنامج (يُستخدم القالب الإلكتروني الافتراضي)
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(syncExisting[t.id])}
+                      onChange={(e) => setSyncExisting((prev) => ({ ...prev, [t.id]: e.target.checked }))}
+                    />
+                    <span>تطبيق القالب على الشهادات الصادرة سابقًا لهذا البرنامج</span>
+                  </label>
+
+                  <label className="flex items-center justify-center gap-1.5 border border-dashed border-blue-400 bg-white rounded-lg py-2 px-3 cursor-pointer font-semibold text-blue-800 hover:bg-blue-50">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{savingId === t.id ? 'جارٍ الرفع والحفظ...' : certUrl ? 'تغيير / استبدال قالب الشهادة' : 'رفع صورة أو PDF لقالب الشهادة'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,.pdf"
+                      disabled={savingId === t.id}
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadTemplate(t.id, f);
+                      }}
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+

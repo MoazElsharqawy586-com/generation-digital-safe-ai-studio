@@ -24,6 +24,7 @@ interface AppContextValue {
   applyAuthSession: (nextUser: UserSession | null, token?: string | null) => void;
   logout: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
+  liveVersion: number;
 }
 
 const defaultStats: SiteStats = {
@@ -49,6 +50,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [stats, setStats] = useState<SiteStats>(defaultStats);
   const [user, setUser] = useState<UserSession | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [liveVersion, setLiveVersion] = useState(0);
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next);
@@ -120,6 +122,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshBootstrap();
     refreshUser();
   }, [refreshBootstrap, refreshUser]);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource('/api/public/live-stream');
+      const handleSync = (ev: MessageEvent) => {
+        setLiveVersion((v) => v + 1);
+        try {
+          const parsed = JSON.parse(ev.data || '{}');
+          if (!parsed?.scope || ['all', 'settings', 'committees', 'partners', 'logos', 'updates'].includes(parsed.scope)) {
+            refreshBootstrap();
+          }
+        } catch {
+          refreshBootstrap();
+        }
+      };
+      source.addEventListener('change', handleSync as EventListener);
+    } catch {
+      // Ignore SSE errors in unsupported contexts
+    }
+    return () => {
+      source?.close();
+    };
+  }, [refreshBootstrap]);
 
   useEffect(() => {
     const onExpired = () => {
@@ -386,7 +413,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshUser,
         applyAuthSession,
         logout,
-        hasPermission
+        hasPermission,
+        liveVersion
       }}
     >
       {children}

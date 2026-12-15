@@ -13,6 +13,7 @@ import {
   Video
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { LiveSessionBanner } from '../../components/LiveSessionBanner';
 
 export const StudentPortalShell: React.FC<{
   title: string;
@@ -92,6 +93,7 @@ export const StudentPortalShell: React.FC<{
           </div>
         </div>
       </header>
+      <LiveSessionBanner />
 
       <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
         <aside className="lg:col-span-3">

@@ -2,6 +2,9 @@ User-agent: *
 Allow: /
 Allow: /icons/
 Allow: /assets/
+Allow: /uploads/
+Allow: /*.css
+Allow: /*.js
 Allow: /favicon.ico
 Allow: /manifest.webmanifest
 Allow: /sitemap.xml
@@ -11,8 +14,15 @@ Disallow: /admin
 Disallow: /dashboard
 Disallow: /login
 Disallow: /member
+Disallow: /my-certificates
 Disallow: /student-portal
 Disallow: /instructor
+Disallow: /academy
+Disallow: /registration-status
 Disallow: /api/admin/
+Disallow: /api/member/
+Disallow: /api/lms/admin/
+Disallow: /api/lms/student/
+Disallow: /api/academy/
 
 Sitemap: https://generation-digital-safe.ai.studio/sitemap.xml

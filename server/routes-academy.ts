@@ -13,6 +13,7 @@ import {
   generateRoomCode,
   getActiveMemberForUser,
   getInstructorRecordByUserId,
+  getLectureMessagesWithAnswers,
   hasAcademyAdminPerm,
   isInstructorAssignedToCourse,
   issueEligibleCertificatesForProgram,
@@ -29,15 +30,29 @@ const academyRouter = Router();
 
 function buildIceServers(): Array<{ urls: string | string[]; username?: string; credential?: string }> {
   const ice: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
-    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] }
+    {
+      urls: [
+        'stun:stun.l.google.com:19302',
+        'stun:stun1.l.google.com:19302',
+        'stun:stun2.l.google.com:19302',
+        'stun:stun3.l.google.com:19302',
+        'stun:stun4.l.google.com:19302'
+      ]
+    }
   ];
-  const turnUrl = String(process.env.TURN_SERVER_URL || '').trim();
-  if (turnUrl) {
-    ice.push({
-      urls: turnUrl,
-      username: process.env.TURN_USERNAME || undefined,
-      credential: process.env.TURN_CREDENTIAL || undefined
-    });
+  const turnRaw = String(process.env.TURN_SERVER_URL || '').trim();
+  if (turnRaw) {
+    const turnUrls = turnRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (turnUrls.length > 0) {
+      ice.push({
+        urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+        username: process.env.TURN_USERNAME || undefined,
+        credential: process.env.TURN_CREDENTIAL || undefined
+      });
+    }
   }
   return ice;
 }
@@ -102,11 +117,80 @@ function requireAcademyHost(req: AuthedRequest, res: Response, next: NextFunctio
   res.status(403).json({ error: 'هذا القسم مخصص للمحاضرين المعتمدين وإدارة الأكاديمية فقط' });
 }
 
-// ==================== PUBLIC / SHARED ICE CONFIG ====================
+// ==================== PUBLIC / SHARED ICE CONFIG & MY LIVE SESSIONS ====================
 academyRouter.get('/ice-config', requireAuth, (_req: AuthedRequest, res: Response) => {
   res.json({
     iceServers: buildIceServers(),
+    turnConfigured: Boolean(String(process.env.TURN_SERVER_URL || '').trim()),
     livekitConfigured: Boolean(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET)
+  });
+});
+
+function queryAuthorizedLecturesForUser(user: NonNullable<AuthedRequest['user']>, enrolledCourseIds: number[], extraSelect = '') {
+  const isAdmin = hasAcademyAdminPerm(user);
+  const instructor = getInstructorRecordByUserId(user.userId);
+  const { isActiveMember } = getActiveMemberForUser(user.userId, user.email);
+  const liveCounts = getLiveRoomParticipantCounts();
+
+  const whereParts: string[] = [];
+  const params: any[] = [user.userId];
+
+  if (!isAdmin) {
+    const conds: string[] = [];
+    if (enrolledCourseIds.length > 0) {
+      conds.push(`l.course_id IN (${enrolledCourseIds.map(() => '?').join(',')})`);
+      params.push(...enrolledCourseIds);
+    }
+    if (instructor) {
+      conds.push('l.instructor_id = ? OR l.created_by_user_id = ? OR t.instructor_id = ? OR EXISTS (SELECT 1 FROM lms_course_instructors ci WHERE ci.course_id = t.id AND ci.instructor_id = ?)');
+      params.push(instructor.id, user.userId, instructor.id, instructor.id);
+    }
+    if (isActiveMember) {
+      conds.push('COALESCE(l.allow_all_members, 0) = 1 OR COALESCE(t.members_only, 1) = 0');
+    } else {
+      conds.push('COALESCE(t.members_only, 1) = 0');
+    }
+    whereParts.push(`(${conds.join(' OR ')})`);
+  }
+
+  whereParts.push("COALESCE(t.is_archived, 0) = 0 AND l.status != 'cancelled'");
+  const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
+
+  const rows = db
+    .prepare(
+      `SELECT l.*,
+              t.title_ar as course_title, t.track as course_track, t.cover_image as course_cover,
+              ${extraSelect ? `${extraSelect},` : ''}
+              COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name,
+              COALESCE(i.avatar_url, '') as instructor_avatar,
+              (SELECT COUNT(*) FROM academy_lecture_materials m WHERE m.lecture_id = l.id OR m.course_id = l.course_id) as materials_count,
+              (SELECT COUNT(*) FROM academy_attendance_logs a WHERE a.lecture_id = l.id AND a.user_id = ?) as my_attendance_count
+       FROM academy_lectures l
+       JOIN trainings t ON t.id = l.course_id
+       LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
+       ${whereSql}
+       ORDER BY CASE WHEN l.status = 'live' THEN 0 WHEN l.status = 'scheduled' THEN 1 ELSE 2 END,
+                COALESCE(NULLIF(l.scheduled_start, ''), l.created_at) ASC`
+    )
+    .all(...params) as any[];
+
+  return rows.map((l) => ({
+    ...l,
+    active_participants: liveCounts[l.id] || 0
+  }));
+}
+
+academyRouter.get('/my-live-sessions', requireAuth, (req: AuthedRequest, res: Response) => {
+  const trainee = db.prepare('SELECT id FROM lms_trainees WHERE user_id = ?').get(req.user!.userId) as any;
+  const enrolledCourseIds = trainee
+    ? (db
+        .prepare("SELECT course_id FROM lms_enrollments WHERE trainee_id = ? AND status IN ('active', 'completed')")
+        .all(trainee.id) as Array<{ course_id: number }>).map((r) => Number(r.course_id))
+    : [];
+
+  const all = queryAuthorizedLecturesForUser(req.user!, enrolledCourseIds);
+  res.json({
+    liveLectures: all.filter((l) => l.status === 'live')
   });
 });
 
@@ -144,32 +228,7 @@ academyRouter.get('/student/overview', requireAuth, (req: AuthedRequest, res: Re
     )
     .all() as any[];
 
-  const liveCounts = getLiveRoomParticipantCounts();
-
-  let lectures: any[] = [];
-  if (enrolledCourseIds.length > 0 || hasAcademyAdminPerm(req.user)) {
-    const allLectures = db
-      .prepare(
-        `SELECT l.*,
-                t.title_ar as course_title, t.track as course_track, t.cover_image as course_cover,
-                COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name,
-                COALESCE(i.avatar_url, '') as instructor_avatar,
-                (SELECT COUNT(*) FROM academy_lecture_materials m WHERE m.lecture_id = l.id OR m.course_id = l.course_id) as materials_count,
-                (SELECT COUNT(*) FROM academy_attendance_logs a WHERE a.lecture_id = l.id AND a.user_id = ?) as my_attendance_count
-         FROM academy_lectures l
-         JOIN trainings t ON t.id = l.course_id
-         LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
-         ${hasAcademyAdminPerm(req.user) ? '' : `WHERE l.course_id IN (${enrolledCourseIds.map(() => '?').join(',')})`}
-         ORDER BY CASE WHEN l.status = 'live' THEN 0 WHEN l.status = 'scheduled' THEN 1 ELSE 2 END,
-                  COALESCE(NULLIF(l.scheduled_start, ''), l.created_at) ASC`
-      )
-      .all(...(hasAcademyAdminPerm(req.user) ? [req.user!.userId] : [req.user!.userId, ...enrolledCourseIds])) as any[];
-
-    lectures = allLectures.map((l) => ({
-      ...l,
-      active_participants: liveCounts[l.id] || 0
-    }));
-  }
+  const lectures = queryAuthorizedLecturesForUser(req.user!, enrolledCourseIds);
 
   let materials: any[] = [];
   if (enrolledCourseIds.length > 0 || hasAcademyAdminPerm(req.user)) {
@@ -262,9 +321,7 @@ academyRouter.get('/lectures/:id', requireAuth, (req: AuthedRequest, res: Respon
     )
     .all(lectureId, access.lecture.course_id);
 
-  const messages = db
-    .prepare('SELECT * FROM academy_lecture_messages WHERE lecture_id = ? AND COALESCE(is_deleted, 0) = 0 ORDER BY id ASC LIMIT 300')
-    .all(lectureId);
+  const messages = getLectureMessagesWithAnswers(lectureId);
 
   const livekit =
     access.lecture.meeting_provider === 'livekit'
@@ -282,6 +339,7 @@ academyRouter.get('/lectures/:id', requireAuth, (req: AuthedRequest, res: Respon
     role: access.role,
     participant: display,
     iceServers: buildIceServers(),
+    turnConfigured: Boolean(String(process.env.TURN_SERVER_URL || '').trim()),
     livekit,
     materials,
     messages
@@ -443,11 +501,12 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
   const allowScreenshare =
     b.allow_trainee_screenshare && (isAdmin || instructor?.can_allow_screenshare) ? 1 : 0;
 
+  const allowAllMembers = b.allow_all_members ? 1 : 0;
   const info = db
     .prepare(
       `INSERT INTO academy_lectures
-       (course_id, instructor_id, created_by_user_id, room_code, title_ar, description_ar, day_number, day_id, scheduled_start, scheduled_end, duration_minutes, status, allow_trainee_mic, allow_trainee_camera, allow_trainee_screenshare, allow_chat, allow_qa, meeting_provider, external_meeting_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (course_id, instructor_id, created_by_user_id, room_code, title_ar, description_ar, day_number, day_id, scheduled_start, scheduled_end, duration_minutes, status, allow_trainee_mic, allow_trainee_camera, allow_trainee_screenshare, allow_chat, allow_qa, allow_all_members, meeting_provider, external_meeting_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       courseId,
@@ -467,6 +526,7 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
       allowScreenshare,
       b.allow_chat === false ? 0 : 1,
       b.allow_qa === false ? 0 : 1,
+      allowAllMembers,
       String(b.meeting_provider || 'webrtc_native'),
       String(b.external_meeting_url || '').trim()
     );
@@ -479,7 +539,8 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
     );
   }
 
-  // Notify enrolled trainees about the scheduled / live lecture
+  // Notify enrolled trainees (and active members when lecture is open to all active members)
+  const notifiedUsers = new Set<number>();
   const enrolledTrainees = db
     .prepare(
       `SELECT t.user_id, t.email FROM lms_enrollments e
@@ -488,6 +549,7 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
     )
     .all(courseId) as Array<{ user_id?: number; email?: string }>;
   for (const tr of enrolledTrainees) {
+    if (tr.user_id) notifiedUsers.add(Number(tr.user_id));
     pushLmsNotification({
       userId: tr.user_id ?? null,
       targetEmail: tr.email || '',
@@ -497,6 +559,23 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
       category: 'lecture',
       actionUrl: `/academy/room/${created.id}`
     });
+  }
+  if (allowAllMembers || Number(course.members_only ?? 1) === 0) {
+    const activeMembers = db
+      .prepare("SELECT user_id, email FROM members WHERE status = 'active' AND user_id IS NOT NULL LIMIT 500")
+      .all() as Array<{ user_id: number; email: string }>;
+    for (const m of activeMembers) {
+      if (notifiedUsers.has(Number(m.user_id))) continue;
+      pushLmsNotification({
+        userId: m.user_id,
+        targetEmail: m.email || '',
+        courseId,
+        titleAr: b.start_immediately ? `جلسة مباشرة الآن للأعضاء: ${titleAr}` : `جلسة جديدة للأعضاء: ${titleAr}`,
+        messageAr: `${course.title_ar} — يمكنك الدخول بضغطة واحدة`,
+        category: 'lecture',
+        actionUrl: `/academy/room/${created.id}`
+      });
+    }
   }
 
   logAudit(req, 'create_academy_lecture', 'academy_lecture', created.id, { course_id: courseId, title_ar: titleAr });
@@ -525,6 +604,7 @@ academyRouter.patch('/lectures/:id', requireAuth, requireAcademyHost, (req: Auth
          allow_trainee_screenshare = ?,
          allow_chat = ?,
          allow_qa = ?,
+         allow_all_members = ?,
          updated_at = datetime('now')
      WHERE id = ?`
   ).run(
@@ -537,6 +617,7 @@ academyRouter.patch('/lectures/:id', requireAuth, requireAcademyHost, (req: Auth
     b.allow_trainee_screenshare !== undefined ? (b.allow_trainee_screenshare ? 1 : 0) : existing.allow_trainee_screenshare,
     b.allow_chat !== undefined ? (b.allow_chat ? 1 : 0) : existing.allow_chat,
     b.allow_qa !== undefined ? (b.allow_qa ? 1 : 0) : existing.allow_qa,
+    b.allow_all_members !== undefined ? (b.allow_all_members ? 1 : 0) : (existing.allow_all_members ?? 0),
     id
   );
 
@@ -553,6 +634,8 @@ academyRouter.post('/lectures/:id/start', requireAuth, requireAcademyHost, (req:
     return;
   }
 
+  // Clear previous kicks if restarting a session
+  db.prepare('DELETE FROM academy_room_kicks WHERE lecture_id = ?').run(id);
   db.prepare(
     `UPDATE academy_lectures
      SET status = 'live',
@@ -562,6 +645,7 @@ academyRouter.post('/lectures/:id/start', requireAuth, requireAcademyHost, (req:
      WHERE id = ?`
   ).run(req.user!.userId, id);
 
+  const notifiedUsers = new Set<number>();
   const enrolledTrainees = db
     .prepare(
       `SELECT t.user_id, t.email FROM lms_enrollments e
@@ -570,6 +654,7 @@ academyRouter.post('/lectures/:id/start', requireAuth, requireAcademyHost, (req:
     )
     .all(access.lecture.course_id) as Array<{ user_id?: number; email?: string }>;
   for (const tr of enrolledTrainees) {
+    if (tr.user_id) notifiedUsers.add(Number(tr.user_id));
     pushLmsNotification({
       userId: tr.user_id ?? null,
       targetEmail: tr.email || '',
@@ -579,6 +664,23 @@ academyRouter.post('/lectures/:id/start', requireAuth, requireAcademyHost, (req:
       category: 'lecture_live',
       actionUrl: `/academy/room/${id}`
     });
+  }
+  if (Number(access.lecture.allow_all_members || 0) === 1 || Number(access.lecture.course_members_only ?? 1) === 0) {
+    const activeMembers = db
+      .prepare("SELECT user_id, email FROM members WHERE status = 'active' AND user_id IS NOT NULL LIMIT 500")
+      .all() as Array<{ user_id: number; email: string }>;
+    for (const m of activeMembers) {
+      if (notifiedUsers.has(Number(m.user_id))) continue;
+      pushLmsNotification({
+        userId: m.user_id,
+        targetEmail: m.email || '',
+        courseId: access.lecture.course_id,
+        titleAr: `جلسة مباشرة الآن: ${access.lecture.title_ar}`,
+        messageAr: `بدأت الجلسة المباشرة — اضغط للانضمام الآن`,
+        category: 'lecture_live',
+        actionUrl: `/academy/room/${id}`
+      });
+    }
   }
 
   notifyRoomPolicyChanged(id);
@@ -1054,31 +1156,7 @@ academyRouter.get('/member/my-academy', requireAuth, (req: AuthedRequest, res: R
     };
   });
 
-  let lectures: any[] = [];
-  if (enrolledCourseIds.length > 0 || isHost) {
-    const allLectures = db
-      .prepare(
-        `SELECT l.*,
-                t.title_ar as course_title, t.track as course_track, t.cover_image as course_cover,
-                t.program_type, t.days_count,
-                COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name,
-                COALESCE(i.avatar_url, '') as instructor_avatar,
-                (SELECT COUNT(*) FROM academy_lecture_materials m WHERE m.lecture_id = l.id OR m.course_id = l.course_id) as materials_count,
-                (SELECT COUNT(*) FROM academy_attendance_logs a WHERE a.lecture_id = l.id AND a.user_id = ?) as my_attendance_count
-         FROM academy_lectures l
-         JOIN trainings t ON t.id = l.course_id
-         LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
-         ${isHost ? '' : `WHERE l.course_id IN (${enrolledCourseIds.map(() => '?').join(',')})`}
-         ORDER BY CASE WHEN l.status = 'live' THEN 0 WHEN l.status = 'scheduled' THEN 1 ELSE 2 END,
-                  COALESCE(NULLIF(l.scheduled_start, ''), l.created_at) ASC`
-      )
-      .all(...(isHost ? [req.user!.userId] : [req.user!.userId, ...enrolledCourseIds])) as any[];
-
-    lectures = allLectures.map((l) => ({
-      ...l,
-      active_participants: liveCounts[l.id] || 0
-    }));
-  }
+  const lectures = queryAuthorizedLecturesForUser(req.user!, enrolledCourseIds, 't.program_type, t.days_count');
 
   let materials: any[] = [];
   if (enrolledCourseIds.length > 0 || isHost) {

@@ -21,7 +21,7 @@ function fmt(v?: string | null) {
 }
 
 export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({ selectedCourseId }) => {
-  const { navigate } = useApp();
+  const { navigate, liveVersion } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
@@ -38,6 +38,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
     allow_trainee_mic: true,
     allow_trainee_camera: true,
     allow_trainee_screenshare: false,
+    allow_all_members: true,
     start_immediately: false
   });
 
@@ -74,7 +75,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, liveVersion]);
 
   useEffect(() => {
     if (selectedCourseId) {
@@ -149,6 +150,10 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
             <label className="flex-1 flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
               <input type="checkbox" checked={form.allow_trainee_screenshare} onChange={(e) => setForm({ ...form, allow_trainee_screenshare: e.target.checked })} />
               <span>مشاركة الشاشة</span>
+            </label>
+            <label className="flex-1 flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-blue-800 cursor-pointer">
+              <input type="checkbox" checked={form.allow_all_members} onChange={(e) => setForm({ ...form, allow_all_members: e.target.checked })} />
+              <span>متاحة لجميع الأعضاء المعتمدين</span>
             </label>
           </div>
         </div>

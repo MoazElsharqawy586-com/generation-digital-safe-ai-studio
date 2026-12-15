@@ -54,7 +54,7 @@ function formatDt(v?: string | null): string {
 }
 
 export const AdminAcademySection: React.FC = () => {
-  const { navigate } = useApp();
+  const { navigate, liveVersion } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<SubTab>('overview');
@@ -76,6 +76,7 @@ export const AdminAcademySection: React.FC = () => {
     allow_trainee_screenshare: false,
     allow_chat: true,
     allow_qa: true,
+    allow_all_members: true,
     start_immediately: false
   });
 
@@ -188,7 +189,7 @@ export const AdminAcademySection: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, liveVersion]);
 
   const loadRegistrations = useCallback(async () => {
     const params = new URLSearchParams();
@@ -574,6 +575,10 @@ export const AdminAcademySection: React.FC = () => {
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" checked={lecForm.allow_chat} onChange={(e) => setLecForm({ ...lecForm, allow_chat: e.target.checked })} />
                 <span>تفعيل الأسئلة والتعليقات</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-blue-800">
+                <input type="checkbox" checked={lecForm.allow_all_members} onChange={(e) => setLecForm({ ...lecForm, allow_all_members: e.target.checked })} />
+                <span>إتاحة الجلسة لجميع الأعضاء المعتمدين</span>
               </label>
             </div>
             <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#0a192f] hover:bg-blue-800 text-white text-sm font-bold">

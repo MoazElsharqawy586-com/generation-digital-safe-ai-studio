@@ -26,7 +26,7 @@ export async function adminRequest<T = any>(url: string, init?: RequestInit): Pr
   return data as T;
 }
 
-export async function uploadAdminFile(file: File, folder: 'images' | 'logos' | 'avatars' | 'documents' | 'media' = 'images'): Promise<string> {
+export async function uploadAdminFile(file: File, folder: 'images' | 'logos' | 'avatars' | 'documents' | 'media' | 'certificates' = 'images'): Promise<string> {
   const fd = new FormData();
   fd.append('file', file);
   const res = await apiFetch(`/api/admin/upload?folder=${folder}`, {

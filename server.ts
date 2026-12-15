@@ -46,9 +46,8 @@ const app = express();
 const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
 const isProd =
   process.env.NODE_ENV === 'production' ||
-  process.env.npm_lifecycle_event === 'start' ||
-  (process.env.NODE_ENV !== 'development' && fs.existsSync(distIndexPath));
-const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
+  process.env.npm_lifecycle_event === 'start';
+const PORT = Number(process.env.PORT) || 3000;
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '25mb' }));
