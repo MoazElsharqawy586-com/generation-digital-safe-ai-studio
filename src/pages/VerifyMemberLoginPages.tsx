@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, CreditCard, LogOut, QrCode, Search, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react';
+import { Award, CheckCircle2, CreditCard, GraduationCap, LogOut, QrCode, Search, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ElectronicCardView } from '../components/ElectronicCardView';
 import { CertificateView } from '../components/CertificateView';
+import { MyAcademyTab } from '../components/MyAcademyTab';
 import { apiFetch } from '../lib/authFetch';
 import { normalizeArabicDigits, parseEgyptianNationalId, type ParsedEgyptianNationalId } from '../lib/egyptianNationalId';
 import { trackEvent } from '../lib/analytics';
@@ -225,13 +226,18 @@ export const VerifyPage: React.FC = () => {
             {!cardRes && (
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
                 <span>{t('الرقم القومي صحيح مدنيًا، ولا يوجد له كارنيه عضوية نشط مسجل بالمبادرة حاليًا.', 'National ID is civilly valid, with no active initiative card registered under this ID.')}</span>
-                <button
-                  type="button"
-                  onClick={() => navigate('/join')}
+                <a
+                  href="/join"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate('/join');
+                    }
+                  }}
                   className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
                 >
                   {t('التقديم على العضوية الآن', 'Apply for Membership')}
-                </button>
+                </a>
               </div>
             )}
           </div>
@@ -321,11 +327,11 @@ export const VerifyPage: React.FC = () => {
   );
 };
 
-export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' }> = ({ initialTab = 'card' }) => {
+export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' | 'academy' }> = ({ initialTab = 'card' }) => {
   const { user, t, navigate, logout } = useApp();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'card' | 'certificates'>(initialTab);
+  const [tab, setTab] = useState<'card' | 'certificates' | 'academy'>(initialTab);
 
   useEffect(() => {
     setTab(initialTab);
@@ -403,10 +409,22 @@ export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' }
             <Award className="w-4 h-4" />
             <span>{t(`شهاداتي التدريبية (${certificates.length})`, `My Training Certificates (${certificates.length})`)}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('academy')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-colors ${
+              tab === 'academy' ? 'bg-[#071f4b] text-white border-[#071f4b]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>{t('أكاديميتي التدريبية', 'My Academy')}</span>
+          </button>
         </div>
 
         {loading ? (
           <div className="text-center py-12 text-slate-500">{t('جارٍ التحميل...', 'Loading...')}</div>
+        ) : tab === 'academy' ? (
+          <MyAcademyTab />
         ) : !profile?.member ? (
           <div className="space-y-6">
             {tab === 'certificates' ? (

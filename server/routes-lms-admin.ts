@@ -10,6 +10,8 @@ import { db, generateSafeCode, saveMediaBlob } from './db.ts';
 import { type AuthedRequest, logAudit, requireAuth } from './auth.ts';
 import { broadcastLiveSync } from './liveSync.ts';
 import { resolveBaseUrl, syncPublicSeoFiles } from './seo.ts';
+import { issueEligibleCertificatesForProgram } from './academy-db.ts';
+import { publishSiteUpdate, removeSiteUpdateBySource } from './updates.ts';
 
 const lmsAdminRouter = Router();
 
@@ -218,10 +220,12 @@ lmsAdminRouter.post('/admin/courses', requireAuth, requireLmsAdmin, (req: Authed
         slug, title_ar, title_en, track, trainer_name, description_ar, description_en,
         summary_ar, summary_en, objectives_ar, objectives_en, syllabus_ar, target_audience_ar,
         prerequisites_ar, qualifications_ar, required_docs_ar, pass_requirements_ar, organizer_ar,
-        level, duration_text, sessions_count, cover_image, start_date, end_date, registration_deadline,
+        level, duration_text, sessions_count, days_count, program_type, program_status, members_only,
+        certificate_template_url, official_signer_name, official_signer_title, signature_url, stamp_url, auto_issue_certificate,
+        cover_image, start_date, end_date, registration_deadline,
         hours, delivery_mode, location, location_url, meeting_url, seats_total, external_registration_url,
         registration_status, is_published, allow_public_registration, min_attendance_percent, pass_score_percent, instructor_id, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
     )
     .run(
       slug,
@@ -245,6 +249,16 @@ lmsAdminRouter.post('/admin/courses', requireAuth, requireLmsAdmin, (req: Authed
       String(b.level || 'beginner'),
       String(b.duration_text || ''),
       Number(b.sessions_count || 0),
+      Math.max(1, Number(b.days_count || 1)),
+      String(b.program_type || 'course'),
+      String(b.program_status || 'upcoming'),
+      b.members_only === false || b.members_only === 0 ? 0 : 1,
+      String(b.certificate_template_url || b.certificate_image_url || ''),
+      String(b.official_signer_name || 'م. معاذ محمود الشرقاوي'),
+      String(b.official_signer_title || 'مؤسس ورئيس مبادرة جيل رقمي آمن'),
+      String(b.signature_url || ''),
+      String(b.stamp_url || ''),
+      b.auto_issue_certificate ? 1 : 0,
       String(b.cover_image || ''),
       String(b.start_date || ''),
       String(b.end_date || ''),
@@ -273,9 +287,22 @@ lmsAdminRouter.post('/admin/courses', requireAuth, requireLmsAdmin, (req: Authed
     );
   }
   logAudit(req, 'create', 'lms_course', courseId, { title_ar: b.title_ar });
+  const createdCourse = db.prepare('SELECT * FROM trainings WHERE id = ?').get(courseId) as any;
+  publishSiteUpdate({
+    sourceKey: `training:${courseId}`,
+    updateType: 'training',
+    badgeAr: 'دورة تدريبية جديدة',
+    titleAr: createdCourse.title_ar,
+    titleEn: createdCourse.title_en || '',
+    summaryAr: createdCourse.summary_ar || createdCourse.description_ar || '',
+    summaryEn: createdCourse.description_en || '',
+    imageUrl: createdCourse.cover_image || '',
+    targetUrl: `/courses/${courseId}`,
+    isPublished: Number(createdCourse.is_published ?? 1) === 1 && Number(createdCourse.is_archived ?? 0) === 0
+  });
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');
-  res.status(201).json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(courseId));
+  res.status(201).json(createdCourse);
 });
 
 lmsAdminRouter.patch('/admin/courses/:id', requireAuth, requireLmsAdminOrInstructor, (req: AuthedRequest, res: Response) => {
@@ -297,6 +324,9 @@ lmsAdminRouter.patch('/admin/courses/:id', requireAuth, requireLmsAdminOrInstruc
       summary_ar = ?, summary_en = ?, objectives_ar = ?, objectives_en = ?, syllabus_ar = ?,
       target_audience_ar = ?, prerequisites_ar = ?, qualifications_ar = ?, required_docs_ar = ?,
       pass_requirements_ar = ?, organizer_ar = ?, level = ?, duration_text = ?, sessions_count = ?,
+      days_count = ?, program_type = ?, program_status = ?, members_only = ?,
+      certificate_template_url = ?, official_signer_name = ?, official_signer_title = ?,
+      signature_url = ?, stamp_url = ?, auto_issue_certificate = ?,
       cover_image = ?, start_date = ?, end_date = ?, registration_deadline = ?, hours = ?,
       delivery_mode = ?, location = ?, location_url = ?, meeting_url = ?, seats_total = ?,
       external_registration_url = ?, registration_status = ?, is_published = ?, is_archived = ?,
@@ -324,6 +354,16 @@ lmsAdminRouter.patch('/admin/courses/:id', requireAuth, requireLmsAdminOrInstruc
     b.level ?? existing.level ?? 'beginner',
     b.duration_text ?? existing.duration_text ?? '',
     b.sessions_count !== undefined ? Number(b.sessions_count) : Number(existing.sessions_count || 0),
+    b.days_count !== undefined ? Math.max(1, Number(b.days_count)) : Math.max(1, Number(existing.days_count || 1)),
+    b.program_type ?? existing.program_type ?? 'course',
+    b.program_status ?? existing.program_status ?? 'upcoming',
+    b.members_only !== undefined ? (b.members_only ? 1 : 0) : existing.members_only ?? 1,
+    b.certificate_template_url ?? existing.certificate_template_url ?? '',
+    b.official_signer_name ?? existing.official_signer_name ?? 'م. معاذ محمود الشرقاوي',
+    b.official_signer_title ?? existing.official_signer_title ?? 'مؤسس ورئيس مبادرة جيل رقمي آمن',
+    b.signature_url ?? existing.signature_url ?? '',
+    b.stamp_url ?? existing.stamp_url ?? '',
+    b.auto_issue_certificate !== undefined ? (b.auto_issue_certificate ? 1 : 0) : existing.auto_issue_certificate ?? 0,
     b.cover_image ?? existing.cover_image,
     b.start_date ?? existing.start_date,
     b.end_date ?? existing.end_date ?? '',
@@ -345,9 +385,22 @@ lmsAdminRouter.patch('/admin/courses/:id', requireAuth, requireLmsAdminOrInstruc
     id
   );
   logAudit(req, 'update', 'lms_course', id);
+  const updatedCourse = db.prepare('SELECT * FROM trainings WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `training:${id}`,
+    updateType: 'training',
+    badgeAr: 'تحديث دورة تدريبية',
+    titleAr: updatedCourse.title_ar,
+    titleEn: updatedCourse.title_en || '',
+    summaryAr: updatedCourse.summary_ar || updatedCourse.description_ar || '',
+    summaryEn: updatedCourse.description_en || '',
+    imageUrl: updatedCourse.cover_image || '',
+    targetUrl: `/courses/${id}`,
+    isPublished: Number(updatedCourse.is_published ?? 1) === 1 && Number(updatedCourse.is_archived ?? 0) === 0
+  });
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');
-  res.json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(id));
+  res.json(updatedCourse);
 });
 
 lmsAdminRouter.delete('/admin/courses/:id', requireAuth, requireLmsAdmin, (req: AuthedRequest, res: Response) => {
@@ -358,6 +411,7 @@ lmsAdminRouter.delete('/admin/courses/:id', requireAuth, requireLmsAdmin, (req: 
   } else {
     db.prepare("UPDATE trainings SET is_archived = 1, is_published = 0, registration_status = 'closed', updated_at = datetime('now') WHERE id = ?").run(id);
   }
+  removeSiteUpdateBySource(`training:${id}`);
   logAudit(req, hard ? 'delete' : 'archive', 'lms_course', id);
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');
@@ -1484,61 +1538,32 @@ lmsAdminRouter.delete('/admin/announcements/:id', requireAuth, requireLmsAdminOr
 
 lmsAdminRouter.post('/admin/courses/:courseId/issue-certificates', requireAuth, requireLmsAdmin, (req: AuthedRequest, res: Response) => {
   const courseId = Number(req.params.courseId);
-  const course = db.prepare('SELECT * FROM trainings WHERE id = ?').get(courseId) as any;
-  if (!course) {
-    res.status(404).json({ error: 'الدورة غير موجودة' });
-    return;
+  try {
+    const result = issueEligibleCertificatesForProgram({
+      courseId,
+      traineeIds: Array.isArray(req.body?.trainee_ids) ? req.body.trainee_ids : undefined,
+      issueDate: req.body?.issue_date,
+      gradeAr: req.body?.grade_ar,
+      actorName: req.user?.name
+    });
+    if (result.created.length === 0 && result.skipped.length > 0) {
+      res.status(400).json({
+        error: result.skipped[0]?.reasons?.[0] || 'لم يستوفِ المتدربون شروط استحقاق الشهادة',
+        created: [],
+        skipped: result.skipped,
+        count: 0
+      });
+      return;
+    }
+    logAudit(req, 'issue_lms_certificates', 'training', courseId, {
+      count: result.created.length,
+      skipped: result.skipped.length
+    });
+    broadcastLiveSync('academy');
+    res.json({ created: result.created, skipped: result.skipped, count: result.created.length });
+  } catch (err: any) {
+    res.status(404).json({ error: err?.message || 'الدورة غير موجودة' });
   }
-  const traineeIds: number[] = Array.isArray(req.body?.trainee_ids) ? req.body.trainee_ids.map(Number).filter(Boolean) : [];
-  const enrollments = db
-    .prepare(
-      `SELECT e.*, tr.full_name, tr.email, tr.member_id
-       FROM lms_enrollments e
-       JOIN lms_trainees tr ON tr.id = e.trainee_id
-       WHERE e.course_id = ?`
-    )
-    .all(courseId) as any[];
-
-  const targetList = traineeIds.length > 0 ? enrollments.filter((e) => traineeIds.includes(Number(e.trainee_id))) : enrollments;
-  const created: any[] = [];
-  const issueDate = String(req.body?.issue_date || new Date().toISOString().slice(0, 10));
-
-  for (const enr of targetList) {
-    const dup = db
-      .prepare("SELECT id FROM certificates WHERE training_id = ? AND trainee_id = ? AND status = 'valid' LIMIT 1")
-      .get(courseId, enr.trainee_id);
-    if (dup) continue;
-
-    const certNum = generateCertificateNumber();
-    const qrToken = crypto.randomBytes(12).toString('hex');
-    const info = db
-      .prepare(
-        `INSERT INTO certificates (certificate_number, member_id, trainee_id, user_id, recipient_name, recipient_email, course_title, issue_date, trainer_name, template_style, status, qr_token, activity_type, training_id, hours_count, grade_ar, title_ar)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'official_navy', 'valid', ?, 'training', ?, ?, ?, 'شهادة إتمام برنامج تدريبي معتمد')`
-      )
-      .run(
-        certNum,
-        enr.member_id || null,
-        enr.trainee_id,
-        enr.user_id || null,
-        enr.full_name,
-        enr.email || '',
-        course.title_ar,
-        issueDate,
-        course.trainer_name || 'إدارة التدريب والتثقيف',
-        qrToken,
-        courseId,
-        Number(course.hours || 0),
-        String(req.body?.grade_ar || 'اجتياز معتمد')
-      );
-    created.push(db.prepare('SELECT * FROM certificates WHERE id = ?').get(info.lastInsertRowid));
-    db.prepare("UPDATE lms_enrollments SET status = 'completed', completed_at = COALESCE(NULLIF(completed_at, ''), datetime('now')) WHERE id = ?").run(
-      enr.id
-    );
-  }
-
-  logAudit(req, 'issue_lms_certificates', 'training', courseId, { count: created.length });
-  res.json({ created, count: created.length });
 });
 
 // ==================== EXCEL EXPORT ====================

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Award,
+  Bell,
   BookOpen,
   Building2,
   Calendar,
@@ -47,6 +48,7 @@ import { AdminLogosIdentitySection } from './admin/AdminLogosIdentitySection';
 import { AdminCommitteesWorkspaceTab, AdminOrgHierarchyTab } from './admin/AdminOrgHierarchySection';
 import { AdminLmsDashboard } from './lms/AdminLmsDashboard';
 import { AdminAcademySection } from './academy/AdminAcademySection';
+import { AdminNotificationsBell, AdminUpdatesWhatsappTab } from './admin/AdminUpdatesNotificationsSection';
 
 const AdminLoginGate: React.FC = () => {
   const { user, applyAuthSession, logout, navigate } = useApp();
@@ -224,11 +226,12 @@ export const AdminDashboard: React.FC = () => {
     { id: 'academy', label: 'إدارة الأكاديمية', icon: Video, perm: 'lms' },
     { id: 'lms', label: 'نظام التدريب والتعليم (LMS)', icon: GraduationCap, perm: 'lms' },
     { id: 'news', label: 'الأخبار', icon: FileText, perm: 'news' },
+    { id: 'updates', label: 'التحديثات المباشرة وواتساب', icon: Bell, perm: 'news' },
     { id: 'events', label: 'الأنشطة والفعاليات', icon: Calendar, perm: 'events' },
     { id: 'projects', label: 'المشروعات', icon: FolderKanban, perm: 'projects' },
     { id: 'media', label: 'المعرض والمكتبة', icon: ImageIcon, perm: 'media' },
     { id: 'partners', label: 'الشركاء والشريط المتحرك', icon: BookOpen, perm: 'partners' },
-    { id: 'contacts', label: 'رسائل التواصل', icon: Mail, perm: 'contacts' },
+    { id: 'contacts', label: 'رسائل التواصل والشراكات', icon: Mail, perm: 'contacts' },
     { id: 'settings', label: 'إعدادات الموقع و SEO', icon: Settings, perm: 'settings' }
   ].filter((item) => {
     if (item.id === 'logos') return hasPermission('logos') || hasPermission('settings');
@@ -236,6 +239,7 @@ export const AdminDashboard: React.FC = () => {
     if (item.id === 'committee-workspace') return hasPermission('committees:workspace') || hasPermission('committees');
     if (item.id === 'academy' || item.id === 'lms') return hasPermission('lms') || hasPermission('trainings');
     if (item.id === 'cert-images') return hasPermission('certificates') || hasPermission('trainings');
+    if (item.id === 'updates') return hasPermission('news') || hasPermission('settings');
     return hasPermission(item.perm);
   });
 
@@ -288,9 +292,12 @@ export const AdminDashboard: React.FC = () => {
           <h1 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">
             {navItems.find((i) => i.id === activeTab)?.label || 'لوحة الإدارة'}
           </h1>
-          <div className="flex items-center gap-2 lg:hidden">
-            <button type="button" onClick={() => navigate('/')} className="px-3 py-1.5 text-xs border border-slate-300 bg-white rounded-lg">الموقع</button>
-            <button type="button" onClick={logout} className="px-3 py-1.5 text-xs bg-slate-900 text-white rounded-lg">خروج</button>
+          <div className="flex items-center gap-2">
+            <AdminNotificationsBell onJump={setActiveTab} />
+            <div className="flex items-center gap-2 lg:hidden">
+              <button type="button" onClick={() => navigate('/')} className="px-3 py-1.5 text-xs border border-slate-300 bg-white rounded-lg">الموقع</button>
+              <button type="button" onClick={logout} className="px-3 py-1.5 text-xs bg-slate-900 text-white rounded-lg">خروج</button>
+            </div>
           </div>
         </div>
 
@@ -306,6 +313,7 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'academy' && <AdminAcademySection />}
         {activeTab === 'lms' && <AdminLmsDashboard />}
         {activeTab === 'news' && <AdminNewsTab />}
+        {activeTab === 'updates' && <AdminUpdatesWhatsappTab />}
         {activeTab === 'events' && <AdminEventsTab />}
         {activeTab === 'trainings' && <AdminTrainingsProjectsTab mode="trainings" />}
         {activeTab === 'projects' && <AdminTrainingsProjectsTab mode="projects" />}

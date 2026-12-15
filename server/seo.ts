@@ -115,6 +115,9 @@ export function buildRobotsTxt(baseUrl: string): string {
 Allow: /
 Allow: /icons/
 Allow: /assets/
+Allow: /uploads/
+Allow: /*.css
+Allow: /*.js
 Allow: /favicon.ico
 Allow: /manifest.webmanifest
 Allow: /sitemap.xml
@@ -124,9 +127,16 @@ Disallow: /admin
 Disallow: /dashboard
 Disallow: /login
 Disallow: /member
+Disallow: /my-certificates
 Disallow: /student-portal
 Disallow: /instructor
+Disallow: /academy
+Disallow: /registration-status
 Disallow: /api/admin/
+Disallow: /api/member/
+Disallow: /api/lms/admin/
+Disallow: /api/lms/student/
+Disallow: /api/academy/
 
 Sitemap: ${cleanOrigin}/sitemap.xml
 `;
@@ -153,7 +163,7 @@ export function buildSitemapXml(baseUrl: string): string {
   const settingsLastMod = getMaxDate('SELECT MAX(updated_at) as d FROM settings', today);
   const newsLastMod = getMaxDate("SELECT MAX(COALESCE(updated_at, published_at)) as d FROM news WHERE status = 'published'", today);
   const eventsLastMod = getMaxDate('SELECT MAX(created_at) as d FROM events', today);
-  const trainingsLastMod = getMaxDate('SELECT MAX(created_at) as d FROM trainings', today);
+  const trainingsLastMod = getMaxDate('SELECT MAX(created_at) as d FROM trainings WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1', today);
   const projectsLastMod = getMaxDate('SELECT MAX(created_at) as d FROM projects', today);
   const galleryLastMod = getMaxDate('SELECT MAX(created_at) as d FROM gallery', today);
   const partnersLastMod = getMaxDate('SELECT MAX(created_at) as d FROM partners WHERE is_visible = 1', today);
@@ -178,7 +188,8 @@ export function buildSitemapXml(baseUrl: string): string {
     { path: '/partners', lastmod: partnersLastMod, changefreq: 'monthly', priority: '0.8' },
     { path: '/library', lastmod: libraryLastMod, changefreq: 'weekly', priority: '0.8' },
     { path: '/contact', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.7' },
-    { path: '/verify', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.6' }
+    { path: '/verify', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.7' },
+    { path: '/verify-certificate', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.7' }
   ];
 
   const committees = db
@@ -239,31 +250,39 @@ ${urlNodes.join('\n')}
 
 export function buildSsrFallbackHtml(
   cleanPath: string,
-  pageTitle: string,
+  pageHeading: string,
   pageDesc: string,
   settings: Record<string, string>
 ): string {
   const siteNameAr = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
   const siteNameEn = settings.site_name_en || 'SAFE DIGITAL GENERATION';
   const slogan = settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن';
+  const logoSrc = settings.home_logo_url || settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
 
   const navLinks: { href: string; label: string }[] = [
     { href: '/', label: 'الرئيسية' },
-    { href: '/about', label: 'من نحن والرؤية' },
-    { href: '/goals', label: 'أهداف المبادرة' },
-    { href: '/leadership', label: 'القيادات والهيكل التنظيمي' },
-    { href: '/committees', label: 'اللجان المتخصصة' },
-    { href: '/events', label: 'الأنشطة والفعاليات' },
-    { href: '/news', label: 'الأخبار والبيانات الإعلامية' },
-    { href: '/trainings', label: 'البرامج التدريبية' },
-    { href: '/projects', label: 'المبادرات والمشروعات' },
-    { href: '/gallery', label: 'معرض الصور والفيديوهات' },
-    { href: '/partners', label: 'الشركاء والمظلة الرسمية' },
-    { href: '/library', label: 'المكتبة الرقمية' },
-    { href: '/join', label: 'انضم إلى المبادرة' },
-    { href: '/verify', label: 'التحقق من الكارنيه والشهادات' },
+    { href: '/about', label: 'من نحن' },
+    { href: '/goals', label: 'الأهداف' },
+    { href: '/leadership', label: 'القيادات' },
+    { href: '/org-structure', label: 'الهيكل التنظيمي' },
+    { href: '/committees', label: 'اللجان (13)' },
+    { href: '/courses', label: 'الأكاديمية' },
+    { href: '/events', label: 'الفعاليات' },
+    { href: '/news', label: 'الأخبار' },
+    { href: '/projects', label: 'المشروعات' },
+    { href: '/partners', label: 'الشركاء' },
+    { href: '/library', label: 'المكتبة' },
+    { href: '/verify', label: 'التحقق' },
     { href: '/contact', label: 'تواصل معنا' }
   ];
+
+  const renderCard = (title: string, subtitle: string, href?: string, badge?: string) => `
+    <article class="sdg-ssr-card">
+      ${badge ? `<span class="sdg-ssr-badge">${escHtmlText(badge)}</span>` : ''}
+      <h3>${href ? `<a href="${escHtmlText(href)}">${escHtmlText(title)}</a>` : escHtmlText(title)}</h3>
+      ${subtitle ? `<p>${escHtmlText(subtitle)}</p>` : ''}
+      ${href ? `<a class="sdg-ssr-more" href="${escHtmlText(href)}">عرض التفاصيل ←</a>` : ''}
+    </article>`;
 
   let bodySections = '';
 
@@ -271,6 +290,7 @@ export function buildSsrFallbackHtml(
     const newsMatch = cleanPath.match(/^\/news\/([^/]+)$/);
     const committeeMatch = cleanPath.match(/^\/committees\/([^/]+)$/);
     const eventMatch = cleanPath.match(/^\/events\/(\d+)$/);
+    const courseMatch = cleanPath.match(/^\/courses\/(\d+)$/);
 
     if (newsMatch) {
       let slug = newsMatch[1];
@@ -282,11 +302,12 @@ export function buildSsrFallbackHtml(
       const item = db.prepare("SELECT * FROM news WHERE slug = ? AND status = 'published'").get(slug) as any;
       if (item) {
         bodySections = `
-          <article>
+          <article class="sdg-ssr-panel">
             <h2>${escHtmlText(item.title_ar)}</h2>
-            <p>${escHtmlText(item.category || '')} — ${escHtmlText(item.published_at || '')} — ${escHtmlText(item.department_ar || siteNameAr)}</p>
-            ${item.excerpt_ar ? `<p>${escHtmlText(item.excerpt_ar)}</p>` : ''}
-            <div>${escHtmlText(item.content_ar || '')}</div>
+            <p class="sdg-ssr-meta">${escHtmlText(item.category || '')} · ${escHtmlText((item.published_at || '').slice(0, 10))} · ${escHtmlText(item.department_ar || siteNameAr)}</p>
+            ${item.excerpt_ar ? `<p class="sdg-ssr-lead">${escHtmlText(item.excerpt_ar)}</p>` : ''}
+            <div class="sdg-ssr-prose">${escHtmlText(item.content_ar || '')}</div>
+            <p class="sdg-ssr-back"><a href="/news">العودة إلى أرشيف الأخبار</a></p>
           </article>`;
       }
     } else if (committeeMatch) {
@@ -299,86 +320,171 @@ export function buildSsrFallbackHtml(
       const com = db.prepare('SELECT * FROM committees WHERE slug = ? AND is_active = 1').get(slug) as any;
       if (com) {
         bodySections = `
-          <section>
-            <h2>${escHtmlText(com.name_ar)}</h2>
-            <p>${escHtmlText(com.description_ar || '')}</p>
-            ${com.head_name ? `<p>${escHtmlText(com.head_title || 'رئيس اللجنة')}: ${escHtmlText(com.head_name)}</p>` : ''}
-            ${com.deputy_head_name ? `<p>نائب رئيس اللجنة: ${escHtmlText(com.deputy_head_name)}</p>` : ''}
-            ${com.coordinator_name ? `<p>منسق اللجنة: ${escHtmlText(com.coordinator_name)}</p>` : ''}
+          <section class="sdg-ssr-panel">
+            <h2>نبذة عن ${escHtmlText(com.name_ar)}</h2>
+            <p class="sdg-ssr-lead">${escHtmlText(com.description_ar || '')}</p>
+            ${com.head_name ? `<p class="sdg-ssr-meta">${escHtmlText(com.head_title || 'رئيس اللجنة')}: ${escHtmlText(com.head_name)}</p>` : ''}
+            ${com.deputy_head_name ? `<p class="sdg-ssr-meta">نائب رئيس اللجنة: ${escHtmlText(com.deputy_head_name)}</p>` : ''}
+            ${com.coordinator_name ? `<p class="sdg-ssr-meta">منسق اللجنة: ${escHtmlText(com.coordinator_name)}</p>` : ''}
+            <div class="sdg-ssr-actions">
+              <a class="sdg-ssr-btn sdg-ssr-btn-primary" href="/join?committee=${com.id}">التقديم للانضمام إلى ${escHtmlText(com.name_ar)}</a>
+              <a class="sdg-ssr-btn sdg-ssr-btn-outline" href="/committees">جميع اللجان وفرق العمل</a>
+            </div>
           </section>`;
       }
     } else if (eventMatch) {
       const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(Number(eventMatch[1])) as any;
       if (ev) {
         bodySections = `
-          <article>
-            <h2>${escHtmlText(ev.title_ar)}</h2>
-            <p>التاريخ: ${escHtmlText(ev.event_date || '')} | المكان: ${escHtmlText(ev.location || '')}</p>
-            <p>${escHtmlText(ev.description_ar || '')}</p>
+          <article class="sdg-ssr-panel">
+            <h2>تفاصيل الفعالية</h2>
+            <p class="sdg-ssr-meta">التاريخ: ${escHtmlText(ev.event_date || '')} · المكان: ${escHtmlText(ev.location || '')}</p>
+            <div class="sdg-ssr-prose">${escHtmlText(ev.description_ar || '')}</div>
+            <p class="sdg-ssr-back"><a href="/events">جميع الأنشطة والفعاليات</a></p>
+          </article>`;
+      }
+    } else if (courseMatch) {
+      const course = db
+        .prepare('SELECT * FROM trainings WHERE id = ? AND COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1')
+        .get(Number(courseMatch[1])) as any;
+      if (course) {
+        bodySections = `
+          <article class="sdg-ssr-panel">
+            <h2>وصف الدورة التدريبية والأهداف</h2>
+            <p class="sdg-ssr-meta">المدرب: ${escHtmlText(course.trainer_name || siteNameAr)} · الساعات التدريبية: ${escHtmlText(String(course.hours || 12))}</p>
+            <div class="sdg-ssr-prose">${escHtmlText(course.description_ar || course.summary_ar || '')}</div>
+            ${course.objectives_ar ? `<h3>الأهداف التعليمية</h3><div class="sdg-ssr-prose">${escHtmlText(course.objectives_ar)}</div>` : ''}
+            <p class="sdg-ssr-back"><a href="/courses">تصفح جميع الدورات التدريبية</a></p>
           </article>`;
       }
     } else if (cleanPath === '/committees') {
       const rows = db.prepare('SELECT slug, name_ar, description_ar FROM committees WHERE is_active = 1 ORDER BY sort_order ASC').all() as any[];
-      bodySections = `<ul>${rows
-        .map(
-          (c) =>
-            `<li><a href="/committees/${encodeURIComponent(c.slug)}">${escHtmlText(c.name_ar)}</a> — ${escHtmlText(c.description_ar || '')}</li>`
-        )
-        .join('')}</ul>`;
+      bodySections = `<section class="sdg-ssr-section"><h2>اللجان وفرق العمل المتخصصة</h2><div class="sdg-ssr-grid">${rows
+        .map((c) => renderCard(c.name_ar, c.description_ar || '', `/committees/${encodeURIComponent(c.slug)}`, 'لجنة تخصصية'))
+        .join('')}</div></section>`;
     } else if (cleanPath === '/news' || cleanPath === '/news-and-events') {
-      const rows = db.prepare("SELECT slug, title_ar, excerpt_ar FROM news WHERE status = 'published' ORDER BY published_at DESC LIMIT 20").all() as any[];
-      bodySections = `<ul>${rows
-        .map(
-          (n) =>
-            `<li><a href="/news/${encodeURIComponent(n.slug)}">${escHtmlText(n.title_ar)}</a> — ${escHtmlText(n.excerpt_ar || '')}</li>`
-        )
-        .join('')}</ul>`;
+      const rows = db.prepare("SELECT slug, title_ar, excerpt_ar, category FROM news WHERE status = 'published' ORDER BY published_at DESC LIMIT 12").all() as any[];
+      const evRows =
+        cleanPath === '/news-and-events'
+          ? (db.prepare('SELECT id, title_ar, event_date, location FROM events ORDER BY event_date DESC LIMIT 9').all() as any[])
+          : [];
+      bodySections = `<section class="sdg-ssr-section"><h2>أحدث الأخبار والبيانات</h2><div class="sdg-ssr-grid">${rows
+        .map((n) => renderCard(n.title_ar, n.excerpt_ar || '', `/news/${encodeURIComponent(n.slug)}`, n.category || 'أخبار'))
+        .join('')}</div></section>${
+        evRows.length > 0
+          ? `<section class="sdg-ssr-section"><h2>الأنشطة والفعاليات</h2><div class="sdg-ssr-grid">${evRows
+              .map((e) => renderCard(e.title_ar, `${e.event_date || ''} ${e.location ? `· ${e.location}` : ''}`, `/events/${e.id}`, 'فعالية'))
+              .join('')}</div></section>`
+          : ''
+      }`;
     } else if (cleanPath === '/events') {
-      const rows = db.prepare('SELECT id, title_ar, event_date, location FROM events ORDER BY event_date DESC LIMIT 20').all() as any[];
-      bodySections = `<ul>${rows
-        .map(
-          (e) =>
-            `<li><a href="/events/${e.id}">${escHtmlText(e.title_ar)}</a> (${escHtmlText(e.event_date || '')} — ${escHtmlText(e.location || '')})</li>`
-        )
-        .join('')}</ul>`;
-    } else if (cleanPath === '/leadership') {
-      const rows = db.prepare('SELECT name_ar, role_ar, governorate FROM leadership WHERE is_active = 1 ORDER BY sort_order ASC').all() as any[];
-      bodySections = `<ul>${rows
-        .map((l) => `<li>${escHtmlText(l.name_ar)} — ${escHtmlText(l.role_ar)}${l.governorate ? ` (${escHtmlText(l.governorate)})` : ''}</li>`)
-        .join('')}</ul>`;
-    } else if (cleanPath === '/trainings') {
-      const rows = db.prepare('SELECT title_ar, description_ar FROM trainings ORDER BY created_at DESC LIMIT 20').all() as any[];
-      bodySections = `<ul>${rows.map((t) => `<li>${escHtmlText(t.title_ar)} — ${escHtmlText(t.description_ar || '')}</li>`).join('')}</ul>`;
+      const rows = db.prepare('SELECT id, title_ar, event_date, location FROM events ORDER BY event_date DESC LIMIT 12').all() as any[];
+      bodySections = `<section class="sdg-ssr-section"><h2>جدول الأنشطة والفعاليات</h2><div class="sdg-ssr-grid">${rows
+        .map((e) => renderCard(e.title_ar, `${e.event_date || ''}${e.location ? ` — ${e.location}` : ''}`, `/events/${e.id}`, 'فعالية'))
+        .join('')}</div></section>`;
+    } else if (cleanPath === '/leadership' || cleanPath === '/org-structure' || cleanPath === '/deputies' || cleanPath === '/assistants') {
+      const rows = db.prepare('SELECT name_ar, role_ar, governorate FROM leadership WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 12').all() as any[];
+      const comRows = db.prepare('SELECT slug, name_ar, head_name FROM committees WHERE is_active = 1 ORDER BY sort_order ASC').all() as any[];
+      bodySections = `
+        <section class="sdg-ssr-section">
+          <h2>القيادة العليا والهيكل الإداري</h2>
+          <div class="sdg-ssr-grid">${rows
+            .map((l) => renderCard(l.name_ar, `${l.role_ar}${l.governorate ? ` (${l.governorate})` : ''}`, undefined, 'القيادة'))
+            .join('')}</div>
+        </section>
+        <section class="sdg-ssr-section">
+          <h2>اللجان التخصصية في الهيكل التنظيمي</h2>
+          <div class="sdg-ssr-grid">${comRows
+            .map((c) => renderCard(c.name_ar, c.head_name ? `رئيس اللجنة: ${c.head_name}` : '', `/committees/${encodeURIComponent(c.slug)}`, 'لجنة'))
+            .join('')}</div>
+        </section>`;
+    } else if (cleanPath === '/courses' || cleanPath === '/training' || cleanPath === '/trainings') {
+      const rows = db
+        .prepare('SELECT id, title_ar, description_ar, summary_ar FROM trainings WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1 ORDER BY created_at DESC LIMIT 12')
+        .all() as any[];
+      bodySections = `<section class="sdg-ssr-section"><h2>الدورات والبرامج التدريبية المتاحة</h2><div class="sdg-ssr-grid">${rows
+        .map((t) => renderCard(t.title_ar, t.summary_ar || t.description_ar || '', `/courses/${t.id}`, 'برنامج تدريبي'))
+        .join('')}</div></section>`;
     } else if (cleanPath === '/projects') {
-      const rows = db.prepare('SELECT title_ar, description_ar FROM projects ORDER BY created_at DESC LIMIT 20').all() as any[];
-      bodySections = `<ul>${rows.map((p) => `<li>${escHtmlText(p.title_ar)} — ${escHtmlText(p.description_ar || '')}</li>`).join('')}</ul>`;
+      const rows = db.prepare('SELECT title_ar, description_ar FROM projects ORDER BY created_at DESC LIMIT 12').all() as any[];
+      bodySections = `<section class="sdg-ssr-section"><h2>المشروعات التنموية والرقمية</h2><div class="sdg-ssr-grid">${rows
+        .map((p) => renderCard(p.title_ar, p.description_ar || '', undefined, 'مشروع'))
+        .join('')}</div></section>`;
     } else if (cleanPath === '/partners') {
       const rows = db.prepare('SELECT name_ar, description_ar FROM partners WHERE is_visible = 1 ORDER BY marquee_order ASC').all() as any[];
-      bodySections = `<ul>${rows.map((p) => `<li>${escHtmlText(p.name_ar)} — ${escHtmlText(p.description_ar || '')}</li>`).join('')}</ul>`;
+      bodySections = `<section class="sdg-ssr-section"><h2>المظلة الرسمية والشركاء</h2><div class="sdg-ssr-grid">${rows
+        .map((p) => renderCard(p.name_ar, p.description_ar || '', undefined, 'شريك استراتيجي'))
+        .join('')}</div></section>`;
     } else if (cleanPath === '/library') {
       const rows = db.prepare('SELECT title_ar, description_ar FROM digital_library WHERE is_published = 1 ORDER BY created_at DESC').all() as any[];
-      bodySections = `<ul>${rows.map((d) => `<li>${escHtmlText(d.title_ar)} — ${escHtmlText(d.description_ar || '')}</li>`).join('')}</ul>`;
-    } else {
-      const latestNews = db.prepare("SELECT slug, title_ar FROM news WHERE status = 'published' ORDER BY published_at DESC LIMIT 6").all() as any[];
-      const latestComs = db.prepare('SELECT slug, name_ar FROM committees WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 10').all() as any[];
+      bodySections = `<section class="sdg-ssr-section"><h2>الأدلة والمواد التوعوية</h2><div class="sdg-ssr-grid">${rows
+        .map((d) => renderCard(d.title_ar, d.description_ar || '', undefined, 'المكتبة الرقمية'))
+        .join('')}</div></section>`;
+    } else if (cleanPath === '/about') {
       bodySections = `
-        <section>
-          <h2>عن المبادرة</h2>
-          <p>${escHtmlText(settings.about_summary_ar || pageDesc)}</p>
-          <p>تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.</p>
+        <section class="sdg-ssr-grid">
+          <div class="sdg-ssr-panel">
+            <h2>الرؤية والرسالة</h2>
+            <p class="sdg-ssr-lead">${escHtmlText(settings.vision_ar || pageDesc)}</p>
+            <p class="sdg-ssr-prose">${escHtmlText(settings.mission_ar || '')}</p>
+          </div>
+          <div class="sdg-ssr-panel">
+            <h2>المظلة الرسمية</h2>
+            <p class="sdg-ssr-prose">${escHtmlText(settings.umbrella_text_ar || 'تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.')}</p>
+          </div>
+        </section>`;
+    } else if (cleanPath === '/goals') {
+      let goals: { title_ar?: string }[] = [];
+      try {
+        goals = JSON.parse(settings.goals_json || '[]');
+      } catch {
+        goals = [];
+      }
+      bodySections = `<section class="sdg-ssr-section"><h2>الأهداف الاستراتيجية لمبادرة جيل رقمي آمن</h2><div class="sdg-ssr-grid">${goals
+        .map((g, i) => renderCard(g.title_ar || '', '', undefined, `هدف ${i + 1}`))
+        .join('')}</div></section>`;
+    } else if (cleanPath === '/verify' || cleanPath === '/verify-certificate') {
+      bodySections = `
+        <section class="sdg-ssr-panel">
+          <h2>خدمة التحقق الإلكتروني الفوري</h2>
+          <p class="sdg-ssr-lead">تحقق من موثوقية كارنيه العضوية أو الشهادات التدريبية المعتمدة عبر الرقم المرجعي أو مسح رمز QR.</p>
+          <div class="sdg-ssr-actions">
+            <a class="sdg-ssr-btn sdg-ssr-btn-primary" href="/verify">التحقق من كارنيه العضوية</a>
+            <a class="sdg-ssr-btn sdg-ssr-btn-outline" href="/verify-certificate">التحقق من الشهادات التدريبية</a>
+          </div>
+        </section>`;
+    } else {
+      const latestNews = db.prepare("SELECT slug, title_ar, excerpt_ar, category FROM news WHERE status = 'published' ORDER BY published_at DESC LIMIT 3").all() as any[];
+      const latestCourses = db
+        .prepare('SELECT id, title_ar, summary_ar FROM trainings WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1 ORDER BY id DESC LIMIT 3')
+        .all() as any[];
+      const latestComs = db.prepare('SELECT slug, name_ar, description_ar FROM committees WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 6').all() as any[];
+
+      bodySections = `
+        <section class="sdg-ssr-panel">
+          <h2>عن المبادرة والمظلة الرسمية</h2>
+          <p class="sdg-ssr-lead">${escHtmlText(settings.about_summary_ar || pageDesc)}</p>
+          <p class="sdg-ssr-meta">تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.</p>
         </section>
         ${
-          latestComs.length > 0
-            ? `<section><h2>اللجان التخصصية</h2><ul>${latestComs
-                .map((c) => `<li><a href="/committees/${encodeURIComponent(c.slug)}">${escHtmlText(c.name_ar)}</a></li>`)
-                .join('')}</ul></section>`
+          latestNews.length > 0
+            ? `<section class="sdg-ssr-section"><h2>أحدث الأخبار والبيانات</h2><div class="sdg-ssr-grid">${latestNews
+                .map((n) => renderCard(n.title_ar, n.excerpt_ar || '', `/news/${encodeURIComponent(n.slug)}`, n.category || 'أخبار المبادرة'))
+                .join('')}</div></section>`
             : ''
         }
         ${
-          latestNews.length > 0
-            ? `<section><h2>أحدث الأخبار</h2><ul>${latestNews
-                .map((n) => `<li><a href="/news/${encodeURIComponent(n.slug)}">${escHtmlText(n.title_ar)}</a></li>`)
-                .join('')}</ul></section>`
+          latestCourses.length > 0
+            ? `<section class="sdg-ssr-section"><h2>أحدث الدورات التدريبية</h2><div class="sdg-ssr-grid">${latestCourses
+                .map((c) => renderCard(c.title_ar, c.summary_ar || '', `/courses/${c.id}`, 'الأكاديمية'))
+                .join('')}</div></section>`
+            : ''
+        }
+        ${
+          latestComs.length > 0
+            ? `<section class="sdg-ssr-section"><h2>اللجان وفرق العمل التخصصية</h2><div class="sdg-ssr-grid">${latestComs
+                .map((c) => renderCard(c.name_ar, c.description_ar || '', `/committees/${encodeURIComponent(c.slug)}`, 'لجنة'))
+                .join('')}</div></section>`
             : ''
         }`;
     }
@@ -386,25 +492,82 @@ export function buildSsrFallbackHtml(
     bodySections = '';
   }
 
-  return `<div dir="rtl" lang="ar" style="max-width:960px;margin:0 auto;padding:24px;font-family:Cairo,sans-serif;color:#0f172a">
-      <header>
-        <p><strong>${escHtmlText(siteNameAr)} — ${escHtmlText(siteNameEn)}</strong> | ${escHtmlText(slogan)}</p>
+  return `<style>
+    .sdg-ssr-root{direction:rtl;font-family:'IBM Plex Sans Arabic','Cairo',system-ui,sans-serif;background:#f8fafc;color:#0f172a;min-height:100vh;display:flex;flex-direction:column}
+    .sdg-ssr-nav{background:#ffffff;border-bottom:1px solid #e2e8f0;padding:12px 20px}
+    .sdg-ssr-nav-inner{max-width:1280px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+    .sdg-ssr-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:#0a192f}
+    .sdg-ssr-brand img{width:40px;height:40px;border-radius:10px;object-fit:contain;border:1px solid #e2e8f0;background:#fff}
+    .sdg-ssr-brand strong{display:block;font-size:15px;font-weight:800}
+    .sdg-ssr-brand span{display:block;font-size:11px;color:#475569}
+    .sdg-ssr-links{display:flex;flex-wrap:wrap;gap:10px;list-style:none;margin:0;padding:0}
+    .sdg-ssr-links a{text-decoration:none;color:#334155;font-size:13px;font-weight:600;padding:6px 10px;border-radius:8px}
+    .sdg-ssr-links a:hover{background:#eff6ff;color:#1d4ed8}
+    .sdg-ssr-hero{background:#0a192f;color:#ffffff;padding:44px 20px;border-bottom:1px solid #1e293b}
+    .sdg-ssr-hero-inner{max-width:1280px;margin:0 auto}
+    .sdg-ssr-umbrella{font-size:12px;color:#7dd3fc;font-weight:600;margin:0 0 10px}
+    .sdg-ssr-hero h1{margin:0 0 12px;font-size:clamp(26px,3.6vw,42px);font-weight:800;line-height:1.25;color:#ffffff}
+    .sdg-ssr-hero p{margin:0;max-width:760px;font-size:15px;line-height:1.75;color:#cbd5e1}
+    .sdg-ssr-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+    .sdg-ssr-btn{display:inline-block;padding:10px 18px;border-radius:10px;font-size:13px;font-weight:700;text-decoration:none}
+    .sdg-ssr-btn-primary{background:#1d4ed8;color:#ffffff}
+    .sdg-ssr-btn-outline{border:1px solid #334155;color:#e2e8f0}
+    .sdg-ssr-main{max-width:1280px;width:100%;margin:0 auto;padding:32px 20px;flex:1;box-sizing:border-box;display:flex;flex-direction:column;gap:28px}
+    .sdg-ssr-section h2,.sdg-ssr-panel h2{margin:0 0 14px;font-size:20px;font-weight:800;color:#0f172a}
+    .sdg-ssr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+    .sdg-ssr-card,.sdg-ssr-panel{background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:20px}
+    .sdg-ssr-badge{display:inline-block;font-size:11px;font-weight:700;color:#1d4ed8;background:#eff6ff;padding:3px 10px;border-radius:999px;margin-bottom:8px}
+    .sdg-ssr-card h3{margin:0 0 8px;font-size:16px;font-weight:700;color:#0f172a}
+    .sdg-ssr-card h3 a{text-decoration:none;color:inherit}
+    .sdg-ssr-card p{margin:0 0 12px;font-size:13px;line-height:1.65;color:#475569}
+    .sdg-ssr-more{font-size:12px;font-weight:700;color:#1d4ed8;text-decoration:none}
+    .sdg-ssr-meta{font-size:13px;color:#475569;margin:0 0 10px}
+    .sdg-ssr-lead{font-size:15px;line-height:1.8;color:#1e293b;margin:0 0 12px}
+    .sdg-ssr-prose{font-size:14px;line-height:1.85;color:#334155;white-space:pre-line}
+    .sdg-ssr-back{margin:16px 0 0}
+    .sdg-ssr-back a{color:#1d4ed8;font-size:13px;font-weight:700;text-decoration:none}
+    .sdg-ssr-footer{background:#0a192f;color:#cbd5e1;padding:24px 20px;font-size:13px}
+    .sdg-ssr-footer-inner{max-width:1280px;margin:0 auto;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+    .sdg-ssr-footer a{color:#7dd3fc;text-decoration:none}
+  </style>
+  <div class="sdg-ssr-root" dir="rtl" lang="ar">
+    <header class="sdg-ssr-nav">
+      <div class="sdg-ssr-nav-inner">
+        <a class="sdg-ssr-brand" href="/">
+          <img src="${escHtmlText(logoSrc)}" alt="${escHtmlText(siteNameAr)}" />
+          <div>
+            <strong>${escHtmlText(siteNameAr)}</strong>
+            <span>${escHtmlText(siteNameEn)} · ${escHtmlText(slogan)}</span>
+          </div>
+        </a>
         <nav aria-label="التنقل الرئيسي">
-          <ul style="display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0">
+          <ul class="sdg-ssr-links">
             ${navLinks.map((lnk) => `<li><a href="${escHtmlText(lnk.href)}">${escHtmlText(lnk.label)}</a></li>`).join('')}
           </ul>
         </nav>
-      </header>
-      <main>
-        <h1>${escHtmlText(pageTitle)}</h1>
+      </div>
+    </header>
+    <section class="sdg-ssr-hero">
+      <div class="sdg-ssr-hero-inner">
+        <p class="sdg-ssr-umbrella">${escHtmlText(settings.umbrella_text_ar || 'تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — إشهار رقم 1279 لسنة 2025')}</p>
+        <h1>${escHtmlText(pageHeading)}</h1>
         <p>${escHtmlText(pageDesc)}</p>
-        ${bodySections}
-      </main>
-      <footer>
-        <p>${escHtmlText(siteNameAr)} · ${escHtmlText(settings.email || 'generationdigitalsafe@gmail.com')} · ${escHtmlText(settings.phone || '01277714301')}</p>
-        <p><a href="/sitemap.xml">خريطة الموقع XML Sitemap</a> | <a href="/robots.txt">robots.txt</a></p>
-      </footer>
-    </div>`;
+        <div class="sdg-ssr-actions">
+          <a class="sdg-ssr-btn sdg-ssr-btn-primary" href="/join">انضم إلى المبادرة الآن</a>
+          <a class="sdg-ssr-btn sdg-ssr-btn-outline" href="/courses">أكاديمية التدريب والدورات</a>
+        </div>
+      </div>
+    </section>
+    <main class="sdg-ssr-main">
+      ${bodySections}
+    </main>
+    <footer class="sdg-ssr-footer">
+      <div class="sdg-ssr-footer-inner">
+        <span>${escHtmlText(siteNameAr)} · ${escHtmlText(settings.email || 'generationdigitalsafe@gmail.com')} · ${escHtmlText(settings.phone || '01277714301')}</span>
+        <span><a href="/sitemap.xml">خريطة الموقع XML</a> · <a href="/robots.txt">robots.txt</a></span>
+      </div>
+    </footer>
+  </div>`;
 }
 
 export function syncPublicSeoFiles(explicitBaseUrl?: string): { baseUrl: string; sitemapPath: string; robotsPath: string } {

@@ -111,20 +111,30 @@ export const OrgStructurePage: React.FC = () => {
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('/committees')}
+            <a
+              href="/committees"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/committees');
+                }
+              }}
               className="px-4 py-2.5 text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors"
             >
               {t('تصفح اللجان الـ 13', 'Browse All 13 Units')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/join')}
+            </a>
+            <a
+              href="/join"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/join');
+                }
+              }}
               className="px-4 py-2.5 text-xs sm:text-sm font-medium border border-slate-700 hover:border-sky-400 text-slate-200 rounded-xl transition-colors"
             >
               {t('تقديم طلب انضمام', 'Join Initiative')}
-            </button>
+            </a>
           </div>
         </div>
       </section>
@@ -234,14 +244,19 @@ export const OrgStructurePage: React.FC = () => {
                             </p>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/committees/${c.slug}`)}
+                        <a
+                          href={`/committees/${c.slug}`}
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              navigate(`/committees/${c.slug}`);
+                            }
+                          }}
                           className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1 shrink-0"
                         >
                           <span>{t('صفحة اللجنة', 'Open')}</span>
                           <ArrowIcon className="w-3.5 h-3.5" />
-                        </button>
+                        </a>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 text-xs">
@@ -356,9 +371,18 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
       return (
         <div className="max-w-7xl mx-auto px-4 py-20 text-center space-y-4">
           <p className="text-slate-600">{t('اللجنة أو الفريق غير موجود', 'Committee or team not found')}</p>
-          <button type="button" onClick={() => navigate('/committees')} className="px-4 py-2 bg-blue-700 text-white rounded-lg text-sm">
+          <a
+            href="/committees"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/committees');
+              }
+            }}
+            className="inline-block px-4 py-2 bg-blue-700 text-white rounded-lg text-sm"
+          >
             {t('العودة إلى اللجان وفرق العمل', 'Back to Committees')}
-          </button>
+          </a>
         </div>
       );
     }
@@ -381,20 +405,34 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
                 <Icon className="w-8 h-8 sm:w-10 sm:h-10 text-sky-300" />
               </div>
               <div className="space-y-2">
-                <button type="button" onClick={() => navigate('/committees')} className="text-xs text-sky-300 hover:underline">
+                <a
+                  href="/committees"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate('/committees');
+                    }
+                  }}
+                  className="inline-block text-xs text-sky-300 hover:underline"
+                >
                   {t('← جميع اللجان وفرق العمل (13)', '← All 13 Committees & Teams')}
-                </button>
+                </a>
                 <h1 className="text-2xl sm:text-4xl font-bold font-display">{t(committee.name_ar, committee.name_en)}</h1>
                 <p className="text-sm text-slate-300 max-w-2xl leading-relaxed">{t(committee.description_ar, committee.description_en)}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate(`/join?committee=${committee.id}`)}
+            <a
+              href={`/join?committee=${committee.id}`}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate(`/join?committee=${committee.id}`);
+                }
+              }}
               className="px-6 py-3 text-sm font-semibold text-white rounded-xl shrink-0 bg-blue-600 hover:bg-blue-500 transition-colors"
             >
               {t('تقديم للانضمام لهذه اللجنة', 'Apply to Join')}
-            </button>
+            </a>
           </div>
         </section>
 
@@ -504,13 +542,18 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
                   {activeMembers.length || members.length}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => navigate(`/join?committee=${committee.id}`)}
-                className="w-full py-2.5 text-xs font-semibold text-white bg-[#0a192f] hover:bg-blue-800 rounded-xl transition-colors"
+              <a
+                href={`/join?committee=${committee.id}`}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate(`/join?committee=${committee.id}`);
+                  }
+                }}
+                className="block text-center w-full py-2.5 text-xs font-semibold text-white bg-[#0a192f] hover:bg-blue-800 rounded-xl transition-colors"
               >
                 {t('تقديم طلب انضمام للجنة', 'Apply for This Unit')}
-              </button>
+              </a>
             </div>
           </div>
 
@@ -560,14 +603,19 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
                   <h3 className="font-bold text-slate-950 font-display">{t('أخبار اللجنة', 'Committee News')}</h3>
                   {news.map((n) => (
-                    <button
+                    <a
                       key={n.id}
-                      type="button"
-                      onClick={() => navigate(`/news/${n.slug}`)}
-                      className="w-full text-start py-2 border-b border-slate-100 last:border-0 hover:text-blue-700"
+                      href={`/news/${n.slug}`}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          navigate(`/news/${n.slug}`);
+                        }
+                      }}
+                      className="block w-full text-start py-2 border-b border-slate-100 last:border-0 hover:text-blue-700"
                     >
                       <p className="text-sm font-semibold">{n.title_ar}</p>
-                    </button>
+                    </a>
                   ))}
                 </div>
               )}
@@ -601,20 +649,30 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('/org-structure')}
+            <a
+              href="/org-structure"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/org-structure');
+                }
+              }}
               className="px-4 py-2.5 text-xs sm:text-sm font-medium border border-slate-700 hover:border-sky-400 text-slate-200 rounded-xl transition-colors"
             >
               {t('الهيكل التنظيمي', 'Org Chart')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/join')}
+            </a>
+            <a
+              href="/join"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/join');
+                }
+              }}
               className="px-5 py-2.5 text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors"
             >
               {t('انضم لإحدى اللجان', 'Apply Now')}
-            </button>
+            </a>
           </div>
         </div>
       </section>
@@ -704,21 +762,31 @@ export const CommitteesPage: React.FC<{ slug?: string }> = ({ slug }) => {
                 </div>
 
                 <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/committees/${c.slug}`)}
+                  <a
+                    href={`/committees/${c.slug}`}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate(`/committees/${c.slug}`);
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-blue-700 hover:underline"
                   >
                     <span>{t('عرض التفاصيل', 'View Details')}</span>
                     <ArrowIcon className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/join?committee=${c.id}`)}
+                  </a>
+                  <a
+                    href={`/join?committee=${c.id}`}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate(`/join?committee=${c.id}`);
+                      }
+                    }}
                     className="px-3.5 py-2 text-xs font-semibold bg-[#0a192f] hover:bg-blue-800 text-white rounded-lg transition-colors whitespace-nowrap"
                   >
                     {t('تقديم للانضمام', 'Apply')}
-                  </button>
+                  </a>
                 </div>
               </article>
             );

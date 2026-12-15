@@ -7,16 +7,22 @@ import { ensureTraineeForUser, pushLmsNotification } from './lms-db.ts';
 import { broadcastLiveSync } from './liveSync.ts';
 import {
   checkLectureAccess,
+  evaluateCertificateEligibility,
   finalizeAllOpenAttendanceForLecture,
+  formatCairoDateTimeParts,
   generateRoomCode,
+  getActiveMemberForUser,
   getInstructorRecordByUserId,
   hasAcademyAdminPerm,
   isInstructorAssignedToCourse,
+  issueEligibleCertificatesForProgram,
+  PROGRAM_TYPE_LABELS,
   recordLectureAttendanceJoin,
   resolveParticipantDisplay,
   syncTraineeCourseAttendancePercent,
   updateLectureAttendanceProgress
 } from './academy-db.ts';
+import { getFreshUserSession, SESSION_COOKIE_NAME, verifySession } from './auth.ts';
 import { getLiveRoomParticipantCounts, notifyRoomEnded, notifyRoomPolicyChanged } from './academy-ws.ts';
 
 const academyRouter = Router();
@@ -257,7 +263,7 @@ academyRouter.get('/lectures/:id', requireAuth, (req: AuthedRequest, res: Respon
     .all(lectureId, access.lecture.course_id);
 
   const messages = db
-    .prepare('SELECT * FROM academy_lecture_messages WHERE lecture_id = ? ORDER BY id ASC LIMIT 200')
+    .prepare('SELECT * FROM academy_lecture_messages WHERE lecture_id = ? AND COALESCE(is_deleted, 0) = 0 ORDER BY id ASC LIMIT 300')
     .all(lectureId);
 
   const livekit =
@@ -440,8 +446,8 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
   const info = db
     .prepare(
       `INSERT INTO academy_lectures
-       (course_id, instructor_id, created_by_user_id, room_code, title_ar, description_ar, scheduled_start, scheduled_end, duration_minutes, status, allow_trainee_mic, allow_trainee_camera, allow_trainee_screenshare, allow_chat, allow_qa, meeting_provider, external_meeting_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (course_id, instructor_id, created_by_user_id, room_code, title_ar, description_ar, day_number, day_id, scheduled_start, scheduled_end, duration_minutes, status, allow_trainee_mic, allow_trainee_camera, allow_trainee_screenshare, allow_chat, allow_qa, meeting_provider, external_meeting_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       courseId,
@@ -450,6 +456,8 @@ academyRouter.post('/lectures', requireAuth, requireAcademyHost, (req: AuthedReq
       generateRoomCode(),
       titleAr,
       String(b.description_ar || '').trim(),
+      Math.max(1, Number(b.day_number || 1)),
+      b.day_id ? Number(b.day_id) : null,
       String(b.scheduled_start || '').trim(),
       String(b.scheduled_end || '').trim(),
       Math.max(10, Math.min(480, Number(b.duration_minutes || 60))),
@@ -649,7 +657,7 @@ academyRouter.post('/messages/:messageId/answer', requireAuth, requireAcademyHos
   const messageId = Number(req.params.messageId);
   const msg = db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(messageId) as any;
   if (!msg) {
-    res.status(404).json({ error: 'السؤال غير موجود' });
+    res.status(404).json({ error: 'المشاركة غير موجودة' });
     return;
   }
   const access = checkLectureAccess(req.user, msg.lecture_id);
@@ -659,9 +667,38 @@ academyRouter.post('/messages/:messageId/answer', requireAuth, requireAcademyHos
   }
   const answerText = String(req.body?.answer_text || '').trim() || 'تمت الإجابة أثناء المحاضرة';
   db.prepare(
-    `UPDATE academy_lecture_messages SET is_answered = 1, answer_text = ?, answered_by = ? WHERE id = ?`
+    `UPDATE academy_lecture_messages
+     SET is_answered = 1,
+         status = CASE WHEN COALESCE(is_deleted, 0) = 1 THEN 'deleted' ELSE 'answered' END,
+         answer_text = ?,
+         answered_by = ?,
+         answered_at = datetime('now')
+     WHERE id = ?`
   ).run(answerText, req.user!.name, messageId);
   res.json(db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(messageId));
+});
+
+academyRouter.delete('/comments/:messageId', requireAuth, requireAcademyHost, (req: AuthedRequest, res: Response) => {
+  const messageId = Number(req.params.messageId);
+  const msg = db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(messageId) as any;
+  if (!msg) {
+    res.status(404).json({ error: 'التعليق غير موجود' });
+    return;
+  }
+  const access = checkLectureAccess(req.user, msg.lecture_id);
+  if (!access.allowed || (access.role !== 'admin' && access.role !== 'instructor')) {
+    res.status(403).json({ error: 'الحذف متاح للمحاضرين وإدارة الأكاديمية فقط' });
+    return;
+  }
+  db.prepare(
+    `UPDATE academy_lecture_messages
+     SET is_deleted = 1,
+         status = 'deleted',
+         deleted_by = ?,
+         deleted_at = datetime('now')
+     WHERE id = ?`
+  ).run(req.user!.name, messageId);
+  res.json({ success: true, message: db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(messageId) });
 });
 
 academyRouter.post('/materials', requireAuth, requireAcademyHost, (req: AuthedRequest, res: Response) => {
@@ -927,12 +964,13 @@ academyRouter.delete('/admin/lectures/:id', requireAuth, requireAcademyAdmin, (r
     res.status(404).json({ error: 'المحاضرة غير موجودة' });
     return;
   }
-  // Safe soft cancellation if lecture already has attendance history, otherwise clean cancel/archive
+  // Safe soft cancellation if lecture already has attendance or archived messages, otherwise clean cancel/archive
   const attCount = Number((db.prepare('SELECT COUNT(*) as c FROM academy_attendance_logs WHERE lecture_id = ?').get(id) as any)?.c || 0);
-  if (attCount > 0) {
+  const msgCount = Number((db.prepare('SELECT COUNT(*) as c FROM academy_lecture_messages WHERE lecture_id = ?').get(id) as any)?.c || 0);
+  if (attCount > 0 || msgCount > 0) {
     db.prepare("UPDATE academy_lectures SET status = 'cancelled', updated_at = datetime('now') WHERE id = ?").run(id);
     notifyRoomEnded(id, req.user!.name);
-    res.json({ success: true, cancelled: true, message: 'تم إلغاء المحاضرة مع الحفاظ على سجل الحضور التاريخي.' });
+    res.json({ success: true, cancelled: true, message: 'تم إلغاء المحاضرة مع الحفاظ على سجل الحضور وأرشيف التعليقات التاريخي.' });
     return;
   }
   db.prepare('DELETE FROM academy_lectures WHERE id = ?').run(id);
@@ -940,4 +978,795 @@ academyRouter.delete('/admin/lectures/:id', requireAuth, requireAcademyAdmin, (r
   res.json({ success: true });
 });
 
+// ==================== MEMBER PORTAL «أكاديميتي» & STRICT MEMBER REGISTRATION ====================
+academyRouter.get('/member/my-academy', requireAuth, (req: AuthedRequest, res: Response) => {
+  const { member, isActiveMember } = getActiveMemberForUser(req.user!.userId, req.user!.email);
+  const trainee = ensureTraineeForUser(req.user!.userId);
+  const liveCounts = getLiveRoomParticipantCounts();
+  const isHost = hasAcademyAdminPerm(req.user) || Boolean(getInstructorRecordByUserId(req.user!.userId));
+
+  const enrollments = trainee
+    ? (db
+        .prepare(
+          `SELECT e.*,
+                  t.title_ar, t.title_en, t.track, t.trainer_name, t.hours, t.days_count,
+                  t.program_type, t.program_status, t.cover_image, t.delivery_mode,
+                  t.start_date, t.end_date, t.registration_status, t.min_attendance_percent,
+                  t.organizer_ar,
+                  (SELECT COUNT(*) FROM academy_lectures l WHERE l.course_id = t.id) as lectures_count,
+                  (SELECT COUNT(*) FROM academy_lectures l WHERE l.course_id = t.id AND l.status = 'live') as live_lectures_count
+           FROM lms_enrollments e
+           JOIN trainings t ON t.id = e.course_id
+           WHERE e.trainee_id = ? AND COALESCE(t.is_archived, 0) = 0
+           ORDER BY e.enrolled_at DESC`
+        )
+        .all(trainee.id) as any[])
+    : [];
+
+  const enrolledCourseIds = enrollments.map((e) => Number(e.course_id));
+
+  const myApplications = db
+    .prepare(
+      `SELECT r.*, t.title_ar as course_title, t.program_type, t.days_count, t.start_date, t.end_date, t.cover_image, t.delivery_mode
+       FROM training_registrations r
+       JOIN trainings t ON t.id = r.training_id
+       WHERE r.user_id = ?
+          OR (? IS NOT NULL AND r.member_id = ?)
+          OR (? != '' AND lower(r.email) = lower(?))
+       ORDER BY r.id DESC`
+    )
+    .all(req.user!.userId, member?.id ?? null, member?.id ?? null, req.user!.email || '', req.user!.email || '') as any[];
+
+  const appByCourse = new Map<number, any>();
+  for (const appRow of myApplications) {
+    if (!appByCourse.has(Number(appRow.training_id))) {
+      appByCourse.set(Number(appRow.training_id), appRow);
+    }
+  }
+
+  const allDays = db.prepare('SELECT * FROM academy_program_days ORDER BY day_number ASC, id ASC').all() as any[];
+  const daysByCourse = new Map<number, any[]>();
+  for (const d of allDays) {
+    const cid = Number(d.course_id);
+    if (!daysByCourse.has(cid)) daysByCourse.set(cid, []);
+    daysByCourse.get(cid)!.push(d);
+  }
+
+  const availablePrograms = (
+    db
+      .prepare(
+        `SELECT t.*,
+                (SELECT COUNT(*) FROM lms_enrollments e WHERE e.course_id = t.id AND e.status IN ('active', 'completed')) as enrolled_count,
+                (SELECT COUNT(*) FROM academy_lectures l WHERE l.course_id = t.id) as lectures_count
+         FROM trainings t
+         WHERE COALESCE(t.is_archived, 0) = 0 AND COALESCE(t.is_published, 1) = 1
+         ORDER BY t.id DESC`
+      )
+      .all() as any[]
+  ).map((p) => {
+    const reg = appByCourse.get(Number(p.id)) || null;
+    return {
+      ...p,
+      program_type_label: PROGRAM_TYPE_LABELS[p.program_type || 'course'] || 'برنامج تدريبي',
+      days: daysByCourse.get(Number(p.id)) || [],
+      my_registration: reg,
+      is_enrolled: enrolledCourseIds.includes(Number(p.id))
+    };
+  });
+
+  let lectures: any[] = [];
+  if (enrolledCourseIds.length > 0 || isHost) {
+    const allLectures = db
+      .prepare(
+        `SELECT l.*,
+                t.title_ar as course_title, t.track as course_track, t.cover_image as course_cover,
+                t.program_type, t.days_count,
+                COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name,
+                COALESCE(i.avatar_url, '') as instructor_avatar,
+                (SELECT COUNT(*) FROM academy_lecture_materials m WHERE m.lecture_id = l.id OR m.course_id = l.course_id) as materials_count,
+                (SELECT COUNT(*) FROM academy_attendance_logs a WHERE a.lecture_id = l.id AND a.user_id = ?) as my_attendance_count
+         FROM academy_lectures l
+         JOIN trainings t ON t.id = l.course_id
+         LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
+         ${isHost ? '' : `WHERE l.course_id IN (${enrolledCourseIds.map(() => '?').join(',')})`}
+         ORDER BY CASE WHEN l.status = 'live' THEN 0 WHEN l.status = 'scheduled' THEN 1 ELSE 2 END,
+                  COALESCE(NULLIF(l.scheduled_start, ''), l.created_at) ASC`
+      )
+      .all(...(isHost ? [req.user!.userId] : [req.user!.userId, ...enrolledCourseIds])) as any[];
+
+    lectures = allLectures.map((l) => ({
+      ...l,
+      active_participants: liveCounts[l.id] || 0
+    }));
+  }
+
+  let materials: any[] = [];
+  if (enrolledCourseIds.length > 0 || isHost) {
+    materials = db
+      .prepare(
+        `SELECT m.*, t.title_ar as course_title, l.title_ar as lecture_title
+         FROM academy_lecture_materials m
+         JOIN trainings t ON t.id = m.course_id
+         LEFT JOIN academy_lectures l ON l.id = m.lecture_id
+         ${isHost ? '' : `WHERE m.course_id IN (${enrolledCourseIds.map(() => '?').join(',')})`}
+         ORDER BY m.created_at DESC`
+      )
+      .all(...(isHost ? [] : enrolledCourseIds)) as any[];
+  }
+
+  const attendanceLogs = db
+    .prepare(
+      `SELECT a.*, l.title_ar as lecture_title, l.day_number, l.scheduled_start, t.title_ar as course_title, t.program_type
+       FROM academy_attendance_logs a
+       JOIN academy_lectures l ON l.id = a.lecture_id
+       JOIN trainings t ON t.id = a.course_id
+       WHERE a.user_id = ?
+       ORDER BY a.id DESC LIMIT 150`
+    )
+    .all(req.user!.userId) as any[];
+
+  const certificates = db
+    .prepare(
+      `SELECT c.*,
+              COALESCE(NULLIF(c.training_title_snapshot, ''), t.title_ar, c.course_title) as training_title_snapshot,
+              COALESCE(NULLIF(c.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url
+       FROM certificates c
+       LEFT JOIN trainings t ON t.id = c.training_id
+       WHERE c.status = 'valid' AND COALESCE(c.is_published, 1) = 1
+         AND (
+           (? IS NOT NULL AND c.trainee_id = ?)
+           OR (? IS NOT NULL AND c.member_id = ?)
+           OR c.user_id = ?
+           OR (c.recipient_email != '' AND lower(c.recipient_email) = lower(?))
+         )
+       ORDER BY c.issue_date DESC, c.id DESC`
+    )
+    .all(trainee?.id ?? null, trainee?.id ?? null, member?.id ?? null, member?.id ?? null, req.user!.userId, req.user!.email) as any[];
+
+  const eligibilityList = trainee
+    ? enrollments
+        .map((enr) => {
+          const ev = evaluateCertificateEligibility(Number(enr.course_id), Number(trainee.id));
+          if (!ev) return null;
+          return {
+            course_id: enr.course_id,
+            course_title: enr.title_ar,
+            program_type: enr.program_type,
+            days_count: enr.days_count,
+            eligible: ev.eligible,
+            alreadyIssued: ev.alreadyIssued,
+            existingCertificateNumber: ev.existingCertificate?.certificate_number || null,
+            programEnded: ev.programEnded,
+            attendanceOk: ev.attendanceOk,
+            examsOk: ev.examsOk,
+            actualAttendance: ev.actualAttendance,
+            minAttendance: ev.minAttendance,
+            reasons: ev.reasons
+          };
+        })
+        .filter(Boolean)
+    : [];
+
+  res.json({
+    member,
+    isActiveMember,
+    isHost,
+    trainee,
+    availablePrograms,
+    myApplications,
+    enrollments: enrollments.map((e) => ({
+      ...e,
+      program_type_label: PROGRAM_TYPE_LABELS[e.program_type || 'course'] || 'برنامج تدريبي',
+      days: daysByCourse.get(Number(e.course_id)) || []
+    })),
+    liveLectures: lectures.filter((l) => l.status === 'live'),
+    upcomingLectures: lectures.filter((l) => l.status === 'scheduled'),
+    pastLectures: lectures.filter((l) => l.status === 'ended'),
+    materials,
+    attendanceLogs,
+    eligibilityList,
+    certificates
+  });
+});
+
+academyRouter.get('/programs/:id', (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const course = db
+    .prepare(
+      `SELECT t.*,
+              (SELECT COUNT(*) FROM lms_enrollments e WHERE e.course_id = t.id AND e.status IN ('active', 'completed')) as enrolled_count,
+              (SELECT COUNT(*) FROM academy_lectures l WHERE l.course_id = t.id) as lectures_count
+       FROM trainings t
+       WHERE t.id = ? AND COALESCE(t.is_archived, 0) = 0 AND COALESCE(t.is_published, 1) = 1`
+    )
+    .get(id) as any;
+  if (!course) {
+    res.status(404).json({ error: 'البرنامج التدريبي غير موجود' });
+    return;
+  }
+
+  const days = db.prepare('SELECT * FROM academy_program_days WHERE course_id = ? ORDER BY day_number ASC, id ASC').all(id);
+  const lectures = db
+    .prepare(
+      `SELECT l.id, l.course_id, l.title_ar, l.description_ar, l.day_number, l.day_id,
+              l.scheduled_start, l.scheduled_end, l.duration_minutes, l.status,
+              COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name
+       FROM academy_lectures l
+       JOIN trainings t ON t.id = l.course_id
+       LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
+       WHERE l.course_id = ?
+       ORDER BY l.day_number ASC, COALESCE(NULLIF(l.scheduled_start, ''), l.created_at) ASC`
+    )
+    .all(id);
+
+  // Check optional auth session to reveal member eligibility / enrollment status
+  const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : undefined;
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+  const verified = verifySession(bearer || cookieToken);
+  const authedUser = verified?.userId ? getFreshUserSession(verified.userId) : null;
+
+  let memberContext: any = null;
+  if (authedUser) {
+    const { member, isActiveMember } = getActiveMemberForUser(authedUser.userId, authedUser.email);
+    const trainee = db.prepare('SELECT * FROM lms_trainees WHERE user_id = ?').get(authedUser.userId) as any;
+    const enrollment = trainee
+      ? db.prepare('SELECT * FROM lms_enrollments WHERE course_id = ? AND trainee_id = ?').get(id, trainee.id)
+      : null;
+    const registration = db
+      .prepare(
+        `SELECT * FROM training_registrations
+         WHERE training_id = ?
+           AND (user_id = ? OR (? IS NOT NULL AND member_id = ?) OR lower(email) = lower(?))
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(id, authedUser.userId, member?.id ?? null, member?.id ?? null, authedUser.email);
+    memberContext = {
+      isAuthenticated: true,
+      isActiveMember,
+      member: member ? { id: member.id, full_name: member.full_name, member_number: member.member_number, status: member.status } : null,
+      registration: registration || null,
+      enrollment: enrollment || null
+    };
+  }
+
+  res.json({
+    program: {
+      ...course,
+      meeting_url: '',
+      program_type_label: PROGRAM_TYPE_LABELS[course.program_type || 'course'] || 'برنامج تدريبي'
+    },
+    days,
+    lectures,
+    memberContext
+  });
+});
+
+academyRouter.post('/programs/:id/register', requireAuth, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.id);
+  const course = db
+    .prepare('SELECT * FROM trainings WHERE id = ? AND COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1')
+    .get(courseId) as any;
+
+  if (!course) {
+    res.status(404).json({ error: 'البرنامج التدريبي غير موجود أو غير متاح حاليًا' });
+    return;
+  }
+
+  const { member, isActiveMember } = getActiveMemberForUser(req.user!.userId, req.user!.email);
+  if (!isActiveMember || !member) {
+    res.status(403).json({
+      error: 'التسجيل في البرامج والدورات والمعسكرات التدريبية متاح لأعضاء مبادرة جيل رقمي آمن المعتمدين ذوي العضوية النشطة فقط.',
+      requiresActiveMembership: true
+    });
+    return;
+  }
+
+  if (course.registration_status === 'closed' || course.registration_status === 'completed' || course.program_status === 'completed') {
+    res.status(400).json({ error: 'تم إغلاق باب التسجيل لهذا البرنامج التدريبي' });
+    return;
+  }
+
+  if (course.registration_deadline) {
+    const dl = new Date(`${String(course.registration_deadline).slice(0, 10)}T23:59:59`);
+    if (!Number.isNaN(dl.getTime()) && Date.now() > dl.getTime()) {
+      res.status(400).json({ error: 'انتهى آخر موعد للتسجيل في هذا البرنامج' });
+      return;
+    }
+  }
+
+  const enrolledCount = Number(
+    (db.prepare("SELECT COUNT(*) as c FROM lms_enrollments WHERE course_id = ? AND status IN ('active', 'completed')").get(courseId) as any)?.c || 0
+  );
+  if (Number(course.seats_total || 0) > 0 && enrolledCount >= Number(course.seats_total)) {
+    res.status(400).json({ error: 'اكتمل العدد المحدد للمقاعد في هذا البرنامج التدريبي' });
+    return;
+  }
+
+  const trainee = ensureTraineeForUser(req.user!.userId);
+  if (trainee) {
+    const alreadyEnrolled = db
+      .prepare("SELECT id FROM lms_enrollments WHERE course_id = ? AND trainee_id = ? AND status IN ('active', 'completed')")
+      .get(courseId, trainee.id);
+    if (alreadyEnrolled) {
+      res.status(409).json({ error: 'أنت مقيد بالفعل في هذا البرنامج التدريبي' });
+      return;
+    }
+  }
+
+  const duplicateReg = db
+    .prepare(
+      `SELECT id, application_number, status
+       FROM training_registrations
+       WHERE training_id = ?
+         AND status NOT IN ('rejected', 'withdrawn')
+         AND (user_id = ? OR member_id = ? OR lower(email) = lower(?))
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(courseId, req.user!.userId, member.id, member.email || req.user!.email) as any;
+
+  if (duplicateReg) {
+    res.status(409).json({
+      error: `لديك طلب تسجيل مسجل بالفعل في هذا البرنامج (${duplicateReg.application_number || duplicateReg.id}) وحالته: ${duplicateReg.status}`,
+      registration: duplicateReg
+    });
+    return;
+  }
+
+  const appNumber = `TRN-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const motivation = String(req.body?.motivation || '').trim();
+  const experiences = String(req.body?.experiences || '').trim();
+
+  const info = db
+    .prepare(
+      `INSERT INTO training_registrations (
+         training_id, application_number, user_id, trainee_id, member_id, program_type_snapshot,
+         full_name, email, phone, whatsapp, national_id, gender, birth_date, governorate,
+         qualification, specialization, experiences, motivation, member_number, agreed_terms, status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending')`
+    )
+    .run(
+      courseId,
+      appNumber,
+      req.user!.userId,
+      trainee?.id || null,
+      member.id,
+      course.program_type || 'course',
+      member.full_name,
+      member.email || req.user!.email,
+      member.phone || '',
+      member.whatsapp || member.phone || '',
+      member.national_id_number || '',
+      member.gender || '',
+      member.birth_date || '',
+      member.governorate || '',
+      member.qualification || '',
+      member.major || '',
+      experiences,
+      motivation,
+      member.member_number || ''
+    );
+
+  const regId = Number(info.lastInsertRowid);
+  db.prepare(
+    `INSERT INTO lms_application_logs (registration_id, old_status, new_status, note, actor_email)
+     VALUES (?, '', 'pending', 'تم تقديم طلب التحاق من عضو معتمد قيد المراجعة', ?)`
+  ).run(regId, req.user!.email);
+
+  pushLmsNotification({
+    userId: req.user!.userId,
+    targetEmail: member.email || req.user!.email,
+    courseId,
+    titleAr: `تم استلام طلب التسجيل: ${course.title_ar}`,
+    messageAr: `رقم الطلب ${appNumber} — الطلب الآن قيد المراجعة من إدارة التدريب.`,
+    category: 'registration',
+    actionUrl: '/member/academy'
+  });
+
+  broadcastLiveSync('academy');
+  res.status(201).json({
+    success: true,
+    registration: db.prepare('SELECT * FROM training_registrations WHERE id = ?').get(regId),
+    message: 'تم إرسال طلب التحاقك بنجاح وحالته الآن (قيد المراجعة).'
+  });
+});
+
+// ==================== ADMIN REGISTRATIONS REVIEW ====================
+academyRouter.get('/admin/registrations', requireAuth, requireAcademyAdmin, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.query.courseId || 0);
+  const status = String(req.query.status || '').trim();
+  const where: string[] = [];
+  const params: any[] = [];
+  if (courseId) {
+    where.push('r.training_id = ?');
+    params.push(courseId);
+  }
+  if (status && status !== 'all') {
+    where.push('r.status = ?');
+    params.push(status);
+  }
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = db
+    .prepare(
+      `SELECT r.*,
+              t.title_ar as course_title, t.program_type, t.days_count,
+              m.member_number as verified_member_number, m.status as member_status
+       FROM training_registrations r
+       JOIN trainings t ON t.id = r.training_id
+       LEFT JOIN members m ON m.id = r.member_id
+       ${whereSql}
+       ORDER BY r.id DESC LIMIT 300`
+    )
+    .all(...params);
+  res.json(rows);
+});
+
+academyRouter.patch('/admin/registrations/:id', requireAuth, requireAcademyAdmin, (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const reg = db.prepare('SELECT * FROM training_registrations WHERE id = ?').get(id) as any;
+  if (!reg) {
+    res.status(404).json({ error: 'طلب التسجيل غير موجود' });
+    return;
+  }
+  const nextStatus = String(req.body?.status || '').trim();
+  const allowed = new Set(['pending', 'under_review', 'accepted', 'rejected', 'completed', 'withdrawn']);
+  if (!allowed.has(nextStatus)) {
+    res.status(400).json({ error: 'حالة غير صالحة' });
+    return;
+  }
+  const notes = String(req.body?.admin_notes ?? req.body?.rejection_reason ?? '').trim();
+
+  db.prepare(
+    `UPDATE training_registrations
+     SET status = ?,
+         admin_notes = COALESCE(NULLIF(?, ''), admin_notes),
+         rejection_reason = CASE WHEN ? = 'rejected' THEN ? ELSE rejection_reason END,
+         reviewed_by = ?,
+         reviewed_at = datetime('now'),
+         updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(nextStatus, notes, nextStatus, notes, req.user!.email, id);
+
+  db.prepare(
+    `INSERT INTO lms_application_logs (registration_id, old_status, new_status, note, actor_email)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(id, reg.status, nextStatus, notes || `تم تحديث حالة الطلب إلى ${nextStatus}`, req.user!.email);
+
+  const course = db.prepare('SELECT * FROM trainings WHERE id = ?').get(reg.training_id) as any;
+
+  if (nextStatus === 'accepted' || nextStatus === 'completed') {
+    let userId = reg.user_id ? Number(reg.user_id) : null;
+    if (!userId && reg.member_id) {
+      const m = db.prepare('SELECT user_id FROM members WHERE id = ?').get(reg.member_id) as any;
+      if (m?.user_id) userId = Number(m.user_id);
+    }
+    const trainee = userId
+      ? ensureTraineeForUser(userId)
+      : (db.prepare('SELECT * FROM lms_trainees WHERE id = ? OR lower(email) = lower(?) LIMIT 1').get(reg.trainee_id || -1, reg.email) as any);
+
+    if (trainee) {
+      const enrStatus = nextStatus === 'completed' ? 'completed' : 'active';
+      db.prepare(
+        `INSERT INTO lms_enrollments (course_id, trainee_id, user_id, registration_id, status)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(course_id, trainee_id) DO UPDATE SET
+           status = excluded.status,
+           registration_id = COALESCE(lms_enrollments.registration_id, excluded.registration_id)`
+      ).run(reg.training_id, trainee.id, userId || trainee.user_id || null, id, enrStatus);
+      db.prepare('UPDATE training_registrations SET trainee_id = ? WHERE id = ?').run(trainee.id, id);
+    }
+    pushLmsNotification({
+      userId,
+      targetEmail: reg.email,
+      courseId: reg.training_id,
+      titleAr: `تم قبول تسجيلك في: ${course?.title_ar || 'البرنامج التدريبي'}`,
+      messageAr: 'يمكنك الآن متابعة المحاضرات المباشرة والمرفقات من تبويب «أكاديميتي».',
+      category: 'registration',
+      actionUrl: '/member/academy'
+    });
+  } else if (nextStatus === 'rejected') {
+    pushLmsNotification({
+      userId: reg.user_id || null,
+      targetEmail: reg.email,
+      courseId: reg.training_id,
+      titleAr: `تحديث بخصوص طلبك في: ${course?.title_ar || 'البرنامج التدريبي'}`,
+      messageAr: notes || 'تعذر قبول الطلب في هذه الدورة حاليًا.',
+      category: 'registration',
+      actionUrl: '/member/academy'
+    });
+  }
+
+  // Keep seats_taken accurate
+  const cnt = Number(
+    (db.prepare("SELECT COUNT(*) as c FROM lms_enrollments WHERE course_id = ? AND status IN ('active', 'completed')").get(reg.training_id) as any)?.c || 0
+  );
+  db.prepare('UPDATE trainings SET seats_taken = ? WHERE id = ?').run(cnt, reg.training_id);
+
+  logAudit(req, 'review_training_registration', 'training_registration', id, { status: nextStatus });
+  broadcastLiveSync('academy');
+  res.json(db.prepare('SELECT * FROM training_registrations WHERE id = ?').get(id));
+});
+
+// ==================== PROGRAM DAILY SCHEDULES ====================
+academyRouter.get('/admin/programs/:id/days', requireAuth, requireAcademyHost, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.id);
+  const days = db.prepare('SELECT * FROM academy_program_days WHERE course_id = ? ORDER BY day_number ASC, id ASC').all(courseId);
+  res.json(days);
+});
+
+academyRouter.post('/admin/programs/:id/days', requireAuth, requireAcademyHost, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.id);
+  const course = db.prepare('SELECT * FROM trainings WHERE id = ?').get(courseId) as any;
+  if (!course) {
+    res.status(404).json({ error: 'البرنامج غير موجود' });
+    return;
+  }
+  const b = req.body || {};
+  const titleAr = String(b.title_ar || '').trim();
+  if (!titleAr) {
+    res.status(400).json({ error: 'عنوان اليوم التدريبي مطلوب' });
+    return;
+  }
+  const dayNumber = Math.max(1, Number(b.day_number || 1));
+  const info = db
+    .prepare(
+      `INSERT INTO academy_program_days (course_id, day_number, day_date, title_ar, description_ar)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(courseId, dayNumber, String(b.day_date || '').trim(), titleAr, String(b.description_ar || '').trim());
+
+  const maxDayRow = db.prepare('SELECT MAX(day_number) as mx FROM academy_program_days WHERE course_id = ?').get(courseId) as { mx: number };
+  if (maxDayRow?.mx && maxDayRow.mx > Number(course.days_count || 1)) {
+    db.prepare('UPDATE trainings SET days_count = ? WHERE id = ?').run(maxDayRow.mx, courseId);
+  }
+  res.status(201).json(db.prepare('SELECT * FROM academy_program_days WHERE id = ?').get(Number(info.lastInsertRowid)));
+});
+
+academyRouter.delete('/admin/days/:dayId', requireAuth, requireAcademyHost, (req: AuthedRequest, res: Response) => {
+  const dayId = Number(req.params.dayId);
+  db.prepare('DELETE FROM academy_program_days WHERE id = ?').run(dayId);
+  res.json({ success: true });
+});
+
+// ==================== COMMENTS & Q&A PERMANENT ARCHIVE + EXCEL EXPORT ====================
+function queryArchivedComments(query: Record<string, any>) {
+  const filters: string[] = [];
+  const params: any[] = [];
+
+  const courseId = Number(query.courseId || 0);
+  const lectureId = Number(query.lectureId || 0);
+  const programType = String(query.programType || '').trim();
+  const searchName = String(query.searchName || '').trim();
+  const searchIdentifier = String(query.searchIdentifier || '').trim();
+  const dateFrom = String(query.dateFrom || '').trim();
+  const dateTo = String(query.dateTo || '').trim();
+  const status = String(query.status || '').trim();
+  const messageType = String(query.messageType || '').trim();
+
+  if (courseId) {
+    filters.push('COALESCE(m.course_id, l.course_id) = ?');
+    params.push(courseId);
+  }
+  if (lectureId) {
+    filters.push('m.lecture_id = ?');
+    params.push(lectureId);
+  }
+  if (programType && programType !== 'all') {
+    filters.push("COALESCE(t.program_type, 'course') = ?");
+    params.push(programType);
+  }
+  if (searchName) {
+    filters.push('lower(m.sender_name) LIKE lower(?)');
+    params.push(`%${searchName}%`);
+  }
+  if (searchIdentifier) {
+    filters.push("lower(COALESCE(m.participant_identifier, '')) LIKE lower(?)");
+    params.push(`%${searchIdentifier}%`);
+  }
+  if (dateFrom) {
+    filters.push("COALESCE(NULLIF(m.sent_date, ''), substr(m.created_at, 1, 10)) >= ?");
+    params.push(dateFrom);
+  }
+  if (dateTo) {
+    filters.push("COALESCE(NULLIF(m.sent_date, ''), substr(m.created_at, 1, 10)) <= ?");
+    params.push(dateTo);
+  }
+  if (status && status !== 'all') {
+    if (status === 'deleted') {
+      filters.push('COALESCE(m.is_deleted, 0) = 1');
+    } else if (status === 'answered') {
+      filters.push("COALESCE(m.is_deleted, 0) = 0 AND (m.is_answered = 1 OR m.status = 'answered')");
+    } else if (status === 'published') {
+      filters.push("COALESCE(m.is_deleted, 0) = 0 AND COALESCE(m.is_answered, 0) = 0");
+    }
+  }
+  if (messageType && messageType !== 'all') {
+    if (messageType === 'question') {
+      filters.push("m.message_type = 'question'");
+    } else {
+      filters.push("m.message_type != 'question'");
+    }
+  }
+
+  const whereSql = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+  return db
+    .prepare(
+      `SELECT m.*,
+              l.title_ar as lecture_title,
+              COALESCE(m.course_id, l.course_id) as resolved_course_id,
+              t.title_ar as course_title,
+              COALESCE(t.program_type, 'course') as program_type,
+              COALESCE(i.full_name, t.trainer_name, 'غير محدد') as instructor_name,
+              COALESCE(NULLIF(m.sent_date, ''), substr(m.created_at, 1, 10)) as resolved_sent_date,
+              COALESCE(NULLIF(m.sent_time, ''), NULLIF(substr(m.created_at, 12, 8), ''), '00:00:00') as resolved_sent_time
+       FROM academy_lecture_messages m
+       JOIN academy_lectures l ON l.id = m.lecture_id
+       JOIN trainings t ON t.id = COALESCE(m.course_id, l.course_id)
+       LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
+       ${whereSql}
+       ORDER BY m.id DESC LIMIT 1000`
+    )
+    .all(...params) as any[];
+}
+
+academyRouter.get('/admin/comments', requireAuth, requireAcademyAdmin, (req: AuthedRequest, res: Response) => {
+  const rows = queryArchivedComments(req.query);
+  res.json(rows);
+});
+
+academyRouter.get('/admin/comments/export.xlsx', requireAuth, requireAcademyAdmin, async (req: AuthedRequest, res: Response) => {
+  const rows = queryArchivedComments(req.query);
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'مبادرة جيل رقمي آمن';
+  const ws = wb.addWorksheet('أرشيف الأسئلة والتعليقات', { views: [{ rightToLeft: true }] });
+
+  ws.columns = [
+    { header: 'الرقم التسلسلي', key: 'serial', width: 14 },
+    { header: 'اسم العضو', key: 'sender_name', width: 26 },
+    { header: 'الرقم التعريفي', key: 'participant_identifier', width: 18 },
+    { header: 'اسم التدريب', key: 'course_title', width: 28 },
+    { header: 'اسم المحاضرة', key: 'lecture_title', width: 28 },
+    { header: 'نص السؤال أو التعليق كاملًا', key: 'body', width: 48 },
+    { header: 'نوع المشاركة', key: 'message_type', width: 16 },
+    { header: 'الرد المرتبط بها إن وجد', key: 'answer_text', width: 38 },
+    { header: 'تاريخ الإرسال', key: 'sent_date', width: 16 },
+    { header: 'وقت الإرسال', key: 'sent_time', width: 14 },
+    { header: 'اسم المحاضر', key: 'instructor_name', width: 24 },
+    { header: 'حالة المشاركة', key: 'status_label', width: 18 }
+  ];
+
+  rows.forEach((r, idx) => {
+    const statusLabel =
+      Number(r.is_deleted) === 1 || r.status === 'deleted'
+        ? 'محذوف من الإدارة'
+        : Number(r.is_answered) === 1 || r.status === 'answered'
+          ? 'تمت الإجابة'
+          : 'منشور';
+
+    ws.addRow({
+      serial: idx + 1,
+      sender_name: r.sender_name || '',
+      participant_identifier: r.participant_identifier || '-',
+      course_title: r.course_title || '',
+      lecture_title: r.lecture_title || '',
+      body: r.body || '',
+      message_type: r.message_type === 'question' ? 'سؤال' : 'تعليق',
+      answer_text: r.answer_text ? `${r.answer_text}${r.answered_by ? ` (${r.answered_by})` : ''}` : '—',
+      sent_date: r.resolved_sent_date || '',
+      sent_time: r.resolved_sent_time || '',
+      instructor_name: r.instructor_name || '',
+      status_label: statusLabel
+    });
+  });
+
+  ws.getRow(1).font = { bold: true };
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="academy-comments-archive-${formatCairoDateTimeParts().date}.xlsx"`);
+  await wb.xlsx.write(res);
+  res.end();
+});
+
+// ==================== CERTIFICATE ELIGIBILITY, ISSUANCE & REVOCATION ====================
+academyRouter.get('/admin/programs/:id/certificate-eligibility', requireAuth, requireAcademyAdmin, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.id);
+  const course = db.prepare('SELECT * FROM trainings WHERE id = ?').get(courseId) as any;
+  if (!course) {
+    res.status(404).json({ error: 'البرنامج التدريبي غير موجود' });
+    return;
+  }
+  const enrollments = db
+    .prepare(
+      `SELECT e.trainee_id
+       FROM lms_enrollments e
+       JOIN lms_trainees tr ON tr.id = e.trainee_id
+       WHERE e.course_id = ?
+       ORDER BY tr.full_name ASC`
+    )
+    .all(courseId) as Array<{ trainee_id: number }>;
+
+  const list = enrollments
+    .map((e) => evaluateCertificateEligibility(courseId, e.trainee_id))
+    .filter(Boolean)
+    .map((ev) => ({
+      trainee_id: ev!.trainee.id,
+      trainee_number: ev!.trainee.trainee_number,
+      member_number: ev!.trainee.member_number || '',
+      full_name: ev!.trainee.full_name,
+      email: ev!.trainee.email,
+      enrollment_status: ev!.enrollment?.status || '',
+      actualAttendance: ev!.actualAttendance,
+      minAttendance: ev!.minAttendance,
+      programEnded: ev!.programEnded,
+      attendanceOk: ev!.attendanceOk,
+      examsOk: ev!.examsOk,
+      alreadyIssued: ev!.alreadyIssued,
+      eligible: ev!.eligible,
+      reasons: ev!.reasons,
+      existingCertificate: ev!.existingCertificate
+    }));
+
+  res.json({ course, list });
+});
+
+academyRouter.post('/admin/programs/:id/certificates/issue', requireAuth, requireAcademyAdmin, (req: AuthedRequest, res: Response) => {
+  const courseId = Number(req.params.id);
+  try {
+    const result = issueEligibleCertificatesForProgram({
+      courseId,
+      traineeIds: Array.isArray(req.body?.trainee_ids) ? req.body.trainee_ids : undefined,
+      issueDate: req.body?.issue_date,
+      gradeAr: req.body?.grade_ar,
+      actorName: req.user!.name
+    });
+    if (result.created.length === 0 && result.skipped.length > 0) {
+      res.status(400).json({
+        error: result.skipped[0]?.reasons?.[0] || 'لم يستوفِ المتدربون المحددون شروط استحقاق الشهادة',
+        created: [],
+        skipped: result.skipped,
+        count: 0
+      });
+      return;
+    }
+    logAudit(req, 'issue_program_certificates', 'training', courseId, {
+      created: result.created.length,
+      skipped: result.skipped.length
+    });
+    broadcastLiveSync('academy');
+    res.json({
+      success: true,
+      created: result.created,
+      skipped: result.skipped,
+      count: result.created.length
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'تعذر إصدار الشهادات' });
+  }
+});
+
+academyRouter.post('/admin/certificates/:id/revoke', requireAuth, requireAcademyAdmin, (req: AuthedRequest, res: Response) => {
+  const certId = Number(req.params.id);
+  const cert = db.prepare('SELECT * FROM certificates WHERE id = ?').get(certId) as any;
+  if (!cert) {
+    res.status(404).json({ error: 'الشهادة غير موجودة' });
+    return;
+  }
+  const reason = String(req.body?.reason || req.body?.revocation_reason || '').trim();
+  if (!reason) {
+    res.status(400).json({ error: 'يرجى كتابة سبب إيقاف/سحب الشهادة' });
+    return;
+  }
+  db.prepare(
+    `UPDATE certificates
+     SET status = 'revoked',
+         status_reason = ?,
+         revocation_reason = ?,
+         revoked_by = ?,
+         revoked_at = datetime('now')
+     WHERE id = ?`
+  ).run(reason, reason, req.user!.email, certId);
+  logAudit(req, 'revoke_certificate', 'certificate', certId, { reason, certificate_number: cert.certificate_number });
+  broadcastLiveSync('academy');
+  res.json(db.prepare('SELECT * FROM certificates WHERE id = ?').get(certId));
+});
+
 export default academyRouter;
+

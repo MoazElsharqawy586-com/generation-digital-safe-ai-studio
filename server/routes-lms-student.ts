@@ -25,6 +25,7 @@ import {
   recalculateAttendancePercent,
   recalculateEnrollmentProgress
 } from './lms-db.ts';
+import { getActiveMemberForUser, PROGRAM_TYPE_LABELS } from './academy-db.ts';
 
 // Sliding-window in-memory rate limiter for auth & public submissions
 const rateBuckets = new Map<string, number[]>();
@@ -286,7 +287,31 @@ router.get('/public/courses/:id', (req: Request, res: Response) => {
         .get(course.instructor_id)
     : null;
 
-  res.json({ course: safeCourse, formFields, modules: groupedModules, instructor });
+  const days = db.prepare(`SELECT * FROM academy_program_days WHERE course_id = ? ORDER BY day_number ASC, id ASC`).all(id);
+  const lectures = db
+    .prepare(
+      `SELECT l.id, l.course_id, l.title_ar, l.description_ar, l.day_number, l.day_id,
+              l.scheduled_start, l.scheduled_end, l.duration_minutes, l.status,
+              COALESCE(i.full_name, t.trainer_name, 'محاضر المبادرة') as instructor_name
+       FROM academy_lectures l
+       JOIN trainings t ON t.id = l.course_id
+       LEFT JOIN lms_instructors i ON i.id = COALESCE(l.instructor_id, t.instructor_id)
+       WHERE l.course_id = ?
+       ORDER BY l.day_number ASC, COALESCE(NULLIF(l.scheduled_start, ''), l.created_at) ASC`
+    )
+    .all(id);
+
+  res.json({
+    course: {
+      ...safeCourse,
+      program_type_label: PROGRAM_TYPE_LABELS[safeCourse.program_type || 'course'] || 'برنامج تدريبي'
+    },
+    formFields,
+    modules: groupedModules,
+    instructor,
+    days,
+    lectures
+  });
 });
 
 router.post(
@@ -365,15 +390,26 @@ router.post(
         return;
       }
 
-      // Check allow_public_registration if restricted to initiative members only
-      if (Number(course.allow_public_registration ?? 1) === 0) {
-        const memMatch = memberNumber
-          ? db.prepare(`SELECT id FROM members WHERE upper(member_number) = upper(?) AND status = 'active'`).get(memberNumber)
-          : null;
-        if (!memMatch) {
-          res.status(403).json({ error: 'هذا البرنامج مخصص لأعضاء مبادرة جيل رقمي آمن المعتمدين فقط. يرجى إدخال رقم عضوية فعّال.' });
+      // Strict active initiative membership verification when members_only (default) or allow_public_registration=0
+      const requiresActiveMember = Number(course.members_only ?? 1) === 1 || Number(course.allow_public_registration ?? 1) === 0;
+      let linkedMemberId: number | null = null;
+      if (requiresActiveMember) {
+        if (!authedUser) {
+          res.status(403).json({
+            error: 'التسجيل في برامج ومعسكرات الأكاديمية متاح لأعضاء مبادرة جيل رقمي آمن المعتمدين فقط. يرجى تسجيل الدخول بحساب العضوية أولاً.',
+            requiresActiveMembership: true
+          });
           return;
         }
+        const { member: activeMem, isActiveMember } = getActiveMemberForUser(authedUser.userId, authedUser.email);
+        if (!isActiveMember || !activeMem) {
+          res.status(403).json({
+            error: 'حسابك غير مرتبط بعضوية نشطة معتمدة في المبادرة. التسجيل مقتصر على الأعضاء المعتمدين فقط.',
+            requiresActiveMembership: true
+          });
+          return;
+        }
+        linkedMemberId = Number(activeMem.id);
       }
 
       // Prevent duplicate registration in the same course

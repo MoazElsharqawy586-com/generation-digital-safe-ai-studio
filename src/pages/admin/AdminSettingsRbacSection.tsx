@@ -31,7 +31,26 @@ export const AdminContactsTab: React.FC = () => {
           {list.length === 0 ? <p className="py-6 text-center text-slate-500">لا توجد رسائل واردة بعد</p> : list.map((m) => (
             <div key={m.id} className="py-4 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-slate-950">{m.name} — {m.subject}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`px-2 py-0.5 rounded border text-[11px] font-bold ${
+                    m.request_type === 'partnership'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : m.request_type === 'cooperation'
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : m.request_type === 'volunteer'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-300'
+                  }`}>
+                    {m.request_type === 'partnership'
+                      ? 'طلب شراكة'
+                      : m.request_type === 'cooperation'
+                        ? 'طلب تعاون'
+                        : m.request_type === 'volunteer'
+                          ? 'طلب تطوع'
+                          : 'تواصل عام'}
+                  </span>
+                  <span className="font-bold text-slate-950">{m.name} — {m.subject}</span>
+                </div>
                 <div className="flex items-center gap-2">
                   <select
                     value={m.status}

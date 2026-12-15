@@ -48,9 +48,9 @@ export const Footer: React.FC = () => {
                 </a>
               </div>
               <div>
-                <h3 className="text-lg font-bold text-white font-display">
+                <p className="text-lg font-bold text-white font-display">
                   {t(settings.site_name_ar || 'مبادرة جيل رقمي آمن', settings.site_name_en || 'SAFE DIGITAL GENERATION')}
-                </h3>
+                </p>
                 <p className="text-xs text-cyan-400">{t(settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن', settings.site_slogan_en || 'Together for a Safe Digital Future')}</p>
               </div>
             </div>
@@ -101,21 +101,34 @@ export const Footer: React.FC = () => {
 
           {/* Quick Links */}
           <div className="md:col-span-3 space-y-3">
-            <h4 className="text-sm font-semibold text-white">{t('روابط المبادرة', 'Initiative Links')}</h4>
+            <h2 className="text-sm font-semibold text-white">{t('روابط المبادرة', 'Initiative Links')}</h2>
             <ul className="space-y-2 text-sm text-slate-400">
               {[
                 ['/about', t('من نحن والرؤية', 'About & Vision')],
                 ['/goals', t('أهداف المبادرة', 'Initiative Goals')],
+                ['/leadership', t('قيادات المبادرة', 'Leadership')],
                 ['/org-structure', t('الهيكل الإداري والتنظيمي', 'Organizational Structure')],
                 ['/committees', t('اللجان وفرق العمل (13)', 'Committees & Teams (13)')],
                 ['/news-and-events', t('الأخبار والأنشطة والفعاليات', 'News & Events')],
-                ['/courses', t('أكاديمية التدريب والدورات', 'Training Academy')],
-                ['/projects', t('المبادرات والمشروعات', 'Projects')]
+                ['/news', t('الأخبار والبيانات الرسمية', 'News & Releases')],
+                ['/events', t('جدول الفعاليات', 'Events Calendar')],
+                ['/projects', t('المبادرات والمشروعات', 'Projects')],
+                ['/gallery', t('معرض الصور والفيديوهات', 'Gallery')],
+                ['/partners', t('شركاء النجاح', 'Partners')]
               ].map(([path, label]) => (
                 <li key={path}>
-                  <button type="button" onClick={() => navigate(path)} className="hover:text-cyan-300 transition-colors">
+                  <a
+                    href={path}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate(path);
+                      }
+                    }}
+                    className="hover:text-cyan-300 transition-colors"
+                  >
                     {label}
-                  </button>
+                  </a>
                 </li>
               ))}
             </ul>
@@ -123,28 +136,31 @@ export const Footer: React.FC = () => {
 
           {/* Services & Contact */}
           <div className="md:col-span-4 space-y-3">
-            <h4 className="text-sm font-semibold text-white">{t('الخدمات والتواصل الرسمي', 'Services & Contact')}</h4>
+            <h2 className="text-sm font-semibold text-white">{t('الخدمات والتواصل الرسمي', 'Services & Contact')}</h2>
             <ul className="space-y-2 text-sm text-slate-400 mb-4">
-              <li>
-                <button type="button" onClick={() => navigate('/join')} className="hover:text-cyan-300 transition-colors">
-                  {t('نموذج الانضمام والتطوع', 'Membership & Volunteering')}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate('/student-portal')} className="hover:text-cyan-300 transition-colors">
-                  {t('بوابة المتدرب والمنهج الرقمي', 'Trainee Portal')}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate('/verify')} className="hover:text-cyan-300 transition-colors">
-                  {t('التحقق من الكارنيه والشهادات', 'Verify Card & Certificate')}
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => navigate('/library')} className="hover:text-cyan-300 transition-colors">
-                  {t('المكتبة الرقمية والأدلة', 'Digital Library')}
-                </button>
-              </li>
+              {[
+                ['/courses', t('أكاديمية التدريب والدورات', 'Training Academy')],
+                ['/trainings', t('البرامج التدريبية المتخصصة', 'Training Programs')],
+                ['/join', t('نموذج الانضمام والتطوع', 'Membership & Volunteering')],
+                ['/verify', t('التحقق من الكارنيه والشهادات', 'Verify Card & Certificate')],
+                ['/verify-certificate', t('التحقق من الشهادات التدريبية', 'Verify Training Certificate')],
+                ['/library', t('المكتبة الرقمية والأدلة', 'Digital Library')]
+              ].map(([path, label]) => (
+                <li key={path}>
+                  <a
+                    href={path}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate(path);
+                      }
+                    }}
+                    className="hover:text-cyan-300 transition-colors"
+                  >
+                    {label}
+                  </a>
+                </li>
+              ))}
             </ul>
             <div className="pt-2 border-t border-slate-800 space-y-2 text-sm">
               <a href={`mailto:${email}`} className="flex items-center gap-2 text-slate-300 hover:text-cyan-300 transition-colors">
@@ -190,12 +206,30 @@ export const Footer: React.FC = () => {
             © {new Date().getFullYear()} {t('مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION. جميع الحقوق محفوظة.', 'Safe Digital Generation Initiative. All rights reserved.')}
           </p>
           <div className="flex items-center gap-4">
-            <button type="button" onClick={() => navigate('/contact')} className="hover:text-slate-300">
+            <a
+              href="/contact"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/contact');
+                }
+              }}
+              className="hover:text-slate-300"
+            >
               {t('تواصل معنا', 'Contact')}
-            </button>
-            <button type="button" onClick={() => navigate('/login')} className="hover:text-slate-300">
+            </a>
+            <a
+              href="/login"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/login');
+                }
+              }}
+              className="hover:text-slate-300"
+            >
               {t('بوابة الإدارة والأعضاء', 'Admin & Member Portal')}
-            </button>
+            </a>
           </div>
         </div>
       </div>

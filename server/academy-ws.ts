@@ -6,6 +6,7 @@ import { db } from './db.ts';
 import {
   checkLectureAccess,
   finalizeAllOpenAttendanceForLecture,
+  formatCairoDateTimeParts,
   recordLectureAttendanceJoin,
   resolveParticipantDisplay,
   updateLectureAttendanceProgress
@@ -29,7 +30,8 @@ export interface RoomPeerState {
 }
 
 const rooms = new Map<number, Map<string, RoomPeerState>>();
-const ALLOWED_REACTIONS = new Set(['👏', '❤️', '👍', '💡', '🎉', '🔥']);
+const recentMessageGuard = new Map<string, { body: string; ts: number }>();
+const ALLOWED_REACTIONS = new Set(['👏', '👍', '❤️', '😂']);
 
 function parseCookiesHeader(cookieHeader?: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -248,7 +250,7 @@ export function attachAcademyWebSocketServer(httpServer: http.Server): void {
     room.set(peerId, peerState);
 
     const recentMessages = db
-      .prepare('SELECT * FROM academy_lecture_messages WHERE lecture_id = ? ORDER BY id ASC LIMIT 200')
+      .prepare('SELECT * FROM academy_lecture_messages WHERE lecture_id = ? AND COALESCE(is_deleted, 0) = 0 ORDER BY id ASC LIMIT 300')
       .all(lectureId);
 
     const freshLecture = db.prepare('SELECT * FROM academy_lectures WHERE id = ?').get(lectureId) as any;
@@ -340,6 +342,7 @@ export function attachAcademyWebSocketServer(httpServer: http.Server): void {
           id: `${peerId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           peerId,
           senderName: peerState.name,
+          senderIdentifier: peerState.identifier,
           emoji,
           ts: Date.now()
         });
@@ -357,28 +360,48 @@ export function attachAcademyWebSocketServer(httpServer: http.Server): void {
         return;
       }
 
-      // 6. Live Chat & Q&A persisted to SQLite
+      // 6. Unified Live Comments & Questions persisted permanently to SQLite
       if (msg.type === 'chat:send') {
-        const messageType = msg.messageType === 'question' ? 'question' : 'chat';
-        if (role === 'trainee') {
-          if (messageType === 'chat' && !currentLecture.allow_chat) {
-            sendJson(ws, { type: 'room:notice', error: 'المحادثة النصية مغلقة حاليًا من المحاضر' });
-            return;
-          }
-          if (messageType === 'question' && !currentLecture.allow_qa) {
-            sendJson(ws, { type: 'room:notice', error: 'إرسال الأسئلة مغلق حاليًا من المحاضر' });
-            return;
-          }
+        const messageType = msg.messageType === 'question' ? 'question' : 'comment';
+        if (role === 'trainee' && !currentLecture.allow_chat && !currentLecture.allow_qa) {
+          sendJson(ws, { type: 'room:notice', error: 'إرسال التعليقات والأسئلة مغلق حاليًا من المحاضر' });
+          return;
         }
-        const body = String(msg.body || '').trim().slice(0, 1200);
-        if (!body) return;
+        const body = String(msg.body || '').trim().slice(0, 1500);
+        if (!body) {
+          sendJson(ws, { type: 'room:notice', error: 'لا يمكن إرسال مشاركة فارغة' });
+          return;
+        }
 
+        const guardKey = `${lectureId}_${user.userId}`;
+        const prev = recentMessageGuard.get(guardKey);
+        const nowMs = Date.now();
+        if (prev && prev.body === body && nowMs - prev.ts < 1500) {
+          return;
+        }
+        recentMessageGuard.set(guardKey, { body, ts: nowMs });
+
+        const { date: sentDate, time: sentTime } = formatCairoDateTimeParts(new Date());
         const info = db
           .prepare(
-            `INSERT INTO academy_lecture_messages (lecture_id, user_id, sender_name, sender_role, sender_avatar, message_type, body)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO academy_lecture_messages (
+               lecture_id, course_id, user_id, sender_name, participant_identifier,
+               sender_role, sender_avatar, message_type, body, status, sent_date, sent_time, is_deleted
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, 0)`
           )
-          .run(lectureId, user.userId, peerState.name, role, peerState.avatar, messageType, body);
+          .run(
+            lectureId,
+            currentLecture.course_id,
+            user.userId,
+            peerState.name,
+            peerState.identifier,
+            role,
+            peerState.avatar,
+            messageType,
+            body,
+            sentDate,
+            sentTime
+          );
 
         const saved = db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(Number(info.lastInsertRowid));
         broadcastToRoom(lectureId, { type: 'chat:message', message: saved });
@@ -420,10 +443,19 @@ export function attachAcademyWebSocketServer(httpServer: http.Server): void {
         }
 
         if (msg.type === 'host:lower-hand') {
-          const target = room?.get(String(msg.targetPeerId || ''));
-          if (target) {
-            target.handRaised = false;
-            broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(target) });
+          if (msg.targetPeerId === 'all') {
+            for (const t of room?.values() || []) {
+              if (t.handRaised) {
+                t.handRaised = false;
+                broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(t) });
+              }
+            }
+          } else {
+            const target = room?.get(String(msg.targetPeerId || ''));
+            if (target) {
+              target.handRaised = false;
+              broadcastToRoom(lectureId, { type: 'peer:updated', peer: serializePeer(target) });
+            }
           }
           return;
         }
@@ -461,13 +493,32 @@ export function attachAcademyWebSocketServer(httpServer: http.Server): void {
           if (!msgId) return;
           db.prepare(
             `UPDATE academy_lecture_messages
-             SET is_answered = 1, answer_text = ?, answered_by = ?
+             SET is_answered = 1,
+                 status = CASE WHEN COALESCE(is_deleted, 0) = 1 THEN 'deleted' ELSE 'answered' END,
+                 answer_text = ?,
+                 answered_by = ?,
+                 answered_at = datetime('now')
              WHERE id = ? AND lecture_id = ?`
           ).run(answerText || 'تمت الإجابة أثناء المحاضرة', peerState.name, msgId, lectureId);
           const updated = db.prepare('SELECT * FROM academy_lecture_messages WHERE id = ?').get(msgId);
           if (updated) {
             broadcastToRoom(lectureId, { type: 'qa:updated', message: updated });
           }
+          return;
+        }
+
+        if (msg.type === 'comment:delete') {
+          const msgId = Number(msg.messageId || 0);
+          if (!msgId) return;
+          db.prepare(
+            `UPDATE academy_lecture_messages
+             SET is_deleted = 1,
+                 status = 'deleted',
+                 deleted_by = ?,
+                 deleted_at = datetime('now')
+             WHERE id = ? AND lecture_id = ?`
+          ).run(peerState.name, msgId, lectureId);
+          broadcastToRoom(lectureId, { type: 'chat:deleted', messageId: msgId });
           return;
         }
 

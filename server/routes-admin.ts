@@ -19,6 +19,8 @@ import {
 } from './auth.ts';
 import { syncPublicSeoFiles } from './seo.ts';
 import { broadcastLiveSync } from './liveSync.ts';
+import { publishSiteUpdate, removeSiteUpdateBySource, type SiteUpdateType } from './updates.ts';
+import { dispatchUpdateToWhatsappSubscribers, getWhatsappCloudStatus } from './whatsapp.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -1377,8 +1379,22 @@ router.post('/committees', requirePermission('committees'), (req: AuthedRequest,
       b.is_active !== false ? 1 : 0
     );
   logAudit(req, 'create', 'committee', info.lastInsertRowid, { name_ar: b.name_ar });
+  const createdCommittee = db.prepare('SELECT * FROM committees WHERE id = ?').get(info.lastInsertRowid) as any;
+  publishSiteUpdate({
+    sourceKey: `committee:${createdCommittee.id}`,
+    updateType: 'committee',
+    badgeAr: 'لجنة / فريق عمل جديد',
+    titleAr: createdCommittee.name_ar,
+    titleEn: createdCommittee.name_en || '',
+    summaryAr: createdCommittee.description_ar || '',
+    summaryEn: createdCommittee.description_en || '',
+    imageUrl: createdCommittee.logo_url || '',
+    targetUrl: `/committees/${encodeURIComponent(createdCommittee.slug)}`,
+    isPublished: Number(createdCommittee.is_active ?? 1) === 1
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM committees WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('committees');
+  res.json(createdCommittee);
 });
 
 router.patch('/committees/:id', requirePermission('committees'), (req: AuthedRequest, res: Response) => {
@@ -1408,15 +1424,31 @@ router.patch('/committees/:id', requirePermission('committees'), (req: AuthedReq
     id
   );
   logAudit(req, 'update', 'committee', id);
+  const updatedCommittee = db.prepare('SELECT * FROM committees WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `committee:${id}`,
+    updateType: 'committee',
+    badgeAr: 'تحديث لجنة',
+    titleAr: updatedCommittee.name_ar,
+    titleEn: updatedCommittee.name_en || '',
+    summaryAr: updatedCommittee.description_ar || '',
+    summaryEn: updatedCommittee.description_en || '',
+    imageUrl: updatedCommittee.logo_url || '',
+    targetUrl: `/committees/${encodeURIComponent(updatedCommittee.slug)}`,
+    isPublished: Number(updatedCommittee.is_active ?? 1) === 1
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM committees WHERE id = ?').get(id));
+  broadcastLiveSync('committees');
+  res.json(updatedCommittee);
 });
 
 router.delete('/committees/:id', requirePermission('committees'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM committees WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`committee:${id}`);
   logAudit(req, 'delete', 'committee', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('committees');
   res.json({ success: true });
 });
 
@@ -1513,8 +1545,24 @@ router.post('/news', requirePermission('news'), (req: AuthedRequest, res: Respon
       b.published_at || new Date().toISOString()
     );
   logAudit(req, 'create', 'news', info.lastInsertRowid, { slug });
+  const createdNews = db.prepare('SELECT * FROM news WHERE id = ?').get(info.lastInsertRowid) as any;
+  const newsType: SiteUpdateType = String(createdNews.category || '').includes('إعلان') ? 'announcement' : 'news';
+  publishSiteUpdate({
+    sourceKey: `news:${createdNews.id}`,
+    updateType: newsType,
+    badgeAr: createdNews.category || (newsType === 'announcement' ? 'إعلان رسمي' : 'خبر جديد'),
+    titleAr: createdNews.title_ar,
+    titleEn: createdNews.title_en || '',
+    summaryAr: createdNews.excerpt_ar || createdNews.content_ar || '',
+    summaryEn: createdNews.excerpt_en || '',
+    imageUrl: createdNews.cover_image || '',
+    targetUrl: `/news/${encodeURIComponent(createdNews.slug)}`,
+    isPublished: createdNews.status === 'published',
+    publishedAt: createdNews.published_at || new Date().toISOString()
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM news WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('news');
+  res.json(createdNews);
 });
 
 router.patch('/news/:id', requirePermission('news'), (req: AuthedRequest, res: Response) => {
@@ -1557,15 +1605,33 @@ router.patch('/news/:id', requirePermission('news'), (req: AuthedRequest, res: R
     id
   );
   logAudit(req, 'update', 'news', id);
+  const updatedNews = db.prepare('SELECT * FROM news WHERE id = ?').get(id) as any;
+  const newsType: SiteUpdateType = String(updatedNews.category || '').includes('إعلان') ? 'announcement' : 'news';
+  publishSiteUpdate({
+    sourceKey: `news:${id}`,
+    updateType: newsType,
+    badgeAr: updatedNews.category || (newsType === 'announcement' ? 'إعلان رسمي' : 'خبر جديد'),
+    titleAr: updatedNews.title_ar,
+    titleEn: updatedNews.title_en || '',
+    summaryAr: updatedNews.excerpt_ar || updatedNews.content_ar || '',
+    summaryEn: updatedNews.excerpt_en || '',
+    imageUrl: updatedNews.cover_image || '',
+    targetUrl: `/news/${encodeURIComponent(updatedNews.slug)}`,
+    isPublished: updatedNews.status === 'published',
+    publishedAt: updatedNews.published_at || new Date().toISOString()
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM news WHERE id = ?').get(id));
+  broadcastLiveSync('news');
+  res.json(updatedNews);
 });
 
 router.delete('/news/:id', requirePermission('news'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM news WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`news:${id}`);
   logAudit(req, 'delete', 'news', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('news');
   res.json({ success: true });
 });
 
@@ -1610,8 +1676,22 @@ router.post('/events', requirePermission('events'), (req: AuthedRequest, res: Re
       b.committee_id ? Number(b.committee_id) : null
     );
   logAudit(req, 'create', 'event', info.lastInsertRowid);
+  const createdEvent = db.prepare('SELECT * FROM events WHERE id = ?').get(info.lastInsertRowid) as any;
+  publishSiteUpdate({
+    sourceKey: `event:${createdEvent.id}`,
+    updateType: 'event',
+    badgeAr: 'فعالية جديدة',
+    titleAr: createdEvent.title_ar,
+    titleEn: createdEvent.title_en || '',
+    summaryAr: createdEvent.description_ar || '',
+    summaryEn: createdEvent.description_en || '',
+    imageUrl: createdEvent.cover_image || '',
+    targetUrl: `/events/${createdEvent.id}`,
+    isPublished: createdEvent.status !== 'cancelled'
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM events WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('events');
+  res.json(createdEvent);
 });
 
 router.patch('/events/:id', requirePermission('events'), (req: AuthedRequest, res: Response) => {
@@ -1655,15 +1735,31 @@ router.patch('/events/:id', requirePermission('events'), (req: AuthedRequest, re
     id
   );
   logAudit(req, 'update', 'event', id);
+  const updatedEvent = db.prepare('SELECT * FROM events WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `event:${id}`,
+    updateType: 'event',
+    badgeAr: 'تحديث فعالية',
+    titleAr: updatedEvent.title_ar,
+    titleEn: updatedEvent.title_en || '',
+    summaryAr: updatedEvent.description_ar || '',
+    summaryEn: updatedEvent.description_en || '',
+    imageUrl: updatedEvent.cover_image || '',
+    targetUrl: `/events/${id}`,
+    isPublished: updatedEvent.status !== 'cancelled'
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM events WHERE id = ?').get(id));
+  broadcastLiveSync('events');
+  res.json(updatedEvent);
 });
 
 router.delete('/events/:id', requirePermission('events'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM events WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`event:${id}`);
   logAudit(req, 'delete', 'event', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('events');
   res.json({ success: true });
 });
 
@@ -1711,8 +1807,22 @@ router.post('/trainings', requirePermission('trainings'), (req: AuthedRequest, r
       certUrl ? new Date().toISOString() : ''
     );
   logAudit(req, 'create', 'training', info.lastInsertRowid, { title_ar: b.title_ar, has_certificate_template: Boolean(certUrl) });
+  const createdTr = db.prepare('SELECT * FROM trainings WHERE id = ?').get(info.lastInsertRowid) as any;
+  publishSiteUpdate({
+    sourceKey: `training:${createdTr.id}`,
+    updateType: 'training',
+    badgeAr: 'دورة تدريبية جديدة',
+    titleAr: createdTr.title_ar,
+    titleEn: createdTr.title_en || '',
+    summaryAr: createdTr.description_ar || '',
+    summaryEn: createdTr.description_en || '',
+    imageUrl: createdTr.cover_image || '',
+    targetUrl: `/courses/${createdTr.id}`,
+    isPublished: true
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('trainings');
+  res.json(createdTr);
 });
 
 router.patch('/trainings/:id', requirePermission('trainings'), (req: AuthedRequest, res: Response) => {
@@ -1762,8 +1872,22 @@ router.patch('/trainings/:id', requirePermission('trainings'), (req: AuthedReque
     id
   );
   logAudit(req, 'update', 'training', id);
+  const updatedTr = db.prepare('SELECT * FROM trainings WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `training:${id}`,
+    updateType: 'training',
+    badgeAr: 'تحديث دورة تدريبية',
+    titleAr: updatedTr.title_ar,
+    titleEn: updatedTr.title_en || '',
+    summaryAr: updatedTr.description_ar || '',
+    summaryEn: updatedTr.description_en || '',
+    imageUrl: updatedTr.cover_image || '',
+    targetUrl: `/courses/${id}`,
+    isPublished: Number(updatedTr.is_published ?? 1) === 1 && Number(updatedTr.is_archived ?? 0) === 0
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM trainings WHERE id = ?').get(id));
+  broadcastLiveSync('trainings');
+  res.json(updatedTr);
 });
 
 router.post('/trainings/:id/certificate-template', requireAnyPermission(['certificates', 'trainings']), (req: AuthedRequest, res: Response) => {
@@ -1819,8 +1943,10 @@ router.get('/certificate-templates', requireAnyPermission(['certificates', 'trai
 router.delete('/trainings/:id', requirePermission('trainings'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM trainings WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`training:${id}`);
   logAudit(req, 'delete', 'training', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('trainings');
   res.json({ success: true });
 });
 
@@ -1870,8 +1996,22 @@ router.post('/projects', requirePermission('projects'), (req: AuthedRequest, res
       b.status || 'active'
     );
   logAudit(req, 'create', 'project', info.lastInsertRowid);
+  const createdProject = db.prepare('SELECT * FROM projects WHERE id = ?').get(info.lastInsertRowid) as any;
+  publishSiteUpdate({
+    sourceKey: `project:${createdProject.id}`,
+    updateType: 'achievement',
+    badgeAr: 'إنجاز ومشروع جديد',
+    titleAr: createdProject.title_ar,
+    titleEn: createdProject.title_en || '',
+    summaryAr: createdProject.results_ar || createdProject.description_ar || '',
+    summaryEn: createdProject.description_en || '',
+    imageUrl: createdProject.cover_image || '',
+    targetUrl: '/projects',
+    isPublished: true
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('projects');
+  res.json(createdProject);
 });
 
 router.patch('/projects/:id', requirePermission('projects'), (req: AuthedRequest, res: Response) => {
@@ -1914,15 +2054,31 @@ router.patch('/projects/:id', requirePermission('projects'), (req: AuthedRequest
     id
   );
   logAudit(req, 'update', 'project', id);
+  const updatedProject = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `project:${id}`,
+    updateType: 'achievement',
+    badgeAr: 'تحديث مشروع وإنجاز',
+    titleAr: updatedProject.title_ar,
+    titleEn: updatedProject.title_en || '',
+    summaryAr: updatedProject.results_ar || updatedProject.description_ar || '',
+    summaryEn: updatedProject.description_en || '',
+    imageUrl: updatedProject.cover_image || '',
+    targetUrl: '/projects',
+    isPublished: true
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(id));
+  broadcastLiveSync('projects');
+  res.json(updatedProject);
 });
 
 router.delete('/projects/:id', requirePermission('projects'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`project:${id}`);
   logAudit(req, 'delete', 'project', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('projects');
   res.json({ success: true });
 });
 
@@ -1967,8 +2123,22 @@ router.post('/partners', requirePermission('partners'), (req: AuthedRequest, res
     Number(b.marquee_order ?? 10)
   );
   logAudit(req, 'create', 'partner', info.lastInsertRowid, { name_ar: b.name_ar, website_url: cleanUrl });
+  const createdPartner = db.prepare('SELECT * FROM partners WHERE id = ?').get(info.lastInsertRowid) as any;
+  publishSiteUpdate({
+    sourceKey: `partner:${createdPartner.id}`,
+    updateType: 'partner',
+    badgeAr: 'شراكة جديدة',
+    titleAr: createdPartner.name_ar,
+    titleEn: createdPartner.name_en || '',
+    summaryAr: createdPartner.description_ar || `انضمام ${createdPartner.name_ar} إلى منظومة شركاء النجاح بمبادرة جيل رقمي آمن.`,
+    summaryEn: createdPartner.description_en || '',
+    imageUrl: createdPartner.logo_url || '',
+    targetUrl: '/partners',
+    isPublished: Number(createdPartner.is_visible ?? 1) === 1
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM partners WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('partners');
+  res.json(createdPartner);
 });
 
 router.patch('/partners/:id', requirePermission('partners'), (req: AuthedRequest, res: Response) => {
@@ -2007,15 +2177,31 @@ router.patch('/partners/:id', requirePermission('partners'), (req: AuthedRequest
     id
   );
   logAudit(req, 'update', 'partner', id, b);
+  const updatedPartner = db.prepare('SELECT * FROM partners WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `partner:${id}`,
+    updateType: 'partner',
+    badgeAr: 'تحديث شراكة',
+    titleAr: updatedPartner.name_ar,
+    titleEn: updatedPartner.name_en || '',
+    summaryAr: updatedPartner.description_ar || `شراكة مؤسسية مع ${updatedPartner.name_ar}`,
+    summaryEn: updatedPartner.description_en || '',
+    imageUrl: updatedPartner.logo_url || '',
+    targetUrl: '/partners',
+    isPublished: Number(updatedPartner.is_visible ?? 1) === 1
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM partners WHERE id = ?').get(id));
+  broadcastLiveSync('partners');
+  res.json(updatedPartner);
 });
 
 router.delete('/partners/:id', requirePermission('partners'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM partners WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`partner:${id}`);
   logAudit(req, 'delete', 'partner', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('partners');
   res.json({ success: true });
 });
 
@@ -2803,6 +2989,18 @@ router.post('/certificates', requirePermission('certificates'), (req: AuthedRequ
       res.status(404).json({ error: 'لم يتم العثور على الأعضاء المحددين' });
       return;
     }
+    if (basePayload.activity_type === 'honor') {
+      publishSiteUpdate({
+        sourceKey: `honor-bulk:${Date.now()}:${created[0].id}`,
+        updateType: 'achievement',
+        badgeAr: 'إنجاز وتكريم',
+        titleAr: `تكريم واعتماد ${created.length} مشاركين في ${courseTitle}`,
+        summaryAr: `إصدار شهادات تقدير وتكريم رسمية للمتميزين ضمن فعاليات مبادرة جيل رقمي آمن.`,
+        imageUrl: certImageUrl || '',
+        targetUrl: '/verify-certificate',
+        isPublished: basePayload.is_published === 1
+      });
+    }
     logAudit(req, 'create_bulk', 'certificate', created.map((c) => c.certificate_number).join(','), {
       count: created.length,
       course_title: courseTitle
@@ -2828,6 +3026,18 @@ router.post('/certificates', requirePermission('certificates'), (req: AuthedRequ
     recipient_name: recipientName,
     recipient_email: recipientEmail
   });
+  if (basePayload.activity_type === 'honor') {
+    publishSiteUpdate({
+      sourceKey: `honor:${created.id}`,
+      updateType: 'achievement',
+      badgeAr: 'إنجاز وتكريم',
+      titleAr: `تكريم رسمي: ${courseTitle}`,
+      summaryAr: `توثيق تكريم وشهادة تقدير رسمية في مبادرة جيل رقمي آمن (${created.certificate_number}).`,
+      imageUrl: certImageUrl || '',
+      targetUrl: '/verify-certificate',
+      isPublished: basePayload.is_published === 1
+    });
+  }
   logAudit(req, 'create', 'certificate', created.id, { certNumber: created.certificate_number, recipient_name: recipientName });
   res.json({ ...created, created: [created], count: 1 });
 });
@@ -3067,8 +3277,22 @@ router.post('/library', requirePermission('library'), (req: AuthedRequest, res: 
       b.is_published !== false ? 1 : 0
     );
   logAudit(req, 'create', 'digital_library', info.lastInsertRowid);
+  const createdLib = db.prepare('SELECT * FROM digital_library WHERE id = ?').get(info.lastInsertRowid) as any;
+  publishSiteUpdate({
+    sourceKey: `library:${createdLib.id}`,
+    updateType: 'library',
+    badgeAr: 'إصدار جديد بالمكتبة',
+    titleAr: createdLib.title_ar,
+    titleEn: createdLib.title_en || '',
+    summaryAr: createdLib.description_ar || '',
+    summaryEn: createdLib.description_en || '',
+    imageUrl: createdLib.cover_image || '',
+    targetUrl: '/library',
+    isPublished: Number(createdLib.is_published ?? 1) === 1
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM digital_library WHERE id = ?').get(info.lastInsertRowid));
+  broadcastLiveSync('library');
+  res.json(createdLib);
 });
 
 router.patch('/library/:id', requirePermission('library'), (req: AuthedRequest, res: Response) => {
@@ -3095,15 +3319,31 @@ router.patch('/library/:id', requirePermission('library'), (req: AuthedRequest, 
     id
   );
   logAudit(req, 'update', 'digital_library', id);
+  const updatedLib = db.prepare('SELECT * FROM digital_library WHERE id = ?').get(id) as any;
+  publishSiteUpdate({
+    sourceKey: `library:${id}`,
+    updateType: 'library',
+    badgeAr: 'تحديث المكتبة الرقمية',
+    titleAr: updatedLib.title_ar,
+    titleEn: updatedLib.title_en || '',
+    summaryAr: updatedLib.description_ar || '',
+    summaryEn: updatedLib.description_en || '',
+    imageUrl: updatedLib.cover_image || '',
+    targetUrl: '/library',
+    isPublished: Number(updatedLib.is_published ?? 1) === 1
+  });
   syncPublicSeoFiles();
-  res.json(db.prepare('SELECT * FROM digital_library WHERE id = ?').get(id));
+  broadcastLiveSync('library');
+  res.json(updatedLib);
 });
 
 router.delete('/library/:id', requirePermission('library'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM digital_library WHERE id = ?').run(id);
+  removeSiteUpdateBySource(`library:${id}`);
   logAudit(req, 'delete', 'digital_library', id);
   syncPublicSeoFiles();
+  broadcastLiveSync('library');
   res.json({ success: true });
 });
 
@@ -3135,7 +3375,11 @@ router.get('/settings', requirePermission('settings'), (_req: AuthedRequest, res
 });
 
 router.put('/settings', requirePermission('settings'), (req: AuthedRequest, res: Response) => {
-  const entries = Object.entries(req.body || {});
+  const body = req.body || {};
+  const prevVol = (db.prepare("SELECT value FROM settings WHERE key = 'volunteering_open'").get() as { value?: string } | undefined)?.value;
+  const prevJoin = (db.prepare("SELECT value FROM settings WHERE key = 'join_open'").get() as { value?: string } | undefined)?.value;
+
+  const entries = Object.entries(body);
   const upsert = db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))");
   const tx = db.transaction(() => {
     for (const [k, v] of entries) {
@@ -3143,8 +3387,24 @@ router.put('/settings', requirePermission('settings'), (req: AuthedRequest, res:
     }
   });
   tx();
+
+  const nextVol = body.volunteering_open !== undefined ? String(body.volunteering_open) : prevVol;
+  const nextJoin = body.join_open !== undefined ? String(body.join_open) : prevJoin;
+  if ((body.volunteering_open !== undefined && nextVol === '1' && prevVol !== '1') || (body.join_open !== undefined && nextJoin === '1' && prevJoin !== '1')) {
+    publishSiteUpdate({
+      sourceKey: `volunteering:open:${new Date().toISOString().slice(0, 10)}`,
+      updateType: 'volunteering',
+      badgeAr: 'فتح باب التطوع والعضوية',
+      titleAr: 'فتح باب التطوع والانضمام إلى لجان مبادرة جيل رقمي آمن',
+      summaryAr: 'يمكنكم الآن التقديم الإلكتروني للانضمام إلى اللجان التخصصية وفرق العمل عبر بوابة العضوية والتطوع.',
+      targetUrl: '/join',
+      isPublished: true
+    });
+  }
+
   logAudit(req, 'update_settings', 'settings', 'global', { keys: entries.map(([k]) => k) });
   syncPublicSeoFiles();
+  broadcastLiveSync('settings');
   res.json({ success: true });
 });
 
@@ -3325,6 +3585,218 @@ router.delete('/admins/:userId', requirePermission('admins:delete'), (req: Authe
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
   logAudit(req, 'delete_admin', 'admin', userId);
   res.json({ success: true });
+});
+
+// ==================== ADMIN NOTIFICATIONS (RBAC SCOPED) ====================
+function getAllowedNotificationRefTypes(req: AuthedRequest): string[] | null {
+  if (!req.user?.adminRole) return [];
+  const perms = req.user.permissions || [];
+  if (req.user.adminRole === 'super_admin' || perms.includes('*')) return null;
+
+  const allowed: string[] = [];
+  if (perms.includes('applications') || perms.includes('applications:read')) {
+    allowed.push('application');
+  }
+  if (perms.includes('contacts') || perms.includes('contacts:read')) {
+    allowed.push('contact_message', 'partnership_request', 'volunteer_request', 'cooperation_request');
+  }
+  return allowed;
+}
+
+router.get('/notifications', (req: AuthedRequest, res: Response) => {
+  if (!req.user?.adminRole) {
+    res.status(403).json({ error: 'ممنوع' });
+    return;
+  }
+  const allowedRefs = getAllowedNotificationRefTypes(req);
+  if (allowedRefs !== null && allowedRefs.length === 0) {
+    res.json({ items: [], unreadCount: 0 });
+    return;
+  }
+
+  let rows: any[];
+  if (allowedRefs === null) {
+    rows = db
+      .prepare(
+        `SELECT * FROM notifications
+         WHERE target_role IN ('membership_manager', 'contacts_manager', 'admin_inbox')
+            OR ref_type IN ('application', 'contact_message', 'partnership_request', 'volunteer_request', 'cooperation_request')
+         ORDER BY id DESC LIMIT 40`
+      )
+      .all();
+  } else {
+    const placeholders = allowedRefs.map(() => '?').join(',');
+    rows = db
+      .prepare(`SELECT * FROM notifications WHERE ref_type IN (${placeholders}) ORDER BY id DESC LIMIT 40`)
+      .all(...allowedRefs);
+  }
+  const unreadCount = rows.filter((r) => Number(r.is_read) === 0).length;
+  res.json({ items: rows, unreadCount });
+});
+
+router.patch('/notifications/:id/read', (req: AuthedRequest, res: Response) => {
+  if (!req.user?.adminRole) {
+    res.status(403).json({ error: 'ممنوع' });
+    return;
+  }
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM notifications WHERE id = ?').get(id) as any;
+  if (!row) {
+    res.status(404).json({ error: 'الإشعار غير موجود' });
+    return;
+  }
+  const allowedRefs = getAllowedNotificationRefTypes(req);
+  if (allowedRefs !== null && !allowedRefs.includes(String(row.ref_type || ''))) {
+    res.status(403).json({ error: 'ليس لديك صلاحية لهذا الإشعار' });
+    return;
+  }
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(id);
+  res.json({ success: true });
+});
+
+router.post('/notifications/read-all', (req: AuthedRequest, res: Response) => {
+  if (!req.user?.adminRole) {
+    res.status(403).json({ error: 'ممنوع' });
+    return;
+  }
+  const allowedRefs = getAllowedNotificationRefTypes(req);
+  if (allowedRefs === null) {
+    db.prepare(
+      `UPDATE notifications SET is_read = 1
+       WHERE target_role IN ('membership_manager', 'contacts_manager', 'admin_inbox')
+          OR ref_type IN ('application', 'contact_message', 'partnership_request', 'volunteer_request', 'cooperation_request')`
+    ).run();
+  } else if (allowedRefs.length > 0) {
+    const placeholders = allowedRefs.map(() => '?').join(',');
+    db.prepare(`UPDATE notifications SET is_read = 1 WHERE ref_type IN (${placeholders})`).run(...allowedRefs);
+  }
+  res.json({ success: true });
+});
+
+// ==================== LIVE UPDATES, ANNOUNCEMENTS & WHATSAPP CLOUD API ====================
+router.get('/updates', requireAnyPermission(['news', 'settings', 'dashboard']), (_req: AuthedRequest, res: Response) => {
+  const items = db.prepare('SELECT * FROM site_updates ORDER BY published_at DESC, id DESC LIMIT 60').all();
+  const logs = db
+    .prepare(
+      `SELECT l.*, u.title_ar as update_title
+       FROM whatsapp_dispatch_logs l
+       LEFT JOIN site_updates u ON u.id = l.update_id
+       ORDER BY l.id DESC LIMIT 20`
+    )
+    .all();
+  res.json({ items, logs, whatsappStatus: getWhatsappCloudStatus() });
+});
+
+router.post('/updates', requireAnyPermission(['news', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const b = req.body || {};
+  const titleAr = String(b.title_ar || '').trim();
+  if (!titleAr) {
+    res.status(400).json({ error: 'عنوان التحديث أو الإعلان مطلوب' });
+    return;
+  }
+  const allowedTypes: SiteUpdateType[] = [
+    'announcement',
+    'achievement',
+    'volunteering',
+    'news',
+    'event',
+    'training',
+    'partner',
+    'committee',
+    'library'
+  ];
+  const updateType: SiteUpdateType = allowedTypes.includes(b.update_type) ? b.update_type : 'announcement';
+  const sourceKey = `manual:${updateType}:${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+
+  const created = publishSiteUpdate({
+    sourceKey,
+    updateType,
+    badgeAr: String(b.badge_ar || '').trim() || undefined,
+    titleAr,
+    titleEn: String(b.title_en || ''),
+    summaryAr: String(b.summary_ar || ''),
+    summaryEn: String(b.summary_en || ''),
+    imageUrl: String(b.image_url || ''),
+    targetUrl: String(b.target_url || '/news-and-events'),
+    isPublished: b.is_published !== false
+  });
+
+  let whatsappDispatch: any = null;
+  if (b.send_whatsapp && created?.id) {
+    whatsappDispatch = await dispatchUpdateToWhatsappSubscribers({
+      updateId: Number(created.id),
+      actorEmail: req.user?.email || 'admin'
+    });
+  }
+
+  logAudit(req, 'create', 'site_update', created?.id || sourceKey, { updateType, titleAr });
+  res.status(201).json({ item: created, whatsappDispatch });
+});
+
+router.patch('/updates/:id', requireAnyPermission(['news', 'settings']), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM site_updates WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'التحديث غير موجود' });
+    return;
+  }
+  const b = req.body || {};
+  db.prepare(
+    `UPDATE site_updates
+     SET title_ar = ?, title_en = ?, summary_ar = ?, summary_en = ?, badge_ar = ?, image_url = ?, target_url = ?, is_published = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(
+    b.title_ar ?? existing.title_ar,
+    b.title_en ?? existing.title_en,
+    b.summary_ar ?? existing.summary_ar,
+    b.summary_en ?? existing.summary_en,
+    b.badge_ar ?? existing.badge_ar,
+    b.image_url ?? existing.image_url,
+    b.target_url ?? existing.target_url,
+    b.is_published !== undefined ? (b.is_published ? 1 : 0) : existing.is_published,
+    id
+  );
+  broadcastLiveSync('updates');
+  logAudit(req, 'update', 'site_update', id);
+  res.json(db.prepare('SELECT * FROM site_updates WHERE id = ?').get(id));
+});
+
+router.delete('/updates/:id', requireAnyPermission(['news', 'settings']), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM site_updates WHERE id = ?').run(id);
+  broadcastLiveSync('updates');
+  logAudit(req, 'delete', 'site_update', id);
+  res.json({ success: true });
+});
+
+router.get('/whatsapp/status', requireAnyPermission(['news', 'settings', 'contacts']), (_req: AuthedRequest, res: Response) => {
+  const status = getWhatsappCloudStatus();
+  const activeSubscribersCount = (db.prepare('SELECT COUNT(*) as c FROM whatsapp_subscribers WHERE is_active = 1 AND consent_given = 1').get() as { c: number }).c;
+  const totalSubscribersCount = (db.prepare('SELECT COUNT(*) as c FROM whatsapp_subscribers').get() as { c: number }).c;
+  const logs = db
+    .prepare(
+      `SELECT l.*, u.title_ar as update_title
+       FROM whatsapp_dispatch_logs l
+       LEFT JOIN site_updates u ON u.id = l.update_id
+       ORDER BY l.id DESC LIMIT 20`
+    )
+    .all();
+  res.json({ status, activeSubscribersCount, totalSubscribersCount, logs });
+});
+
+router.get('/whatsapp/subscribers', requireAnyPermission(['contacts', 'settings']), (_req: AuthedRequest, res: Response) => {
+  const items = db.prepare('SELECT id, full_name, phone, consent_source, is_active, created_at FROM whatsapp_subscribers ORDER BY id DESC LIMIT 100').all();
+  res.json(items);
+});
+
+router.post('/updates/:id/send-whatsapp', requireAnyPermission(['news', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const updateId = Number(req.params.id);
+  const result = await dispatchUpdateToWhatsappSubscribers({
+    updateId,
+    actorEmail: req.user?.email || 'admin'
+  });
+  logAudit(req, 'whatsapp_dispatch', 'site_update', updateId, result);
+  res.json(result);
 });
 
 // ==================== AUDIT LOGS ====================

@@ -35,15 +35,13 @@ type AcademyTab =
 
 function formatDt(val?: string | null): string {
   if (!val) return '—';
-  const cleaned = String(val).replace('T', ' ').slice(0, 16);
-  return cleaned;
+  return String(val).replace('T', ' ').slice(0, 16);
 }
 
 function formatDurationMinutes(seconds?: number): string {
   const s = Number(seconds || 0);
   if (s <= 0) return 'أقل من دقيقة';
-  const mins = Math.max(1, Math.round(s / 60));
-  return `${mins} دقيقة`;
+  return `${Math.max(1, Math.round(s / 60))} دقيقة`;
 }
 
 function attendanceLabel(status?: string): { text: string; cls: string } {
@@ -98,7 +96,7 @@ export const StudentAcademyPage: React.FC = () => {
     { id: 'upcoming', label: 'المحاضرات القادمة', count: (data?.upcomingLectures || []).length, icon: Calendar },
     { id: 'past', label: 'المحاضرات السابقة', count: (data?.pastLectures || []).length, icon: History },
     { id: 'enrolled', label: 'الدورات المسجل بها', count: (data?.enrollments || []).length, icon: BookOpen },
-    { id: 'available', label: 'الدورات المتاحة', count: (data?.availableCourses || []).length, icon: GraduationCap },
+    { id: 'available', label: 'البرامج والدورات المتاحة', count: (data?.availableCourses || []).length, icon: GraduationCap },
     { id: 'materials', label: 'المواد والمرفقات', count: (data?.materials || []).length, icon: FileText },
     { id: 'certificates', label: 'الشهادات المكتسبة', count: (data?.certificates || []).length, icon: Award },
     { id: 'attendance', label: 'سجل الحضور', count: (data?.attendanceLogs || []).length, icon: ClipboardCheck }
@@ -108,18 +106,18 @@ export const StudentAcademyPage: React.FC = () => {
     <div
       key={lec.id}
       className={`bg-white border rounded-2xl p-5 flex flex-col justify-between gap-4 transition-shadow hover:shadow-sm ${
-        mode === 'live' ? 'border-emerald-500 ring-1 ring-emerald-500/20' : 'border-slate-200'
+        mode === 'live' ? 'border-blue-600 ring-1 ring-blue-600/20' : 'border-slate-200'
       }`}
     >
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
-            <p className="text-xs font-semibold text-[#064E3B] truncate">{lec.course_title}</p>
+            <p className="text-xs font-semibold text-blue-700 truncate">{lec.course_title}</p>
             <h3 className="text-base font-bold text-slate-950 leading-snug">{lec.title_ar}</h3>
           </div>
           {mode === 'live' ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 shrink-0 whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 shrink-0 whitespace-nowrap">
+              <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
               مباشر الآن
             </span>
           ) : mode === 'upcoming' ? (
@@ -139,7 +137,7 @@ export const StudentAcademyPage: React.FC = () => {
               className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
             />
           ) : (
-            <div className="w-8 h-8 rounded-full bg-[#064E3B] text-amber-300 flex items-center justify-center text-xs font-bold shrink-0">
+            <div className="w-8 h-8 rounded-full bg-[#0a192f] text-[#e6c473] flex items-center justify-center text-xs font-bold shrink-0">
               {String(lec.instructor_name || 'م').slice(0, 1)}
             </div>
           )}
@@ -155,13 +153,13 @@ export const StudentAcademyPage: React.FC = () => {
       <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-3 text-slate-600 font-mono-num">
           {mode === 'live' && (
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+            <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
               <Users className="w-3.5 h-3.5" />
               {lec.active_participants || 0} متصل
             </span>
           )}
           {lec.my_attendance_count > 0 && (
-            <span className="inline-flex items-center gap-1 text-[#064E3B] font-semibold">
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
               <CheckCircle2 className="w-3.5 h-3.5" />
               تم الحضور
             </span>
@@ -172,16 +170,16 @@ export const StudentAcademyPage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate(`/academy/room/${lec.id}`)}
-            className="px-4 py-2 rounded-xl bg-[#064E3B] hover:bg-[#022C22] text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-4 py-2 rounded-xl bg-[#0a192f] hover:bg-blue-800 text-white font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
-            <Video className="w-4 h-4 text-amber-300" />
+            <Video className="w-4 h-4 text-[#e6c473]" />
             دخول القاعة المباشرة
           </button>
         ) : mode === 'upcoming' ? (
           <button
             type="button"
             onClick={() => navigate(`/academy/room/${lec.id}`)}
-            className="px-3.5 py-2 rounded-xl border border-slate-300 hover:border-[#064E3B] text-slate-800 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-3.5 py-2 rounded-xl border border-slate-300 hover:border-blue-700 text-slate-800 font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Clock className="w-3.5 h-3.5" />
             معاينة القاعة
@@ -202,13 +200,13 @@ export const StudentAcademyPage: React.FC = () => {
   return (
     <StudentPortalShell title="الأكاديمية التدريبية المباشرة">
       <div className="space-y-6" dir="rtl">
-        {/* Academy Emerald + Gold + Navy Hero */}
-        <section className="rounded-2xl bg-gradient-to-l from-[#022C22] via-[#064E3B] to-[#0a192f] text-white p-6 sm:p-7 border border-emerald-900/60 shadow-sm">
+        {/* Executive Navy + Royal Blue + Gold Hero */}
+        <section className="rounded-2xl bg-gradient-to-l from-[#0a192f] via-[#13294b] to-[#1e3a8a] text-white p-6 sm:p-7 border border-slate-800 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1.5 max-w-2xl">
-              <p className="text-xs font-semibold text-amber-300 tracking-wide">مبادرة جيل رقمي آمن · SAFE DIGITAL GENERATION</p>
+              <p className="text-xs font-semibold text-[#e6c473] tracking-wide">مبادرة جيل رقمي آمن · SAFE DIGITAL GENERATION</p>
               <h1 className="text-xl sm:text-2xl font-display font-bold">الأكاديمية التدريبية التفاعلية</h1>
-              <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
                 منصة البث المباشر والقاعات التفاعلية بالصوت والصورة ومشاركة الشاشة، مع رصد تلقائي للحضور والمواد التدريبية والشهادات المعتمدة.
               </p>
             </div>
@@ -217,36 +215,42 @@ export const StudentAcademyPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => navigate('/instructor')}
-                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold whitespace-nowrap"
+                  className="px-4 py-2.5 rounded-xl bg-[#c89b3c] hover:bg-[#b5892e] text-slate-950 text-xs font-bold whitespace-nowrap"
                 >
                   لوحة تحكم المحاضر
                 </button>
               )}
               <button
                 type="button"
+                onClick={() => navigate('/member/academy')}
+                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                أكاديميتي ببوابة العضو
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate('/courses')}
                 className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold whitespace-nowrap"
               >
-                استعراض جميع الدورات
+                استعراض جميع البرامج
               </button>
             </div>
           </div>
 
-          {/* Live Alert Strip */}
           {(data?.liveLectures || []).length > 0 && (
             <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 text-sm">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="font-bold text-amber-200">محاضرة مباشرة الآن:</span>
+                <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
+                <span className="font-bold text-[#e6c473]">محاضرة مباشرة الآن:</span>
                 <span className="font-semibold text-white">{data.liveLectures[0].title_ar}</span>
-                <span className="text-xs text-emerald-200">({data.liveLectures[0].course_title})</span>
+                <span className="text-xs text-sky-200">({data.liveLectures[0].course_title})</span>
               </div>
               <button
                 type="button"
                 onClick={() => navigate(`/academy/room/${data.liveLectures[0].id}`)}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <Video className="w-4 h-4" />
+                <Video className="w-4 h-4 text-[#e6c473]" />
                 انضم للقاعة الآن
               </button>
             </div>
@@ -264,13 +268,13 @@ export const StudentAcademyPage: React.FC = () => {
                 type="button"
                 onClick={() => setActiveTab(t.id)}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  active ? 'bg-[#064E3B] text-white' : 'text-slate-700 hover:bg-slate-100'
+                  active ? 'bg-[#0a192f] text-white' : 'text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-amber-300' : 'text-[#064E3B]'}`} />
+                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#c89b3c]' : 'text-blue-700'}`} />
                 <span>{t.label}</span>
                 {typeof t.count === 'number' && t.count > 0 && (
-                  <span className={`font-mono-num text-[11px] ${active ? 'text-amber-200' : 'text-slate-500'}`}>
+                  <span className={`font-mono-num text-[11px] ${active ? 'text-[#e6c473]' : 'text-slate-500'}`}>
                     ({t.count})
                   </span>
                 )}
@@ -287,34 +291,32 @@ export const StudentAcademyPage: React.FC = () => {
           <div className="bg-rose-50 border border-rose-200 rounded-2xl p-5 text-sm text-rose-800">{error}</div>
         ) : activeTab === 'home' ? (
           <div className="space-y-6">
-            {/* Key Metrics */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="bg-white border border-slate-200 rounded-2xl p-4">
                 <p className="text-xs text-slate-500">محاضرات مباشرة الآن</p>
-                <p className="text-2xl font-bold text-[#064E3B] font-mono-num mt-1">{(data.liveLectures || []).length}</p>
+                <p className="text-2xl font-bold text-blue-700 font-mono-num mt-1">{(data.liveLectures || []).length}</p>
               </div>
               <div className="bg-white border border-slate-200 rounded-2xl p-4">
                 <p className="text-xs text-slate-500">الدورات المسجل بها</p>
-                <p className="text-2xl font-bold text-slate-950 font-mono-num mt-1">{(data.enrollments || []).length}</p>
+                <p className="text-2xl font-bold text-[#0a192f] font-mono-num mt-1">{(data.enrollments || []).length}</p>
               </div>
               <div className="bg-white border border-slate-200 rounded-2xl p-4">
                 <p className="text-xs text-slate-500">سجل حضور المحاضرات</p>
-                <p className="text-2xl font-bold text-blue-800 font-mono-num mt-1">{(data.attendanceLogs || []).length}</p>
+                <p className="text-2xl font-bold text-sky-700 font-mono-num mt-1">{(data.attendanceLogs || []).length}</p>
               </div>
               <div className="bg-white border border-slate-200 rounded-2xl p-4">
                 <p className="text-xs text-slate-500">الشهادات المكتسبة</p>
-                <p className="text-2xl font-bold text-amber-600 font-mono-num mt-1">{(data.certificates || []).length}</p>
+                <p className="text-2xl font-bold text-[#c89b3c] font-mono-num mt-1">{(data.certificates || []).length}</p>
               </div>
             </div>
 
-            {/* Live Now */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-slate-950 font-display flex items-center gap-2">
-                  <Radio className="w-4 h-4 text-emerald-600" />
+                  <Radio className="w-4 h-4 text-blue-700" />
                   المحاضرات المباشرة الآن
                 </h2>
-                <button type="button" onClick={() => setActiveTab('live')} className="text-xs font-semibold text-[#064E3B] hover:underline">
+                <button type="button" onClick={() => setActiveTab('live')} className="text-xs font-semibold text-blue-700 hover:underline">
                   عرض الكل
                 </button>
               </div>
@@ -329,14 +331,13 @@ export const StudentAcademyPage: React.FC = () => {
               )}
             </div>
 
-            {/* Upcoming */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-slate-950 font-display flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-blue-700" />
                   المحاضرات القادمة المجدولة
                 </h2>
-                <button type="button" onClick={() => setActiveTab('upcoming')} className="text-xs font-semibold text-[#064E3B] hover:underline">
+                <button type="button" onClick={() => setActiveTab('upcoming')} className="text-xs font-semibold text-blue-700 hover:underline">
                   عرض الكل
                 </button>
               </div>
@@ -351,26 +352,25 @@ export const StudentAcademyPage: React.FC = () => {
               )}
             </div>
 
-            {/* My Enrolled Courses Preview */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-slate-950 font-display flex items-center gap-2">
-                  <BookOpen className="w-4 h-4 text-[#064E3B]" />
+                  <BookOpen className="w-4 h-4 text-[#0a192f]" />
                   دوراتي في الأكاديمية
                 </h2>
-                <button type="button" onClick={() => setActiveTab('enrolled')} className="text-xs font-semibold text-[#064E3B] hover:underline">
+                <button type="button" onClick={() => setActiveTab('enrolled')} className="text-xs font-semibold text-blue-700 hover:underline">
                   كل الدورات ({(data.enrollments || []).length})
                 </button>
               </div>
               {(data.enrollments || []).length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm text-slate-600">لم يتم تسجيلك في دورات تدريبية بعد. تصفح الدورات المتاحة للتسجيل.</p>
+                  <p className="text-sm text-slate-600">لم يتم تسجيلك في دورات تدريبية بعد. تصفح البرامج المتاحة للتسجيل.</p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('available')}
-                    className="px-4 py-2 rounded-xl bg-[#064E3B] text-white text-xs font-semibold"
+                    className="px-4 py-2 rounded-xl bg-[#0a192f] text-white text-xs font-semibold"
                   >
-                    استعراض الدورات المتاحة
+                    استعراض البرامج المتاحة
                   </button>
                 </div>
               ) : (
@@ -388,7 +388,7 @@ export const StudentAcademyPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => navigate(`/student-portal/courses/${c.course_id}`)}
-                          className="mt-auto pt-2 text-xs font-bold text-[#064E3B] hover:underline text-start"
+                          className="mt-auto pt-2 text-xs font-bold text-blue-700 hover:underline text-start"
                         >
                           الدخول لمحتوى الدورة والمنهج ←
                         </button>
@@ -435,8 +435,8 @@ export const StudentAcademyPage: React.FC = () => {
           (data.enrollments || []).length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
               <p className="text-sm text-slate-600">لا توجد دورات مسجل بها حالياً.</p>
-              <button type="button" onClick={() => setActiveTab('available')} className="px-4 py-2 rounded-xl bg-[#064E3B] text-white text-xs font-semibold">
-                تصفح الدورات المتاحة
+              <button type="button" onClick={() => setActiveTab('available')} className="px-4 py-2 rounded-xl bg-[#0a192f] text-white text-xs font-semibold">
+                تصفح البرامج المتاحة
               </button>
             </div>
           ) : (
@@ -454,7 +454,7 @@ export const StudentAcademyPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => navigate(`/student-portal/courses/${c.course_id}`)}
-                      className="mt-auto w-full py-2.5 rounded-xl bg-[#0a192f] hover:bg-slate-900 text-white text-xs font-semibold"
+                      className="mt-auto w-full py-2.5 rounded-xl bg-[#0a192f] hover:bg-blue-800 text-white text-xs font-semibold"
                     >
                       فتح صفحة الدورة
                     </button>
@@ -480,7 +480,7 @@ export const StudentAcademyPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => navigate(`/student-portal/courses/${c.id}`)}
-                        className="w-full py-2 rounded-xl bg-[#064E3B] text-white text-xs font-semibold"
+                        className="w-full py-2 rounded-xl bg-[#0a192f] text-white text-xs font-semibold"
                       >
                         مسجل بالفعل — فتح الدورة
                       </button>
@@ -490,7 +490,7 @@ export const StudentAcademyPage: React.FC = () => {
                         onClick={() => navigate(`/courses/${c.id}/register`)}
                         className="w-full py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold"
                       >
-                        التسجيل في الدورة
+                        التسجيل في البرنامج
                       </button>
                     )}
                   </div>
@@ -517,9 +517,9 @@ export const StudentAcademyPage: React.FC = () => {
                     href={m.file_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0a192f] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <Download className="w-3.5 h-3.5 text-[#064E3B]" />
+                    <Download className="w-3.5 h-3.5 text-blue-700" />
                     تحميل الملف
                   </a>
                 </div>
@@ -560,9 +560,9 @@ export const StudentAcademyPage: React.FC = () => {
                           download
                           target="_blank"
                           rel="noreferrer"
-                          className="px-3.5 py-2 rounded-xl bg-[#064E3B] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                          className="px-3.5 py-2 rounded-xl bg-[#0a192f] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                         >
-                          <Download className="w-3.5 h-3.5" />
+                          <Download className="w-3.5 h-3.5 text-[#c89b3c]" />
                           تحميل الشهادة
                         </a>
                       )}
@@ -581,7 +581,6 @@ export const StudentAcademyPage: React.FC = () => {
             </div>
           )
         ) : (
-          /* Verified Attendance Log */
           <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
             <table className="w-full text-xs sm:text-sm text-start">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">

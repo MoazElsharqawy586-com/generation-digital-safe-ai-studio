@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, Clock, ExternalLink, GraduationCap, MapPin, Users, X } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, ExternalLink, GraduationCap, MapPin, Share2, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
+import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
+import { apiFetch } from '../lib/authFetch';
 import { normalizeExternalUrl } from '../lib/url';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
 import type { EventItem, ProjectItem, TrainingItem } from '../types';
@@ -26,7 +28,7 @@ function normalizeMediaGallery(raw?: string): { url: string; alt: string; captio
 }
 
 export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
-  const { t, navigate, settings } = useApp();
+  const { t, navigate, settings, liveVersion } = useApp();
   const [events, setEvents] = useState<EventItem[]>([]);
   const [singleEvent, setSingleEvent] = useState<EventItem | null>(null);
   const [loadingSingle, setLoadingSingle] = useState(false);
@@ -89,7 +91,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
         .then((r) => r.json())
         .then((d) => setEvents(Array.isArray(d) ? d : []));
     }
-  }, [eventId, settings]);
+  }, [eventId, settings, liveVersion]);
 
   const filtered = events.filter((e) => {
     if (filter !== 'all' && e.status !== filter) return false;
@@ -123,9 +125,18 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
       return (
         <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
           <p className="text-slate-600">{t('الفعالية غير موجودة', 'Event not found')}</p>
-          <button type="button" onClick={() => navigate('/events')} className="px-4 py-2 bg-blue-700 text-white rounded-lg text-sm">
+          <a
+            href="/events"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/events');
+              }
+            }}
+            className="inline-block px-4 py-2 bg-blue-700 text-white rounded-lg text-sm"
+          >
             {t('العودة إلى الأنشطة والفعاليات', 'Back to Events')}
-          </button>
+          </a>
         </div>
       );
     }
@@ -133,9 +144,18 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
     return (
       <div className="bg-slate-50 min-h-screen py-10">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-6">
-          <button type="button" onClick={() => navigate('/events')} className="text-sm font-medium text-blue-700 hover:underline">
+          <a
+            href="/events"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/events');
+              }
+            }}
+            className="inline-block text-sm font-medium text-blue-700 hover:underline"
+          >
             {t('← العودة إلى جميع الأنشطة والفعاليات', '← Back to all events')}
-          </button>
+          </a>
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             {singleEvent.cover_image && (
               <div className="aspect-[16/9] bg-slate-100 relative">
@@ -199,7 +219,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                   ))}
                 </div>
               )}
-              <div className="pt-4 border-t border-slate-200">
+              <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -210,6 +230,16 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                 >
                   {t('سجل حضورك في الفعالية', 'Register for Event')}
                 </button>
+                <a
+                  href={buildWhatsappShareHref(singleEvent.title_ar, `/events/${singleEvent.id}`, settings.site_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'event', item_id: String(singleEvent.id) })}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>{t('مشاركة عبر واتساب', 'Share on WhatsApp')}</span>
+                </a>
               </div>
             </div>
           </div>
@@ -373,9 +403,19 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                         </div>
                       )}
                     </div>
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-slate-500">{ev.organizer}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={buildWhatsappShareHref(ev.title_ar, `/events/${ev.id}`, settings.site_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'event', item_id: String(ev.id) })}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>{t('واتساب', 'WhatsApp')}</span>
+                        </a>
                         <a
                           href={`/events/${ev.id}`}
                           onClick={(e) => {
@@ -438,7 +478,7 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
 };
 
 export const TrainingsPage: React.FC = () => {
-  const { t, navigate } = useApp();
+  const { t, navigate, settings, liveVersion } = useApp();
   const [trainings, setTrainings] = useState<TrainingItem[]>([]);
   const [track, setTrack] = useState('all');
   const [selected, setSelected] = useState<TrainingItem | null>(null);
@@ -449,7 +489,7 @@ export const TrainingsPage: React.FC = () => {
     fetch('/api/public/trainings')
       .then((r) => r.json())
       .then((d) => setTrainings(Array.isArray(d) ? d : []));
-  }, []);
+  }, [liveVersion]);
 
   const tracks = [
     ['all', t('جميع المسارات', 'All Tracks')],
@@ -469,7 +509,7 @@ export const TrainingsPage: React.FC = () => {
   const submitReg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
-    const res = await fetch(`/api/public/trainings/${selected.id}/register`, {
+    const res = await apiFetch(`/api/public/trainings/${selected.id}/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(form)
@@ -481,7 +521,7 @@ export const TrainingsPage: React.FC = () => {
       setTrainings((prev) => prev.map((x) => (x.id === selected.id ? { ...x, seats_taken: x.seats_taken + 1 } : x)));
       setForm({ full_name: '', email: '', phone: '', governorate: '', member_number: '' });
     } else {
-      setMsg(data.error || 'تعذر التسجيل');
+      setMsg(data.error || 'تعذر التسجيل — تأكد من تسجيل الدخول بحساب عضوية نشطة');
     }
   };
 
@@ -497,20 +537,30 @@ export const TrainingsPage: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('/courses')}
+            <a
+              href="/courses"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/courses');
+                }
+              }}
               className="px-5 py-2.5 text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors"
             >
               {t('تصفح أكاديمية التدريب الكاملة', 'Open Full Training Academy')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/student-portal')}
+            </a>
+            <a
+              href="/student-portal"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/student-portal');
+                }
+              }}
               className="px-4 py-2.5 text-xs font-semibold border border-slate-600 hover:border-slate-400 text-slate-100 rounded-xl transition-colors"
             >
               {t('دخول بوابة المتدرب', 'Trainee Portal')}
-            </button>
+            </a>
           </div>
         </div>
       </section>
@@ -597,25 +647,37 @@ export const TrainingsPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                  <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <div className="text-xs text-slate-600 font-mono-num flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 text-blue-700" />
                       <span>{tr.seats_taken} / {tr.seats_total} {t('مقعد', 'seats')}</span>
                     </div>
-                    {tr.registration_status === 'open' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelected(tr);
-                          setMsg('');
-                        }}
-                        className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={buildWhatsappShareHref(tr.title_ar, `/courses/${tr.id}`, settings.site_url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'training', item_id: String(tr.id) })}
+                        className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg"
                       >
-                        {t('التسجيل في الدورة', 'Enroll Now')}
-                      </button>
-                    ) : (
-                      <span className="text-xs font-medium text-slate-500">{t('التسجيل مغلق', 'Closed')}</span>
-                    )}
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>{t('واتساب', 'WhatsApp')}</span>
+                      </a>
+                      {tr.registration_status === 'open' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelected(tr);
+                            setMsg('');
+                          }}
+                          className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
+                        >
+                          {t('التسجيل في الدورة', 'Enroll Now')}
+                        </button>
+                      ) : (
+                        <span className="text-xs font-medium text-slate-500">{t('التسجيل مغلق', 'Closed')}</span>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -657,14 +719,14 @@ export const TrainingsPage: React.FC = () => {
 };
 
 export const ProjectsPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, liveVersion } = useApp();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
 
   useEffect(() => {
     fetch('/api/public/projects')
       .then((r) => r.json())
       .then((d) => setProjects(Array.isArray(d) ? d : []));
-  }, []);
+  }, [liveVersion]);
 
   return (
     <div className="bg-slate-50 min-h-screen">

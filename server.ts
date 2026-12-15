@@ -24,10 +24,13 @@ import lmsStudentRouter from './server/routes-lms-student.ts';
 import academyRouter from './server/routes-academy.ts';
 import { attachAcademyWebSocketServer } from './server/academy-ws.ts';
 import { addLiveClient, broadcastLiveSync } from './server/liveSync.ts';
+import { createAdminNotification } from './server/updates.ts';
+import { getWhatsappCloudStatus, normalizeWhatsappE164 } from './server/whatsapp.ts';
 import {
   buildRobotsTxt,
   buildSitemapIndexXml,
   buildSitemapXml,
+  buildSsrFallbackHtml,
   getSettingsMap,
   guessImageMime,
   resolveBaseUrl,
@@ -363,7 +366,77 @@ app.get('/api/public/home', (_req, res) => {
   const leadership = db
     .prepare('SELECT l.*, c.name_ar as committee_name FROM leadership l LEFT JOIN committees c ON c.id = l.committee_id WHERE l.is_active = 1 ORDER BY l.sort_order ASC LIMIT 6')
     .all();
-  res.json({ news, events, trainings, projects, partners, gallery, leadership });
+  const updates = db
+    .prepare('SELECT * FROM site_updates WHERE is_published = 1 ORDER BY published_at DESC, id DESC LIMIT 9')
+    .all();
+  res.json({ news, events, trainings, projects, partners, gallery, leadership, updates });
+});
+
+app.get('/api/public/updates', (req, res) => {
+  const limit = Math.max(1, Math.min(30, Number(req.query.limit || 12)));
+  const updateType = String(req.query.type || '').trim();
+  const items = updateType && updateType !== 'all'
+    ? db
+        .prepare('SELECT * FROM site_updates WHERE is_published = 1 AND update_type = ? ORDER BY published_at DESC, id DESC LIMIT ?')
+        .all(updateType, limit)
+    : db
+        .prepare('SELECT * FROM site_updates WHERE is_published = 1 ORDER BY published_at DESC, id DESC LIMIT ?')
+        .all(limit);
+  res.json({ items });
+});
+
+app.get('/api/public/whatsapp/status', (_req, res) => {
+  const status = getWhatsappCloudStatus();
+  res.json({ configured: status.configured });
+});
+
+app.post('/api/public/whatsapp/subscribe', (req, res) => {
+  const fullName = String(req.body?.full_name || '').trim();
+  const rawPhone = String(req.body?.phone || '').trim();
+  const consentGiven = req.body?.consent_given === true || req.body?.consent_given === 1;
+  const source = String(req.body?.consent_source || 'website_updates').trim().slice(0, 60);
+
+  if (!consentGiven) {
+    res.status(400).json({ error: 'يرجى تأكيد الموافقة المسبقة على استلام إشعارات المبادرة عبر واتساب' });
+    return;
+  }
+
+  const normalizedPhone = normalizeWhatsappE164(rawPhone);
+  if (!normalizedPhone || normalizedPhone.length < 10 || normalizedPhone.length > 16) {
+    res.status(400).json({ error: 'يرجى إدخال رقم واتساب صحيح مسبوقًا بكود الدولة أو يبدأ بـ 01' });
+    return;
+  }
+
+  db.prepare(
+    `INSERT INTO whatsapp_subscribers (full_name, phone, consent_given, consent_source, is_active, unsubscribed_at)
+     VALUES (?, ?, 1, ?, 1, '')
+     ON CONFLICT(phone) DO UPDATE SET
+       full_name = CASE WHEN excluded.full_name != '' THEN excluded.full_name ELSE whatsapp_subscribers.full_name END,
+       consent_given = 1,
+       consent_source = excluded.consent_source,
+       is_active = 1,
+       unsubscribed_at = ''`
+  ).run(fullName || 'مشترك بتحديثات المبادرة', normalizedPhone, source);
+
+  const cloudStatus = getWhatsappCloudStatus();
+  res.status(201).json({
+    success: true,
+    phone: normalizedPhone,
+    cloudConfigured: cloudStatus.configured,
+    message: cloudStatus.configured
+      ? 'تم تسجيل رقمك بنجاح في قائمة تحديثات مبادرة جيل رقمي آمن عبر WhatsApp Business Cloud API.'
+      : 'تم حفظ اشتراكك في قاعدة البيانات بنجاح. ملاحظة: الإرسال التلقائي عبر WhatsApp Business Cloud API يتطلب استكمال مفاتيح الربط في الخادم.'
+  });
+});
+
+app.post('/api/public/whatsapp/unsubscribe', (req, res) => {
+  const normalizedPhone = normalizeWhatsappE164(String(req.body?.phone || ''));
+  if (!normalizedPhone) {
+    res.status(400).json({ error: 'رقم الهاتف مطلوب' });
+    return;
+  }
+  db.prepare("UPDATE whatsapp_subscribers SET is_active = 0, unsubscribed_at = datetime('now') WHERE phone = ?").run(normalizedPhone);
+  res.json({ success: true, message: 'تم إلغاء اشتراكك من تنبيهات واتساب بنجاح.' });
 });
 
 app.get('/api/public/committees', (_req, res) => {
@@ -561,16 +634,77 @@ app.post('/api/public/trainings/:id/register', (req, res) => {
     res.status(400).json({ error: 'التسجيل في هذه الدورة مغلق حاليًا' });
     return;
   }
-  const { full_name, email, phone, governorate, member_number } = req.body;
-  if (!full_name || !email || !phone) {
+
+  const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : undefined;
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+  const verified = verifySession(bearer || cookieToken);
+  const authedUser = verified?.userId ? getFreshUserSession(verified.userId) : null;
+
+  const requiresActiveMember = Number(tr.members_only ?? 1) === 1 || Number(tr.allow_public_registration ?? 1) === 0;
+  let activeMemberRow: any = null;
+  if (requiresActiveMember) {
+    if (!authedUser) {
+      res.status(403).json({
+        error: 'التسجيل في برامج الأكاديمية متاح لأعضاء مبادرة جيل رقمي آمن المعتمدين فقط. يرجى تسجيل الدخول بحساب العضوية.',
+        requiresActiveMembership: true
+      });
+      return;
+    }
+    activeMemberRow = db
+      .prepare(
+        `SELECT * FROM members
+         WHERE status = 'active' AND (user_id = ? OR lower(email) = lower(?))
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(authedUser.userId, authedUser.email) as any;
+    if (!activeMemberRow) {
+      res.status(403).json({
+        error: 'حسابك غير مرتبط بعضوية نشطة معتمدة في المبادرة. التسجيل مقتصر على الأعضاء المعتمدين فقط.',
+        requiresActiveMembership: true
+      });
+      return;
+    }
+  }
+
+  const fullName = String(activeMemberRow?.full_name || req.body?.full_name || '').trim();
+  const email = String(activeMemberRow?.email || authedUser?.email || req.body?.email || '').trim().toLowerCase();
+  const phone = String(activeMemberRow?.phone || req.body?.phone || '').trim();
+  const governorate = String(activeMemberRow?.governorate || req.body?.governorate || '').trim();
+  const memberNumber = String(activeMemberRow?.member_number || req.body?.member_number || '').trim();
+
+  if (!fullName || !email || !phone) {
     res.status(400).json({ error: 'يرجى إدخال البيانات المطلوبة' });
     return;
   }
+
+  const dup = db
+    .prepare(
+      `SELECT id FROM training_registrations
+       WHERE training_id = ? AND status NOT IN ('rejected', 'withdrawn')
+         AND (lower(email) = lower(?) OR (? IS NOT NULL AND user_id = ?))
+       LIMIT 1`
+    )
+    .get(trainingId, email, authedUser?.userId ?? null, authedUser?.userId ?? null);
+  if (dup) {
+    res.status(409).json({ error: 'أنت مسجل بالفعل في هذا البرنامج التدريبي' });
+    return;
+  }
+
   db.prepare(
-    'INSERT INTO training_registrations (training_id, full_name, email, phone, governorate, member_number) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(trainingId, full_name, email, phone, governorate || '', member_number || '');
-  db.prepare('UPDATE trainings SET seats_taken = seats_taken + 1 WHERE id = ?').run(trainingId);
-  res.json({ success: true, message: 'تم تسجيلك في البرنامج التدريبي بنجاح' });
+    `INSERT INTO training_registrations (training_id, user_id, member_id, program_type_snapshot, full_name, email, phone, governorate, member_number, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+  ).run(
+    trainingId,
+    authedUser?.userId || null,
+    activeMemberRow?.id || null,
+    tr.program_type || 'course',
+    fullName,
+    email,
+    phone,
+    governorate,
+    memberNumber
+  );
+  res.json({ success: true, message: 'تم إرسال طلب تسجيلك بنجاح وهو الآن قيد المراجعة' });
 });
 
 app.get('/api/public/projects', (_req, res) => {
@@ -833,13 +967,16 @@ app.post('/api/public/applications', async (req, res) => {
         isTrainingCommittee || trainerCertificateUrl ? 'pending' : 'none'
       );
 
-    db.prepare(
-      `INSERT INTO notifications (target_role, title_ar, message_ar, ref_type, ref_id)
-       VALUES ('membership_manager', 'طلب عضوية جديد للمراجعة', ?, 'application', ?)`
-    ).run(
-      `تقدم ${fullName} بطلب انضمام رقم ${appNumber}${committeeRow ? ` — ${committeeRow.name_ar}` : ''} (قيد المراجعة)`,
-      appNumber
-    );
+    createAdminNotification({
+      targetRole: 'membership_manager',
+      titleAr: 'طلب عضوية / تطوع جديد للمراجعة',
+      messageAr: `تقدم ${fullName} بطلب انضمام رقم ${appNumber}${committeeRow ? ` — ${committeeRow.name_ar}` : ''} (قيد المراجعة)`,
+      refType: 'application',
+      refId: appNumber,
+      linkTab: 'applications',
+      linkUrl: '/admin?tab=applications',
+      dedupKey: `application:${appNumber}`
+    });
 
     broadcastLiveSync('applications');
 
@@ -891,19 +1028,49 @@ app.get('/api/public/applications/status', (req, res) => {
 });
 
 app.post('/api/public/contact', (req, res) => {
-  const { name, email, phone, subject, message } = req.body;
-  if (!name || !email || !message) {
+  const { name, email, phone, subject, message, request_type } = req.body || {};
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPhone = String(phone || '').trim();
+  const cleanSubject = String(subject || 'رسالة تواصل عبر المنصة').trim();
+  const cleanMessage = String(message || '').trim();
+  const allowedTypes = new Set(['contact', 'partnership', 'volunteer', 'cooperation']);
+  const reqType = allowedTypes.has(String(request_type || '').trim()) ? String(request_type).trim() : 'contact';
+
+  if (!cleanName || !cleanEmail || !cleanMessage) {
     res.status(400).json({ error: 'يرجى استيفاء الاسم والبريد والرسالة' });
     return;
   }
-  db.prepare('INSERT INTO contact_messages (name, email, phone, subject, message) VALUES (?, ?, ?, ?, ?)').run(
-    name,
-    email,
-    phone || '',
-    subject || 'رسالة تواصل عبر المنصة',
-    message
-  );
-  res.json({ success: true, message: 'تم إرسال رسالتك بنجاح وسيتواصل معك فريق المبادرة.' });
+
+  const info = db
+    .prepare('INSERT INTO contact_messages (name, email, phone, subject, message, request_type) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(cleanName, cleanEmail, cleanPhone, cleanSubject, cleanMessage, reqType);
+
+  const typeTitles: Record<string, string> = {
+    partnership: 'طلب شراكة مؤسسية جديد',
+    volunteer: 'طلب تطوع جديد',
+    cooperation: 'طلب تعاون جديد',
+    contact: 'رسالة تواصل جديدة'
+  };
+  const refTypes: Record<string, string> = {
+    partnership: 'partnership_request',
+    volunteer: 'volunteer_request',
+    cooperation: 'cooperation_request',
+    contact: 'contact_message'
+  };
+
+  createAdminNotification({
+    targetRole: 'contacts_manager',
+    titleAr: typeTitles[reqType] || 'رسالة تواصل جديدة',
+    messageAr: `من ${cleanName} — ${cleanSubject}`,
+    refType: refTypes[reqType] || 'contact_message',
+    refId: String(info.lastInsertRowid),
+    linkTab: 'contacts',
+    linkUrl: '/admin?tab=contacts',
+    dedupKey: `contact:${info.lastInsertRowid}`
+  });
+
+  res.json({ success: true, message: 'تم إرسال طلبك بنجاح وسيتواصل معك فريق المبادرة المختص.' });
 });
 
 // ==================== QR VERIFICATION & ELECTRONIC CARDS ====================
@@ -992,9 +1159,12 @@ app.get('/api/public/verify/certificate/:certNumber', async (req, res) => {
   const cert = db
     .prepare(
       `SELECT cert.certificate_number, cert.recipient_name, cert.course_title, cert.issue_date, cert.trainer_name, cert.template_style,
-              cert.activity_type, cert.hours_count, cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
-              cert.primary_color, cert.accent_color, cert.status, cert.status_reason, COALESCE(cert.is_published, 1) as is_published,
-              COALESCE(NULLIF(cert.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              cert.activity_type, cert.hours_count, cert.days_count, cert.start_date, cert.end_date, cert.program_type,
+              cert.official_signer_name, cert.official_signer_title, cert.signature_url, cert.stamp_url,
+              cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
+              cert.primary_color, cert.accent_color, cert.status, cert.status_reason, cert.revocation_reason,
+              COALESCE(cert.is_published, 1) as is_published,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), NULLIF(t.certificate_template_url, ''), t.certificate_image_url, '') as certificate_image_url,
               COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
               COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
               COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
@@ -1012,7 +1182,7 @@ app.get('/api/public/verify/certificate/:certNumber', async (req, res) => {
   const verifyUrl = `${baseUrl}/verify?cert=${encodeURIComponent(cert.certificate_number)}`;
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 200, margin: 1 });
   const isValid = cert.status === 'valid' && Number(cert.is_published ?? 1) === 1;
-  const statusLabel = isValid ? 'سارية' : 'موقوفة';
+  const statusLabel = isValid ? 'سارية' : cert.status === 'revoked' ? 'ملغاة / مسحوبة' : 'موقوفة';
   res.json({ valid: isValid, statusLabel, certificate: cert, qrDataUrl, verifyUrl });
 });
 
@@ -1022,9 +1192,11 @@ function fetchMemberScopedCertificates(memberId: number | null, email: string) {
     .prepare(
       `SELECT cert.id, cert.certificate_number, cert.member_id, cert.recipient_name, cert.course_title, cert.issue_date,
               cert.trainer_name, cert.template_style, cert.activity_type, cert.training_id, cert.event_id,
-              cert.hours_count, cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
+              cert.hours_count, cert.days_count, cert.start_date, cert.end_date, cert.program_type,
+              cert.official_signer_name, cert.official_signer_title, cert.signature_url, cert.stamp_url,
+              cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
               cert.primary_color, cert.accent_color, cert.status, cert.status_reason, COALESCE(cert.is_published, 1) as is_published,
-              COALESCE(NULLIF(cert.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), NULLIF(t.certificate_template_url, ''), t.certificate_image_url, '') as certificate_image_url,
               COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
               COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
               COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
@@ -1121,7 +1293,7 @@ app.get('/api/member/certificates/:id', requireAuth, async (req: AuthedRequest, 
   const cert = db
     .prepare(
       `SELECT cert.*,
-              COALESCE(NULLIF(cert.certificate_image_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), NULLIF(t.certificate_template_url, ''), t.certificate_image_url, '') as certificate_image_url,
               COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
               COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
               COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
@@ -1201,8 +1373,8 @@ app.get('/manifest.webmanifest', (req, res) => {
   ];
 
   const manifest = {
-    name: `${settings.site_name_ar || 'مبادرة جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`,
-    short_name: settings.site_name_ar || 'مبادرة جيل رقمي آمن',
+    name: 'جيل رقمي آمن | SAFE DIGITAL GENERATION',
+    short_name: 'جيل رقمي آمن',
     description: settings.seo_description || settings.about_summary_ar || 'المنصة الرسمية لمبادرة جيل رقمي آمن',
     start_url: '/',
     scope: '/',
@@ -1245,16 +1417,32 @@ app.get(['/sitemap_index.xml', '/sitemap-index.xml'], (req, res) => {
 });
 
 // ==================== HTML SERVING + DYNAMIC ALL-ROUTE OPEN GRAPH, TWITTER CARDS & SCHEMA.ORG ====================
-function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { html: string; noindex: boolean } {
+function injectDynamicSeoAndOpenGraph(
+  html: string,
+  req: express.Request
+): { html: string; noindex: boolean; httpStatus: number } {
   const settings = getSettingsMap();
   const baseUrl = resolveBaseUrl(req);
   const rawPathname = (req.originalUrl || req.url || req.path || '/').split('?')[0].split('#')[0] || '/';
-  const cleanPath = rawPathname === '/' ? '/' : rawPathname.replace(/\/+$/, '');
-  const siteName = `${settings.site_name_ar || 'مبادرة جيل رقمي آمن'} — ${settings.site_name_en || 'SAFE DIGITAL GENERATION'}`;
-  const defaultTitle = settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION';
+  const collapsedPath = rawPathname.replace(/\/{2,}/g, '/');
+  const cleanPath = collapsedPath === '/' ? '/' : collapsedPath.replace(/\/+$/, '') || '/';
+  const canonicalAliases: Record<string, string> = {
+    '/index.html': '/',
+    '/index.htm': '/',
+    '/deputies': '/leadership',
+    '/assistants': '/leadership',
+    '/training': '/courses'
+  };
+  const canonicalPath = canonicalAliases[cleanPath] || cleanPath;
+
+  const siteName = 'جيل رقمي آمن | SAFE DIGITAL GENERATION';
+  const websiteShortName = 'جيل رقمي آمن';
+  const siteTitleShort = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+  const defaultTitle =
+    settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION';
   const defaultDesc =
     settings.seo_description ||
-    'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي.';
+    'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي للتوعية بالأمن السيبراني والبرمجة والذكاء الاصطناعي.';
 
   const rawFavSetting = String(settings.favicon_url || '').trim();
   const isDefaultFavicon =
@@ -1268,104 +1456,198 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   const orgLogoUrl = isDefaultMainLogo ? `${baseUrl}/icons/logo-512.png` : toPublicUrl(rawMainLogoSetting, baseUrl);
   const defaultShareImage = toPublicUrl(settings.og_image_url || settings.logo_url, baseUrl);
 
-  const routeMetaMap: Record<string, { title: string; desc: string; noindex?: boolean }> = {
-    '/': { title: defaultTitle, desc: defaultDesc },
+  const routeMetaMap: Record<string, { title: string; desc: string; breadcrumbLabel: string; noindex?: boolean }> = {
+    '/': {
+      title: defaultTitle,
+      desc: defaultDesc,
+      breadcrumbLabel: 'الرئيسية'
+    },
     '/about': {
-      title: `من نحن والرؤية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: settings.about_summary_ar || defaultDesc
+      title: `من نحن والرؤية والرسالة | ${siteTitleShort}`,
+      desc:
+        settings.about_summary_ar ||
+        'تعرف على مبادرة جيل رقمي آمن ورؤيتها ورسالتها وقيمها تحت مظلة الاتحاد النوعي حكاية وطن المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.',
+      breadcrumbLabel: 'من نحن والرؤية'
     },
     '/goals': {
-      title: `أهداف المبادرة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'الأهداف الاستراتيجية لمبادرة جيل رقمي آمن في التوعية بالأمن الرقمي، البرمجة، الذكاء الاصطناعي، والمواطنة الرقمية.'
+      title: `الأهداف الاستراتيجية للمبادرة | ${siteTitleShort}`,
+      desc: 'الأهداف الاستراتيجية الاثنا عشر لمبادرة جيل رقمي آمن في نشر الوعي بالأمن السيبراني، مكافحة التنمر الإلكتروني، دعم البرمجة والذكاء الاصطناعي والمواطنة الرقمية.',
+      breadcrumbLabel: 'أهداف المبادرة'
     },
     '/leadership': {
-      title: `قيادات المبادرة والهيكل التنظيمي | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'تعرف على القيادات والهيكل التنظيمي ومجالس اللجان في مبادرة جيل رقمي آمن.'
+      title: `قيادات المبادرة والهيكل التنظيمي | ${siteTitleShort}`,
+      desc: 'تعرف على القيادات التنفيذية العليا ونواب ومساعدي رئيس المبادرة ومجالس اللجان التخصصية في مبادرة جيل رقمي آمن.',
+      breadcrumbLabel: 'قيادات المبادرة'
     },
     '/org-structure': {
-      title: `الهيكل الإداري والتنظيمي | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'التسلسل القيادي والهيكل التنظيمي الرسمي لمبادرة جيل رقمي آمن: الإدارة العليا واللجان الـ 13 وفرق العمل.'
+      title: `الهيكل الإداري والتنظيمي | ${siteTitleShort}`,
+      desc: 'التسلسل القيادي والهيكل التنظيمي الرسمي لمبادرة جيل رقمي آمن: القيادة العليا ورؤساء ونواب ومساعدو اللجان الـ 13 وفرق العمل التخصصية.',
+      breadcrumbLabel: 'الهيكل التنظيمي'
     },
     '/committees': {
-      title: `اللجان وفرق العمل | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'استكشف اللجان التخصصية وفرق العمل الـ 13 في مبادرة جيل رقمي آمن ومهامها وشروط الانضمام لكل لجنة.'
+      title: `اللجان وفرق العمل الـ 13 | ${siteTitleShort}`,
+      desc: 'استكشف اللجان التخصصية وفرق العمل الـ 13 في مبادرة جيل رقمي آمن وتعرف على أهداف ومهام وشروط الانضمام لكل لجنة.',
+      breadcrumbLabel: 'اللجان وفرق العمل'
     },
     '/events': {
-      title: `الأنشطة والفعاليات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'جدول الندوات وورش العمل والمؤتمرات والحملات التوعوية لمبادرة جيل رقمي آمن.'
+      title: `الأنشطة والفعاليات | ${siteTitleShort}`,
+      desc: 'جدول الندوات وورش العمل والمؤتمرات والحملات التوعوية لمبادرة جيل رقمي آمن مع إمكانية تسجيل الحضور إلكترونيًا.',
+      breadcrumbLabel: 'الأنشطة والفعاليات'
     },
     '/news-and-events': {
-      title: `الأخبار والأنشطة والفعاليات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'تابع أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة القادمة.'
+      title: `الأخبار والأنشطة والفعاليات | ${siteTitleShort}`,
+      desc: 'تابع أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة والندوات القادمة في مختلف محافظات مصر.',
+      breadcrumbLabel: 'الأخبار والفعاليات'
     },
     '/trainings': {
-      title: `البرامج التدريبية المتخصصة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'دورات ومسارات تدريبية مجانية في الأمن السيبراني والبرمجة والذكاء الاصطناعي بشهادات معتمدة.'
+      title: `البرامج التدريبية المتخصصة | ${siteTitleShort}`,
+      desc: 'برامج ومسارات تدريبية مجانية متخصصة في الأمن السيبراني والبرمجة والذكاء الاصطناعي والسلامة الرقمية بشهادات إلكترونية معتمدة.',
+      breadcrumbLabel: 'البرامج التدريبية'
     },
     '/courses': {
-      title: `أكاديمية التدريب والدورات المعتمدة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'تصفح الدورات التدريبية المعتمدة داخل مبادرة جيل رقمي آمن وسجل إلكترونياً لمتابعة رحلتك التدريبية.'
-    },
-    '/registration-status': {
-      title: `الاستعلام عن حالة طلب التدريب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'استعلم عن حالة طلب التحاقك بالبرامج التدريبية داخل مبادرة جيل رقمي آمن.'
+      title: `أكاديمية التدريب والدورات المعتمدة | ${siteTitleShort}`,
+      desc: 'تصفح الدورات التدريبية المعتمدة داخل أكاديمية مبادرة جيل رقمي آمن وقدّم طلب الالتحاق الإلكتروني لمتابعة الدروس والشهادات.',
+      breadcrumbLabel: 'أكاديمية التدريب والدورات'
     },
     '/verify-certificate': {
-      title: `التحقق من الشهادات التدريبية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'بوابة التحقق الرقمي من صحة الشهادات التدريبية الصادرة عن مبادرة جيل رقمي آمن.'
+      title: `التحقق من الشهادات التدريبية | ${siteTitleShort}`,
+      desc: 'بوابة التحقق الرقمي الفوري من صحة وموثوقية الشهادات التدريبية المعتمدة الصادرة عن مبادرة جيل رقمي آمن.',
+      breadcrumbLabel: 'التحقق من الشهادات'
     },
     '/news': {
-      title: `الأخبار والبيانات الإعلامية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'المركز الإعلامي والتغطيات الإخبارية والبيانات الرسمية لمبادرة جيل رقمي آمن.'
+      title: `الأخبار والبيانات الإعلامية | ${siteTitleShort}`,
+      desc: 'المركز الإعلامي الرسمي والتغطيات الإخبارية والبيانات والفاعليات الخاصة بمبادرة جيل رقمي آمن تحت مظلة حكاية وطن.',
+      breadcrumbLabel: 'الأخبار والبيانات'
     },
     '/projects': {
-      title: `المبادرات والمشروعات المجتمعية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'المشروعات التنموية والرقمية لمبادرة جيل رقمي آمن في الجامعات والمدارس والمجتمع.'
+      title: `المبادرات والمشروعات المجتمعية | ${siteTitleShort}`,
+      desc: 'المبادرات والمشروعات التنموية والتقنية لمبادرة جيل رقمي آمن في المدارس والجامعات ومراكز الشباب لخدمة المجتمع.',
+      breadcrumbLabel: 'المبادرات والمشروعات'
     },
     '/gallery': {
-      title: `معرض الصور والفيديوهات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'التوثيق البصري لفعاليات وورش عمل ومشاركات مبادرة جيل رقمي آمن.'
+      title: `معرض الصور والفيديوهات | ${siteTitleShort}`,
+      desc: 'التوثيق البصري والصور والفيديوهات لفعاليات وورش عمل ومؤتمرات ومشاركات مبادرة جيل رقمي آمن في مختلف المحافظات.',
+      breadcrumbLabel: 'معرض الصور والفيديوهات'
     },
     '/join': {
-      title: `انضم إلى المبادرة (العضوية والتطوع) | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واختر لجنتك وتابع حالة اعتمادك إلكترونياً.'
+      title: `انضم إلى المبادرة (العضوية والتطوع) | ${siteTitleShort}`,
+      desc: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واختر لجنتك التخصصية وتابع حالة طلبك واعتماد عضويتك إلكترونيًا.',
+      breadcrumbLabel: 'انضم إلى المبادرة'
     },
     '/partners': {
-      title: `الشركاء والمظلة الرسمية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'الجهات الرسمية والشركاء والداعمون لمبادرة جيل رقمي آمن تحت مظلة اتحاد حكاية وطن.'
+      title: `الشركاء والمظلة الرسمية | ${siteTitleShort}`,
+      desc: 'تعرف على الجهات الرسمية والشركاء والداعمين لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن بوزارة التضامن الاجتماعي.',
+      breadcrumbLabel: 'الشركاء والداعمون'
     },
     '/library': {
-      title: `المكتبة الرقمية والأدلة التوعوية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'أدلة السلامة الرقمية، مكافحة التنمر الإلكتروني، ومصادر تعلم البرمجة والذكاء الاصطناعي.'
+      title: `المكتبة الرقمية والأدلة التوعوية | ${siteTitleShort}`,
+      desc: 'أدلة السلامة الرقمية ومكافحة التنمر الإلكتروني وحقائب التوعية ومصادر تعلم البرمجة والذكاء الاصطناعي في المكتبة الرقمية للمبادرة.',
+      breadcrumbLabel: 'المكتبة الرقمية'
     },
     '/contact': {
-      title: `تواصل معنا | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'تواصل مع إدارة مبادرة جيل رقمي آمن للاستفسارات والشراكات المؤسسية والتدريب.'
+      title: `تواصل معنا | ${siteTitleShort}`,
+      desc: 'تواصل مباشرة مع إدارة مبادرة جيل رقمي آمن للاستفسارات والشراكات المؤسسية والتعاون التدريبي والتوعوي عبر القنوات الرسمية.',
+      breadcrumbLabel: 'تواصل معنا'
     },
     '/verify': {
-      title: `التحقق من الكارنيه والشهادات | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`,
-      desc: 'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية والشهادات الصادرة عن المبادرة.'
+      title: `التحقق من الكارنيه والشهادات | ${siteTitleShort}`,
+      desc: 'بوابة التحقق الرقمي الفوري من صحة كارنيه العضوية والشهادات الصادرة عن مبادرة جيل رقمي آمن عبر رمز QR أو رقم العضوية.',
+      breadcrumbLabel: 'التحقق من العضوية والشهادات'
     },
-    '/student-portal': { title: `بوابة المتدرب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/student-portal/academy': { title: `الأكاديمية التدريبية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/academy': { title: `قاعة المحاضرات المباشرة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/instructor': { title: `بوابة المدرب | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/admin': { title: `لوحة الإدارة | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/dashboard': { title: `لوحة التحكم | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/login': { title: `تسجيل الدخول | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/member': { title: `بوابة العضو والكارنيه الإلكتروني | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true },
-    '/my-certificates': { title: `شهاداتي التدريبية | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`, desc: defaultDesc, noindex: true }
+    '/registration-status': {
+      title: `الاستعلام عن حالة طلب التدريب | ${siteTitleShort}`,
+      desc: 'استعلم عن حالة طلب التحاقك بالبرامج التدريبية داخل مبادرة جيل رقمي آمن.',
+      breadcrumbLabel: 'حالة التسجيل',
+      noindex: true
+    },
+    '/student-portal': {
+      title: `بوابة المتدرب | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'بوابة المتدرب',
+      noindex: true
+    },
+    '/student-portal/academy': {
+      title: `الأكاديمية التدريبية | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'الأكاديمية التدريبية',
+      noindex: true
+    },
+    '/academy': {
+      title: `قاعة المحاضرات المباشرة | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'قاعة المحاضرات',
+      noindex: true
+    },
+    '/instructor': {
+      title: `بوابة المدرب | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'بوابة المدرب',
+      noindex: true
+    },
+    '/admin': {
+      title: `لوحة الإدارة | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'لوحة الإدارة',
+      noindex: true
+    },
+    '/dashboard': {
+      title: `لوحة التحكم | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'لوحة التحكم',
+      noindex: true
+    },
+    '/login': {
+      title: `تسجيل الدخول | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'تسجيل الدخول',
+      noindex: true
+    },
+    '/member': {
+      title: `بوابة العضو والكارنيه الإلكتروني | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'بوابة العضو',
+      noindex: true
+    },
+    '/member/academy': {
+      title: `أكاديميتي التدريبية | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'أكاديميتي التدريبية',
+      noindex: true
+    },
+    '/my-certificates': {
+      title: `شهاداتي التدريبية | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'شهاداتي التدريبية',
+      noindex: true
+    }
   };
 
-  let pageTitle = routeMetaMap[cleanPath]?.title || defaultTitle;
-  let pageDesc = routeMetaMap[cleanPath]?.desc || defaultDesc;
-  let canonicalUrl = `${baseUrl}${cleanPath}`;
+  let pageTitle = routeMetaMap[canonicalPath]?.title || defaultTitle;
+  let pageDesc = routeMetaMap[canonicalPath]?.desc || defaultDesc;
+  let pageHeading = routeMetaMap[canonicalPath]?.breadcrumbLabel || siteTitleShort;
+  let canonicalUrl = canonicalPath === '/' ? `${baseUrl}/` : `${baseUrl}${canonicalPath}`;
   let ogType: 'website' | 'article' = 'website';
   let ogImage = defaultShareImage;
-  let ogImageAlt = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
-  const isPortalSubroute = cleanPath.startsWith('/student-portal') || cleanPath.startsWith('/academy') || cleanPath.startsWith('/instructor') || cleanPath.startsWith('/admin');
-  let robotsContent = routeMetaMap[cleanPath]?.noindex || isPortalSubroute ? 'noindex, nofollow' : 'index, follow';
+  let ogImageAlt = siteTitleShort;
+  const isPortalSubroute =
+    canonicalPath.startsWith('/student-portal') ||
+    canonicalPath.startsWith('/academy') ||
+    canonicalPath.startsWith('/instructor') ||
+    canonicalPath.startsWith('/admin') ||
+    canonicalPath.startsWith('/member') ||
+    /^\/courses\/\d+\/(register|apply)$/.test(canonicalPath);
+  let robotsContent = routeMetaMap[canonicalPath]?.noindex || isPortalSubroute ? 'noindex, nofollow' : 'index, follow';
+  let httpStatus = 200;
+  let routeMatched = Boolean(routeMetaMap[canonicalPath]) || isPortalSubroute;
   let extraMeta = '';
+
+  const breadcrumbItems: { name: string; item: string }[] = [{ name: 'الرئيسية', item: `${baseUrl}/` }];
+  if (canonicalPath !== '/' && routeMetaMap[canonicalPath] && !routeMetaMap[canonicalPath].noindex) {
+    breadcrumbItems.push({
+      name: routeMetaMap[canonicalPath].breadcrumbLabel,
+      item: canonicalUrl
+    });
+  }
 
   const sameAs = [settings.facebook_url, settings.instagram_url, settings.tiktok_url].filter((u) => Boolean(u && u.trim()));
   const logoImageObject: Record<string, unknown> = {
@@ -1385,7 +1667,8 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     '@type': 'Organization',
     '@id': `${baseUrl}/#organization`,
     name: siteName,
-    alternateName: settings.site_name_en || 'Safe Digital Generation Initiative',
+    legalName: siteTitleShort,
+    alternateName: ['مبادرة جيل رقمي آمن', settings.site_name_en || 'Safe Digital Generation Initiative'],
     url: `${baseUrl}/`,
     slogan: settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن',
     logo: logoImageObject,
@@ -1406,7 +1689,8 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     '@type': 'WebSite',
     '@id': `${baseUrl}/#website`,
     url: `${baseUrl}/`,
-    name: siteName,
+    name: websiteShortName,
+    alternateName: siteName,
     description: defaultDesc,
     publisher: { '@id': `${baseUrl}/#organization` },
     inLanguage: 'ar'
@@ -1423,18 +1707,22 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   }
 
   // Dynamic News Article Route (/news/:slug)
-  const newsMatch = cleanPath.match(/^\/news\/([^/]+)$/);
+  const newsMatch = canonicalPath.match(/^\/news\/([^/]+)$/);
   if (newsMatch) {
+    routeMatched = true;
     const slug = safeDecode(newsMatch[1]);
     const item = db.prepare("SELECT * FROM news WHERE slug = ? AND status = 'published'").get(slug) as any;
     if (item) {
       ogType = 'article';
       canonicalUrl = `${baseUrl}/news/${encodeURIComponent(item.slug)}`;
-      pageTitle = `${item.title_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
-      pageDesc = (item.excerpt_ar || item.content_ar || '').replace(/\s+/g, ' ').trim().slice(0, 165) || defaultDesc;
+      pageTitle = `${item.title_ar} | ${siteTitleShort}`;
+      pageHeading = item.title_ar;
+      pageDesc = (item.excerpt_ar || item.content_ar || '').replace(/\s+/g, ' ').trim().slice(0, 160) || defaultDesc;
       const chosenRawImg = item.share_image_url || item.cover_image || item.logo_url || settings.og_image_url || settings.logo_url;
       ogImage = toPublicUrl(chosenRawImg, baseUrl);
       ogImageAlt = item.cover_alt || item.title_ar;
+      breadcrumbItems.push({ name: 'الأخبار والبيانات', item: `${baseUrl}/news` });
+      breadcrumbItems.push({ name: item.title_ar, item: canonicalUrl });
       extraMeta = `
     <meta property="article:published_time" content="${escHtml(item.published_at || '')}" />
     <meta property="article:modified_time" content="${escHtml(item.updated_at || item.published_at || '')}" />
@@ -1458,34 +1746,50 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
         articleSection: item.category || 'أخبار المبادرة',
         keywords: item.keywords || ''
       });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `الخبر غير موجود | ${siteTitleShort}`;
     }
   }
 
   // Dynamic Committee Route (/committees/:slug)
-  const committeeMatch = cleanPath.match(/^\/committees\/([^/]+)$/);
+  const committeeMatch = canonicalPath.match(/^\/committees\/([^/]+)$/);
   if (committeeMatch) {
-    const slug = safeDecode(committeeMatch[1]);
+    routeMatched = true;
+    const slug = resolveCommitteeSlug(safeDecode(committeeMatch[1]));
     const com = db.prepare('SELECT * FROM committees WHERE slug = ? AND is_active = 1').get(slug) as any;
     if (com) {
       canonicalUrl = `${baseUrl}/committees/${encodeURIComponent(com.slug)}`;
-      pageTitle = `${com.name_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
-      pageDesc = (com.description_ar || defaultDesc).slice(0, 165);
+      pageTitle = `${com.name_ar} | ${siteTitleShort}`;
+      pageHeading = com.name_ar;
+      pageDesc = (com.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
       ogImage = toPublicUrl(com.logo_url || settings.og_image_url || settings.logo_url, baseUrl);
       ogImageAlt = com.name_ar;
+      breadcrumbItems.push({ name: 'اللجان وفرق العمل', item: `${baseUrl}/committees` });
+      breadcrumbItems.push({ name: com.name_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `اللجنة غير موجودة | ${siteTitleShort}`;
     }
   }
 
   // Dynamic Event Route (/events/:id)
-  const eventMatch = cleanPath.match(/^\/events\/(\d+)$/);
+  const eventMatch = canonicalPath.match(/^\/events\/(\d+)$/);
   if (eventMatch) {
+    routeMatched = true;
     const evId = Number(eventMatch[1]);
     const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(evId) as any;
     if (ev) {
       canonicalUrl = `${baseUrl}/events/${ev.id}`;
-      pageTitle = `${ev.title_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
-      pageDesc = (ev.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 165);
+      pageTitle = `${ev.title_ar} | ${siteTitleShort}`;
+      pageHeading = ev.title_ar;
+      pageDesc = (ev.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
       ogImage = toPublicUrl(ev.share_image_url || ev.cover_image || ev.logo_url || settings.og_image_url || settings.logo_url, baseUrl);
       ogImageAlt = ev.cover_alt || ev.title_ar;
+      breadcrumbItems.push({ name: 'الأنشطة والفعاليات', item: `${baseUrl}/events` });
+      breadcrumbItems.push({ name: ev.title_ar, item: canonicalUrl });
       graphItems.push({
         '@type': 'Event',
         name: ev.title_ar,
@@ -1493,7 +1797,7 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
         startDate: ev.event_date,
         image: [ogImage],
         url: canonicalUrl,
-        eventStatus: ev.status === 'completed' ? 'https://schema.org/EventScheduled' : 'https://schema.org/EventScheduled',
+        eventStatus: 'https://schema.org/EventScheduled',
         location: {
           '@type': 'Place',
           name: ev.location || 'مصر',
@@ -1505,25 +1809,61 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
           url: `${baseUrl}/`
         }
       });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `الفعالية غير موجودة | ${siteTitleShort}`;
     }
   }
 
   // Dynamic Course Route (/courses/:id)
-  const courseMatch = cleanPath.match(/^\/courses\/(\d+)$/);
+  const courseMatch = canonicalPath.match(/^\/courses\/(\d+)$/);
   if (courseMatch) {
+    routeMatched = true;
     const cId = Number(courseMatch[1]);
-    const cRow = db.prepare('SELECT * FROM trainings WHERE id = ? AND is_published = 1').get(cId) as any;
+    const cRow = db
+      .prepare('SELECT * FROM trainings WHERE id = ? AND COALESCE(is_published, 1) = 1 AND COALESCE(is_archived, 0) = 0')
+      .get(cId) as any;
     if (cRow) {
       canonicalUrl = `${baseUrl}/courses/${cRow.id}`;
-      pageTitle = `${cRow.title_ar} | ${settings.site_name_ar || 'مبادرة جيل رقمي آمن'}`;
-      pageDesc = (cRow.summary_ar || cRow.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 165);
+      pageTitle = `${cRow.title_ar} | ${siteTitleShort}`;
+      pageHeading = cRow.title_ar;
+      pageDesc = (cRow.summary_ar || cRow.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
       ogImage = toPublicUrl(cRow.cover_image || settings.og_image_url || settings.logo_url, baseUrl);
       ogImageAlt = cRow.title_ar;
+      breadcrumbItems.push({ name: 'أكاديمية التدريب والدورات', item: `${baseUrl}/courses` });
+      breadcrumbItems.push({ name: cRow.title_ar, item: canonicalUrl });
+      graphItems.push({
+        '@type': 'Course',
+        name: cRow.title_ar,
+        description: pageDesc,
+        url: canonicalUrl,
+        image: [ogImage],
+        inLanguage: 'ar',
+        provider: {
+          '@id': `${baseUrl}/#organization`
+        },
+        hasCourseInstance: {
+          '@type': 'CourseInstance',
+          courseMode: cRow.delivery_mode === 'online' ? 'online' : cRow.delivery_mode === 'onsite' ? 'onsite' : 'blended',
+          startDate: cRow.start_date || undefined
+        }
+      });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `الدورة غير موجودة | ${siteTitleShort}`;
     }
   }
 
+  if (!routeMatched) {
+    robotsContent = 'noindex, nofollow';
+    httpStatus = 404;
+    pageTitle = `الصفحة غير موجودة | ${siteTitleShort}`;
+  }
+
   // Structured data for Events & News-and-Events list pages
-  if (cleanPath === '/events' || cleanPath === '/news-and-events') {
+  if (canonicalPath === '/events' || canonicalPath === '/news-and-events') {
     const upcomingEvents = db.prepare('SELECT * FROM events ORDER BY event_date DESC LIMIT 10').all() as any[];
     for (const ev of upcomingEvents) {
       graphItems.push({
@@ -1542,6 +1882,29 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     }
   }
 
+  // Structured data for Courses / Trainings catalogs
+  if (canonicalPath === '/courses' || canonicalPath === '/trainings') {
+    const courseRows = db
+      .prepare('SELECT * FROM trainings WHERE COALESCE(is_published, 1) = 1 AND COALESCE(is_archived, 0) = 0 ORDER BY id DESC LIMIT 12')
+      .all() as any[];
+    if (courseRows.length > 0) {
+      graphItems.push({
+        '@type': 'ItemList',
+        itemListElement: courseRows.map((c, idx) => ({
+          '@type': 'ListItem',
+          position: idx + 1,
+          item: {
+            '@type': 'Course',
+            name: c.title_ar,
+            description: (c.summary_ar || c.description_ar || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+            url: `${baseUrl}/courses/${c.id}`,
+            provider: { '@id': `${baseUrl}/#organization` }
+          }
+        }))
+      });
+    }
+  }
+
   function escHtml(s: string): string {
     return String(s || '')
       .replace(/&/g, '&amp;')
@@ -1554,8 +1917,9 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
   const ogImgEsc = escHtml(ogImage);
   const ogImageMime = guessImageMime(ogImage);
   const isOfficialSquareLogo = ogImage.includes('FB_IMG_1789831319399_ac126220') || ogImage.includes('/icons/logo-512.png');
+  const isNoindex = robotsContent.includes('noindex');
 
-  if (!routeMetaMap[cleanPath]?.noindex) {
+  if (!isNoindex) {
     graphItems.push({
       '@type': 'WebPage',
       '@id': `${canonicalUrl}#webpage`,
@@ -1570,12 +1934,25 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
       },
       inLanguage: 'ar'
     });
+
+    if (breadcrumbItems.length > 1) {
+      graphItems.push({
+        '@type': 'BreadcrumbList',
+        '@id': `${canonicalUrl}#breadcrumb`,
+        itemListElement: breadcrumbItems.map((b, idx) => ({
+          '@type': 'ListItem',
+          position: idx + 1,
+          name: b.name,
+          item: b.item
+        }))
+      });
+    }
   }
 
   const safeSchemaJson = JSON.stringify({ '@context': 'https://schema.org', '@graph': graphItems }).replace(/</g, '\\u003c');
 
   let pageKeywords =
-    'مبادرة جيل رقمي آمن, SAFE DIGITAL GENERATION, حكاية وطن, وزارة التضامن الاجتماعي, الأمن السيبراني, التوعية الرقمية, الذكاء الاصطناعي, البرمجة للشباب';
+    'مبادرة جيل رقمي آمن, جيل رقمي آمن, SAFE DIGITAL GENERATION, حكاية وطن, وزارة التضامن الاجتماعي, الأمن السيبراني, التوعية الرقمية, الذكاء الاصطناعي, البرمجة للشباب';
   if (newsMatch) {
     const slug = safeDecode(newsMatch[1]);
     const kwRow = db.prepare("SELECT keywords FROM news WHERE slug = ? AND status = 'published'").get(slug) as { keywords?: string } | undefined;
@@ -1647,8 +2024,12 @@ function injectDynamicSeoAndOpenGraph(html: string, req: express.Request): { htm
     .replace(/<script[^>]+type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/gi, '')
     .replace('</head>', `${metaBlock}\n  </head>`);
 
-  const isNoindex = robotsContent.includes('noindex');
-  return { html: outputHtml, noindex: isNoindex };
+  if (!isNoindex) {
+    const ssrFallbackHtml = buildSsrFallbackHtml(canonicalPath, pageHeading, pageDesc, settings);
+    outputHtml = outputHtml.replace('<div id="root"></div>', `<div id="root">${ssrFallbackHtml}</div>`);
+  }
+
+  return { html: outputHtml, noindex: isNoindex, httpStatus };
 }
 
 async function startServer() {
@@ -1657,6 +2038,13 @@ async function startServer() {
   } catch (err) {
     console.warn('SEO file sync warning:', err);
   }
+
+  // Canonicalize /index.html and /index.htm to / with 301 before static/Vite middleware
+  app.get(['/index.html', '/index.htm'], (req, res) => {
+    const qIdx = req.originalUrl.indexOf('?');
+    const qs = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '';
+    res.redirect(301, `/${qs}`);
+  });
 
   // Return clean 404 JSON for unmatched API routes before SPA HTML fallback
   app.use('/api', (_req, res) => {
@@ -1670,20 +2058,22 @@ async function startServer() {
       appType: 'custom'
     });
     app.use(vite.middlewares);
-    app.use('*', async (req, res, next) => {
-      if (req.originalUrl.startsWith('/uploads')) {
-        next();
-        return;
-      }
+    app.use(['/uploads', '/icons'], (_req, res) => {
+      res.status(404).set({ 'X-Robots-Tag': 'noindex, nofollow' }).type('text/plain; charset=utf-8').send('Not found');
+    });
+    app.get('*', async (req, res, next) => {
       try {
         const template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, template);
-        const { html, noindex } = injectDynamicSeoAndOpenGraph(transformed, req);
+        const { html, noindex, httpStatus } = injectDynamicSeoAndOpenGraph(transformed, req);
         res
-          .status(200)
+          .status(httpStatus)
           .set({
             'Content-Type': 'text/html; charset=utf-8',
-            'X-Robots-Tag': noindex ? 'noindex, nofollow' : 'index, follow'
+            'X-Content-Type-Options': 'nosniff',
+            'X-Robots-Tag': noindex ? 'noindex, nofollow' : 'index, follow',
+            'Cache-Control': noindex || httpStatus >= 400 ? 'private, no-store, no-cache' : 'public, max-age=0, must-revalidate',
+            'Permissions-Policy': 'display-capture=(self), camera=(self), microphone=(self)'
           })
           .end(html);
       } catch (e) {
@@ -1701,6 +2091,9 @@ async function startServer() {
     if (fs.existsSync(publicDir)) {
       app.use(express.static(publicDir, { index: false }));
     }
+    app.use(['/uploads', '/assets', '/icons'], (_req, res) => {
+      res.status(404).set({ 'X-Robots-Tag': 'noindex, nofollow' }).type('text/plain; charset=utf-8').send('Not found');
+    });
     app.get('*', (req, res) => {
       const baseHtml = cachedProdHtml || (fs.existsSync(htmlPath) ? fs.readFileSync(htmlPath, 'utf8') : '');
       if (!baseHtml) {
@@ -1709,18 +2102,23 @@ async function startServer() {
       }
       let html = baseHtml;
       let noindex = false;
+      let httpStatus = 200;
       try {
         const rendered = injectDynamicSeoAndOpenGraph(baseHtml, req);
         html = rendered.html;
         noindex = rendered.noindex;
+        httpStatus = rendered.httpStatus;
       } catch (err) {
         console.warn('SEO injection fallback:', err);
       }
       res
-        .status(200)
+        .status(httpStatus)
         .set({
           'Content-Type': 'text/html; charset=utf-8',
-          'X-Robots-Tag': noindex ? 'noindex, nofollow' : 'index, follow'
+          'X-Content-Type-Options': 'nosniff',
+          'X-Robots-Tag': noindex ? 'noindex, nofollow' : 'index, follow',
+          'Cache-Control': noindex || httpStatus >= 400 ? 'private, no-store, no-cache' : 'public, max-age=0, must-revalidate',
+          'Permissions-Policy': 'display-capture=(self), camera=(self), microphone=(self)'
         })
         .end(html);
     });

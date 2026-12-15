@@ -13,16 +13,19 @@ import {
   MapPin,
   Phone,
   Search,
+  Share2,
   ShieldCheck,
   Upload
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
+import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
 import { normalizeExternalUrl } from '../lib/url';
 import { apiFetch } from '../lib/authFetch';
 import type { PartnerItem } from '../types';
 import { EGYPTIAN_GOVERNORATES, parseEgyptianNationalId } from '../lib/egyptianNationalId';
 import { trackEvent } from '../lib/analytics';
+import { InitiativeGoogleMap } from '../components/InitiativeGoogleMap';
 
 export const JoinPage: React.FC = () => {
   const { committees, joinQuestions, currentPath, t, navigate } = useApp();
@@ -1307,21 +1310,35 @@ export const JoinPage: React.FC = () => {
 };
 
 export const PartnersPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, navigate, settings, liveVersion } = useApp();
   const [partners, setPartners] = useState<PartnerItem[]>([]);
 
   useEffect(() => {
     fetch('/api/public/partners')
       .then((r) => r.json())
       .then((d) => setPartners(Array.isArray(d) ? d : []));
-  }, []);
+  }, [liveVersion]);
 
   return (
     <div className="bg-slate-50 min-h-screen">
       <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
-          <p className="text-xs font-semibold text-cyan-400">{t('الجهات الرسمية والداعمة', 'Official Umbrella & Partners')}</p>
-          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('شركاء المبادرة والداعمون', 'Partners & Supporters')}</h1>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-3">
+            <p className="text-xs font-semibold text-cyan-400">{t('الجهات الرسمية والداعمة', 'Official Umbrella & Partners')}</p>
+            <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('شركاء المبادرة والداعمون', 'Partners & Supporters')}</h1>
+          </div>
+          <a
+            href="/contact?type=partnership"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/contact?type=partnership');
+              }
+            }}
+            className="px-5 py-2.5 text-xs sm:text-sm font-semibold bg-blue-700 hover:bg-blue-600 text-white rounded-xl transition-colors self-start sm:self-auto"
+          >
+            {t('تقديم طلب شراكة أو تعاون', 'Submit Partnership Request')}
+          </a>
         </div>
       </section>
 
@@ -1358,18 +1375,30 @@ export const PartnersPage: React.FC = () => {
                   <p className="text-sm text-slate-600 mt-2 leading-relaxed">{t(p.description_ar, p.description_en)}</p>
                 </div>
               </div>
-              {siteUrl && (
+              <div className="flex flex-wrap items-center gap-2">
+                {siteUrl && (
+                  <a
+                    href={siteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => trackEvent('outbound_click', { label: `partner:${p.name_ar}`, url: siteUrl })}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors"
+                  >
+                    <span>{t('زيارة الموقع الرسمي', 'Official Website')}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
                 <a
-                  href={siteUrl}
+                  href={buildWhatsappShareHref(p.name_ar, '/partners', settings.site_url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => trackEvent('outbound_click', { label: `partner:${p.name_ar}`, url: siteUrl })}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors"
+                  onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'partner', item_id: String(p.id) })}
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl transition-colors"
                 >
-                  <span>{t('زيارة الموقع الرسمي', 'Official Website')}</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{t('واتساب', 'WhatsApp')}</span>
                 </a>
-              )}
+              </div>
             </div>
           );
         })}
@@ -1380,7 +1409,12 @@ export const PartnersPage: React.FC = () => {
 
 export const ContactPage: React.FC = () => {
   const { settings, t } = useApp();
-  const [form, setForm] = useState({ name: '', email: '', phone: '', subject: '', message: '' });
+  const initialType = (() => {
+    if (typeof window === 'undefined') return 'contact';
+    const q = new URLSearchParams(window.location.search).get('type') || '';
+    return ['partnership', 'cooperation', 'volunteer', 'contact'].includes(q) ? q : 'contact';
+  })();
+  const [form, setForm] = useState({ name: '', email: '', phone: '', request_type: initialType, subject: '', message: '' });
   const [sent, setSent] = useState('');
   const [err, setErr] = useState('');
 
@@ -1399,9 +1433,9 @@ export const ContactPage: React.FC = () => {
     });
     const data = await res.json();
     if (res.ok) {
-      trackEvent('generate_lead', { form_type: 'contact' });
+      trackEvent('generate_lead', { form_type: form.request_type || 'contact' });
       setSent(data.message);
-      setForm({ name: '', email: '', phone: '', subject: '', message: '' });
+      setForm({ name: '', email: '', phone: '', request_type: 'contact', subject: '', message: '' });
     } else {
       setErr(data.error || 'تعذر الإرسال');
     }
@@ -1510,6 +1544,21 @@ export const ContactPage: React.FC = () => {
           ) : (
             <form onSubmit={submit} className="space-y-4">
               {err && <p className="text-sm text-red-600">{err}</p>}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('نوع الطلب أو الرسالة *', 'Request Type *')}
+                </label>
+                <select
+                  value={form.request_type}
+                  onChange={(e) => setForm({ ...form, request_type: e.target.value })}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"
+                >
+                  <option value="contact">{t('رسالة تواصل أو استفسار عام', 'General Inquiry / Contact')}</option>
+                  <option value="partnership">{t('طلب شراكة مؤسسية', 'Institutional Partnership Request')}</option>
+                  <option value="cooperation">{t('طلب تعاون تدريبي أو مجتمعي', 'Cooperation Request')}</option>
+                  <option value="volunteer">{t('طلب تطوع أو مبادرة شبابية', 'Volunteering Inquiry')}</option>
+                </select>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <input required placeholder={t('الاسم *', 'Name *')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
                 <input required type="email" placeholder={t('البريد الإلكتروني *', 'Email *')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
@@ -1524,6 +1573,10 @@ export const ContactPage: React.FC = () => {
               </button>
             </form>
           )}
+        </div>
+
+        <div className="lg:col-span-12">
+          <InitiativeGoogleMap locationUrl={locationUrl} locationAddress={locationAddress} />
         </div>
       </div>
     </div>

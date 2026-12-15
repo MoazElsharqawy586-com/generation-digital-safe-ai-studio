@@ -32,6 +32,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
     course_id: selectedCourseId ? String(selectedCourseId) : '',
     title_ar: '',
     description_ar: '',
+    day_number: '1',
     scheduled_start: '',
     duration_minutes: '60',
     allow_trainee_mic: true,
@@ -82,13 +83,17 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
   }, [selectedCourseId]);
 
   if (loading) {
-    return <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">جارٍ تحميل قاعات البث المباشر...</div>;
+    return (
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+        جارٍ تحميل قاعات البث المباشر...
+      </div>
+    );
   }
 
-  const inputCls = 'w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-[#064E3B]';
+  const inputCls = 'w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-blue-700';
   const courses = data?.courses || [];
   const lectures = data?.lectures || [];
-  const questions = data?.questions || [];
+  const questions = (data?.questions || []).filter((q: any) => !q.is_deleted);
   const materials = data?.materials || [];
 
   return (
@@ -106,6 +111,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
             body: JSON.stringify({
               ...form,
               course_id: Number(form.course_id),
+              day_number: Number(form.day_number || 1),
               duration_minutes: Number(form.duration_minutes || 60)
             })
           });
@@ -115,36 +121,39 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
             return;
           }
           setForm((p) => ({ ...p, title_ar: '', description_ar: '', scheduled_start: '', start_immediately: false }));
-          flash('تم إنشاء المحاضرة المباشرة وإشعار المتدربين');
+          flash('تم إنشاء المحاضرة المباشرة وإشعار الأعضاء المسجلين');
           loadData();
         }}
         className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
       >
-        <h2 className="text-sm font-bold text-slate-950 flex items-center gap-2">
-          <Plus className="w-4 h-4 text-[#064E3B]" />
+        <h2 className="text-sm font-bold text-[#0a192f] flex items-center gap-2">
+          <Plus className="w-4 h-4 text-blue-700" />
           إنشاء محاضرة مباشرة جديدة
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <select required value={form.course_id} onChange={(e) => setForm({ ...form, course_id: e.target.value })} className={inputCls}>
-            <option value="">اختر الدورة...</option>
+            <option value="">اختر البرنامج / الدورة...</option>
             {courses.map((c: any) => (
               <option key={c.id} value={c.id}>{c.title_ar}</option>
             ))}
           </select>
           <input type="text" required placeholder="عنوان المحاضرة" value={form.title_ar} onChange={(e) => setForm({ ...form, title_ar: e.target.value })} className={inputCls} />
+          <input type="number" min={1} max={180} placeholder="رقم اليوم التدريبي" value={form.day_number} onChange={(e) => setForm({ ...form, day_number: e.target.value })} className={inputCls} />
           <input type="datetime-local" value={form.scheduled_start} onChange={(e) => setForm({ ...form, scheduled_start: e.target.value })} className={inputCls} />
           <input type="number" min={10} max={480} placeholder="المدة (بالدقائق)" value={form.duration_minutes} onChange={(e) => setForm({ ...form, duration_minutes: e.target.value })} className={inputCls} />
-          <label className="flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
-            <input type="checkbox" checked={form.start_immediately} onChange={(e) => setForm({ ...form, start_immediately: e.target.checked })} />
-            <span>بدء البث المباشر فور الإنشاء</span>
-          </label>
-          <label className="flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
-            <input type="checkbox" checked={form.allow_trainee_screenshare} onChange={(e) => setForm({ ...form, allow_trainee_screenshare: e.target.checked })} />
-            <span>السماح للمتدربين بمشاركة الشاشة</span>
-          </label>
+          <div className="flex flex-wrap gap-2">
+            <label className="flex-1 flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={form.start_immediately} onChange={(e) => setForm({ ...form, start_immediately: e.target.checked })} />
+              <span>بث مباشر فوري</span>
+            </label>
+            <label className="flex-1 flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={form.allow_trainee_screenshare} onChange={(e) => setForm({ ...form, allow_trainee_screenshare: e.target.checked })} />
+              <span>مشاركة الشاشة</span>
+            </label>
+          </div>
         </div>
         <textarea rows={2} placeholder="وصف المحاضرة والمحاور..." value={form.description_ar} onChange={(e) => setForm({ ...form, description_ar: e.target.value })} className={inputCls} />
-        <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#064E3B] hover:bg-[#022C22] text-white text-sm font-bold">
+        <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#0a192f] hover:bg-blue-800 text-white text-sm font-bold transition-colors">
           حفظ وجدولة المحاضرة
         </button>
       </form>
@@ -152,7 +161,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
       {/* Instructor Lectures List */}
       <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-bold text-slate-900 text-sm">قائمة محاضراتك المباشرة ({lectures.length})</h3>
+          <h3 className="font-bold text-[#0a192f] text-sm">قائمة محاضراتك المباشرة ({lectures.length})</h3>
         </div>
         {lectures.length === 0 ? (
           <p className="p-8 text-center text-xs text-slate-500">لم تقم بإنشاء محاضرات مباشرة بعد.</p>
@@ -160,9 +169,11 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
           lectures.map((l: any) => (
             <div key={l.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 space-y-1">
-                <p className="font-bold text-slate-950 text-sm">{l.title_ar}</p>
+                <p className="font-bold text-slate-950 text-sm">
+                  {l.title_ar} {l.day_number ? <span className="text-xs font-normal text-blue-700">· اليوم {l.day_number}</span> : null}
+                </p>
                 <p className="text-xs text-slate-500 font-mono-num">
-                  {l.course_title} · {fmt(l.scheduled_start)} · {l.duration_minutes} د · الحضور: {l.attendance_count || 0} · الأسئلة: {l.questions_count || 0}
+                  {l.course_title} · {fmt(l.scheduled_start)} · {l.duration_minutes} د · الحضور: {l.attendance_count || 0} · المشاركات: {l.questions_count || 0}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -174,7 +185,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
                       flash('تم بدء البث المباشر');
                       loadData();
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold inline-flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-semibold inline-flex items-center gap-1"
                   >
                     <Play className="w-3.5 h-3.5" /> بدء البث
                   </button>
@@ -195,9 +206,9 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
                 <button
                   type="button"
                   onClick={() => navigate(`/academy/room/${l.id}`)}
-                  className="px-3 py-1.5 rounded-lg bg-[#064E3B] text-white font-semibold inline-flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-lg bg-[#0a192f] text-white font-semibold inline-flex items-center gap-1"
                 >
-                  <Video className="w-3.5 h-3.5 text-amber-300" /> دخول القاعة ({l.active_participants || 0})
+                  <Video className="w-3.5 h-3.5 text-[#c89b3c]" /> دخول القاعة ({l.active_participants || 0})
                 </button>
                 <button
                   type="button"
@@ -216,30 +227,48 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
         )}
       </div>
 
-      {/* Questions from Trainees */}
+      {/* Unified Questions & Comments Archive for Instructor */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-        <h3 className="text-sm font-bold text-slate-950 flex items-center gap-2">
-          <HelpCircle className="w-4 h-4 text-amber-600" />
-          أسئلة واستفسارات المتدربين ({questions.length})
+        <h3 className="text-sm font-bold text-[#0a192f] flex items-center gap-2">
+          <HelpCircle className="w-4 h-4 text-[#c89b3c]" />
+          أسئلة وتعليقات الأعضاء والمتدربين ({questions.length})
         </h3>
         {questions.length === 0 ? (
-          <p className="text-xs text-slate-500">لا توجد أسئلة واردة من المحاضرات بعد.</p>
+          <p className="text-xs text-slate-500">لا توجد أسئلة أو تعليقات واردة من المحاضرات بعد.</p>
         ) : (
           <div className="divide-y divide-slate-100">
-            {questions.slice(0, 20).map((q: any) => (
+            {questions.slice(0, 25).map((q: any) => (
               <div key={q.id} className="py-3 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-950">{q.sender_name} · <span className="font-normal text-slate-500">{q.lecture_title}</span></span>
-                  <span className={q.is_answered ? 'text-emerald-700 font-bold' : 'text-amber-700 font-semibold'}>
-                    {q.is_answered ? 'تم الرد' : 'بانتظار الإجابة'}
+                  <span className="font-bold text-slate-950">
+                    {q.sender_name}{' '}
+                    {q.participant_identifier ? <span className="font-mono-num text-blue-700">({q.participant_identifier})</span> : null} ·{' '}
+                    <span className="font-normal text-slate-500">{q.lecture_title}</span>
                   </span>
+                  <div className="flex items-center gap-2">
+                    <span className={q.is_answered ? 'text-emerald-700 font-bold' : 'text-amber-700 font-semibold'}>
+                      {q.is_answered ? 'تم الرد' : 'بانتظار الإجابة'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/api/academy/comments/${q.id}`, { method: 'DELETE' });
+                        flash('تم إخفاء المشاركة من القاعة مع حفظ سجلها بالأرشيف');
+                        loadData();
+                      }}
+                      className="text-rose-600 hover:text-rose-700"
+                      title="حذف من القاعة"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <p className="text-slate-800">{q.body}</p>
+                <p className="text-slate-800 whitespace-pre-wrap">{q.body}</p>
                 {!q.is_answered ? (
                   <div className="flex gap-2">
                     <input
                       type="text"
-                      placeholder="اكتب الإجابة..."
+                      placeholder="اكتب الرد..."
                       value={answerDrafts[q.id] || ''}
                       onChange={(e) => setAnswerDrafts((p) => ({ ...p, [q.id]: e.target.value }))}
                       className="flex-1 px-3 py-1.5 border border-slate-200 rounded-lg"
@@ -247,22 +276,24 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
                     <button
                       type="button"
                       onClick={async () => {
+                        const ans = (answerDrafts[q.id] || '').trim();
+                        if (!ans) return;
                         await apiFetch(`/api/academy/messages/${q.id}/answer`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ answer_text: answerDrafts[q.id] || 'تمت الإجابة' })
+                          body: JSON.stringify({ answer_text: ans })
                         });
                         setAnswerDrafts((p) => ({ ...p, [q.id]: '' }));
-                        flash('تم حفظ الإجابة');
+                        flash('تم حفظ الرد وإضافته للأرشيف');
                         loadData();
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-[#064E3B] text-white font-semibold"
+                      className="px-3 py-1.5 rounded-lg bg-[#0a192f] text-white font-semibold"
                     >
                       إرسال الرد
                     </button>
                   </div>
                 ) : (
-                  <p className="text-emerald-800 bg-emerald-50 rounded-lg p-2">الرد: {q.answer_text}</p>
+                  <p className="text-[#0a192f] bg-blue-50 border border-blue-200 rounded-lg p-2">الرد: {q.answer_text}</p>
                 )}
               </div>
             ))}
@@ -272,20 +303,20 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
 
       {/* Materials Upload */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-        <h3 className="text-sm font-bold text-slate-950 flex items-center gap-2">
-          <FileText className="w-4 h-4 text-[#064E3B]" />
+        <h3 className="text-sm font-bold text-[#0a192f] flex items-center gap-2">
+          <FileText className="w-4 h-4 text-blue-700" />
           مواد ومرفقات المحاضرات ({materials.length})
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <select value={matLectureId} onChange={(e) => setMatLectureId(e.target.value)} className={inputCls}>
-            <option value="">لكل الدورة المختارة</option>
+            <option value="">لكل البرنامج المختار</option>
             {lectures.map((l: any) => (
               <option key={l.id} value={l.id}>{l.title_ar}</option>
             ))}
           </select>
           <input type="text" placeholder="عنوان المادة أو الملف" value={matTitle} onChange={(e) => setMatTitle(e.target.value)} className={inputCls} />
-          <label className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#064E3B] text-white text-xs font-bold cursor-pointer">
-            <Upload className="w-4 h-4 text-amber-300" />
+          <label className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#0a192f] text-white text-xs font-bold cursor-pointer">
+            <Upload className="w-4 h-4 text-[#c89b3c]" />
             <span>{uploading ? 'جارٍ الرفع...' : 'رفع مرفق PDF / عرض'}</span>
             <input
               type="file"
@@ -335,7 +366,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
               <div key={m.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-800">{m.title_ar} {m.lecture_title ? `· ${m.lecture_title}` : ''}</span>
                 <div className="flex items-center gap-3">
-                  <a href={m.file_url} target="_blank" rel="noreferrer" className="text-[#064E3B] font-bold inline-flex items-center gap-1">
+                  <a href={m.file_url} target="_blank" rel="noreferrer" className="text-blue-700 font-bold inline-flex items-center gap-1">
                     <Download className="w-3.5 h-3.5" /> تحميل
                   </a>
                   <button
@@ -376,7 +407,7 @@ export const InstructorLiveSection: React.FC<{ selectedCourseId?: number }> = ({
                       <p className="font-bold text-slate-900">{r.participant_name}</p>
                       <p className="text-slate-500 font-mono-num">{r.participant_identifier} · دخول: {fmt(r.joined_at)} · مدة: {Math.max(1, Math.round(Number(r.duration_seconds || 0) / 60))} د</p>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
+                    <span className="inline-flex items-center gap-1 text-blue-700 font-bold">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {r.attendance_status === 'present' ? 'حاضر' : r.attendance_status === 'partial' ? 'جزئي' : r.attendance_status}
                     </span>

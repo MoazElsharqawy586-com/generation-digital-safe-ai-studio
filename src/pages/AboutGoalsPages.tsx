@@ -125,9 +125,18 @@ export const AboutPage: React.FC = () => {
         <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
           <div className="flex items-center justify-between gap-4">
             <h2 className="text-2xl font-bold text-slate-950 font-display">{t('الأهداف الاستراتيجية', 'Strategic Goals')}</h2>
-            <button type="button" onClick={() => navigate('/goals')} className="text-sm font-semibold text-blue-700 hover:underline">
+            <a
+              href="/goals"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/goals');
+                }
+              }}
+              className="text-sm font-semibold text-blue-700 hover:underline"
+            >
               {t('عرض التفاصيل', 'View details')}
-            </button>
+            </a>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {goals.map((g, i) => (
@@ -162,9 +171,18 @@ export const AboutPage: React.FC = () => {
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
-                      <button type="button" onClick={() => navigate('/partners')} className="text-xs text-slate-600 hover:text-blue-700 hover:underline">
+                      <a
+                        href="/partners"
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            navigate('/partners');
+                          }
+                        }}
+                        className="text-xs text-slate-600 hover:text-blue-700 hover:underline"
+                      >
                         {t('صفحة الشركاء', 'Partners page')}
-                      </button>
+                      </a>
                     </div>
                   </div>
                 </div>
@@ -219,14 +237,19 @@ export const GoalsPage: React.FC = () => {
             <h3 className="text-lg font-bold text-slate-950 font-display">{t('هل تشاركنا نفس الرؤية؟', 'Share our vision?')}</h3>
             <p className="text-sm text-slate-600">{t('انضم إلى فرق العمل التطوعية في المبادرة وساهم في تحقيق هذه الأهداف.', 'Join our volunteer teams and help achieve these goals.')}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/join')}
+          <a
+            href="/join"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/join');
+              }
+            }}
             className="px-6 py-3 text-sm font-semibold text-white rounded-xl shrink-0"
             style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
           >
             {t('انضم إلى المبادرة', 'Join Initiative')}
-          </button>
+          </a>
         </div>
       </div>
     </div>

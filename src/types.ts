@@ -349,3 +349,52 @@ export interface SiteStats {
   certifiedTrainersCount?: number;
   traineesCount?: number;
 }
+
+export type SiteUpdateType =
+  | 'news'
+  | 'partner'
+  | 'event'
+  | 'training'
+  | 'announcement'
+  | 'achievement'
+  | 'committee'
+  | 'library'
+  | 'volunteering';
+
+export interface SiteUpdateItem {
+  id: number;
+  source_key: string;
+  update_type: SiteUpdateType;
+  badge_ar: string;
+  title_ar: string;
+  title_en: string;
+  summary_ar: string;
+  summary_en: string;
+  image_url: string;
+  target_url: string;
+  is_published: number;
+  published_at: string;
+  created_at?: string;
+}
+
+export interface AdminNotificationItem {
+  id: number;
+  target_role: string;
+  title: string;
+  body: string;
+  ref_type: string;
+  ref_id: string;
+  link_tab?: string;
+  link_url?: string;
+  is_read: number;
+  created_at: string;
+}
+
+export interface WhatsappStatusInfo {
+  configured: boolean;
+  hasToken: boolean;
+  hasPhoneNumberId: boolean;
+  apiVersion: string;
+  phoneNumberIdMasked?: string;
+}
+

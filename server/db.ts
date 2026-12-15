@@ -363,6 +363,47 @@ export function initDatabase() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS site_updates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_key TEXT NOT NULL UNIQUE,
+      update_type TEXT NOT NULL DEFAULT 'announcement',
+      badge_ar TEXT DEFAULT '',
+      title_ar TEXT NOT NULL,
+      title_en TEXT DEFAULT '',
+      summary_ar TEXT DEFAULT '',
+      summary_en TEXT DEFAULT '',
+      image_url TEXT DEFAULT '',
+      target_url TEXT NOT NULL DEFAULT '/',
+      is_published INTEGER NOT NULL DEFAULT 1,
+      published_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS whatsapp_subscribers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL UNIQUE,
+      consent_given INTEGER NOT NULL DEFAULT 1,
+      consent_source TEXT DEFAULT 'website_widget',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      unsubscribed_at TEXT DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS whatsapp_dispatch_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      update_id INTEGER,
+      target_count INTEGER NOT NULL DEFAULT 0,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'unconfigured',
+      error_message TEXT DEFAULT '',
+      actor_email TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (update_id) REFERENCES site_updates(id) ON DELETE SET NULL
+    );
+
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -698,6 +739,12 @@ function ensureSchemaMigrations() {
   ensureColumn('members', 'pending_avatar_url', "TEXT DEFAULT ''");
   ensureColumn('members', 'avatar_approval_status', "TEXT DEFAULT 'approved'");
   ensureColumn('members', 'avatar_review_notes', "TEXT DEFAULT ''");
+  ensureColumn('notifications', 'link_tab', "TEXT DEFAULT ''");
+  ensureColumn('notifications', 'link_url', "TEXT DEFAULT ''");
+  ensureColumn('notifications', 'dedup_key', "TEXT DEFAULT ''");
+  ensureColumn('contact_messages', 'request_type', "TEXT DEFAULT 'contact'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_dedup ON notifications(dedup_key)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_site_updates_pub ON site_updates(is_published, published_at DESC)');
   ensureColumn('members', 'avatar_reviewed_by', "TEXT DEFAULT ''");
   ensureColumn('members', 'avatar_reviewed_at', "TEXT DEFAULT ''");
   ensureColumn('members', 'is_certified_trainer', 'INTEGER NOT NULL DEFAULT 0');
@@ -772,12 +819,67 @@ function migrateLogosAndDefaults() {
   insertIfMissing.run('linkedin_url', '');
   insertIfMissing.run('location_url', 'https://maps.app.goo.gl/7YnZ5SLon7hEydpo8');
   insertIfMissing.run('location_address', '');
+  insertIfMissing.run('volunteering_open', '1');
+  insertIfMissing.run('join_open', '1');
 
   // Ensure site_url never points to temporary preview URLs and remove leftover QA test news
   db.prepare(
     "UPDATE settings SET value = 'https://generation-digital-safe.ai.studio' WHERE key = 'site_url' AND (value = '' OR value LIKE '%ais-dev-%' OR value LIKE '%ais-pre-%')"
   ).run();
   db.prepare("DELETE FROM news WHERE slug = 'qa-share-search-news-0135'").run();
+
+  // Safe one-time backup + idempotent backfill for live site_updates feed from existing real data
+  const liveUpdatesMigrationFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_live_updates_v1'").get();
+  if (!liveUpdatesMigrationFlag) {
+    try {
+      createVerifiedBackupSnapshot('pre_live_updates_v1');
+    } catch (backupErr) {
+      console.warn('Pre-migration backup notice:', backupErr);
+    }
+
+    const upsertUpdate = db.prepare(
+      `INSERT INTO site_updates (source_key, update_type, badge_ar, title_ar, title_en, summary_ar, summary_en, image_url, target_url, is_published, published_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+       ON CONFLICT(source_key) DO NOTHING`
+    );
+
+    const existingNews = db.prepare("SELECT id, slug, title_ar, title_en, excerpt_ar, excerpt_en, cover_image, category, published_at FROM news WHERE status = 'published' ORDER BY published_at DESC LIMIT 12").all() as any[];
+    for (const n of existingNews) {
+      upsertUpdate.run(`news:${n.id}`, 'news', n.category || 'خبر جديد', n.title_ar, n.title_en || '', n.excerpt_ar || '', n.excerpt_en || '', n.cover_image || '', `/news/${encodeURIComponent(n.slug)}`, n.published_at || new Date().toISOString());
+    }
+
+    const existingEvents = db.prepare('SELECT id, title_ar, title_en, description_ar, description_en, cover_image, event_date, created_at FROM events ORDER BY event_date DESC LIMIT 8').all() as any[];
+    for (const e of existingEvents) {
+      upsertUpdate.run(`event:${e.id}`, 'event', 'فعالية', e.title_ar, e.title_en || '', (e.description_ar || '').slice(0, 220), (e.description_en || '').slice(0, 220), e.cover_image || '', `/events/${e.id}`, e.created_at || e.event_date || new Date().toISOString());
+    }
+
+    const existingTrainings = db.prepare('SELECT id, title_ar, title_en, summary_ar, description_ar, description_en, cover_image, created_at FROM trainings WHERE COALESCE(is_archived, 0) = 0 AND COALESCE(is_published, 1) = 1 ORDER BY id DESC LIMIT 8').all() as any[];
+    for (const tr of existingTrainings) {
+      upsertUpdate.run(`training:${tr.id}`, 'training', 'دورة تدريبية', tr.title_ar, tr.title_en || '', (tr.summary_ar || tr.description_ar || '').slice(0, 220), (tr.description_en || '').slice(0, 220), tr.cover_image || '', `/courses/${tr.id}`, tr.created_at || new Date().toISOString());
+    }
+
+    const existingPartners = db.prepare('SELECT id, name_ar, name_en, description_ar, description_en, logo_url, created_at FROM partners WHERE is_visible = 1 ORDER BY id DESC LIMIT 6').all() as any[];
+    for (const p of existingPartners) {
+      upsertUpdate.run(`partner:${p.id}`, 'partner', 'شراكة جديدة', p.name_ar, p.name_en || '', (p.description_ar || '').slice(0, 220), (p.description_en || '').slice(0, 220), p.logo_url || '', '/partners', p.created_at || new Date().toISOString());
+    }
+
+    const existingProjects = db.prepare('SELECT id, title_ar, title_en, description_ar, description_en, cover_image, created_at FROM projects ORDER BY id DESC LIMIT 6').all() as any[];
+    for (const pr of existingProjects) {
+      upsertUpdate.run(`project:${pr.id}`, 'achievement', 'إنجاز ومشروع', pr.title_ar, pr.title_en || '', (pr.description_ar || '').slice(0, 220), (pr.description_en || '').slice(0, 220), pr.cover_image || '', '/projects', pr.created_at || new Date().toISOString());
+    }
+
+    const existingLibrary = db.prepare('SELECT id, title_ar, title_en, description_ar, description_en, cover_image, created_at FROM digital_library WHERE is_published = 1 ORDER BY id DESC LIMIT 6').all() as any[];
+    for (const lib of existingLibrary) {
+      upsertUpdate.run(`library:${lib.id}`, 'library', 'المكتبة الرقمية', lib.title_ar, lib.title_en || '', (lib.description_ar || '').slice(0, 220), (lib.description_en || '').slice(0, 220), lib.cover_image || '', '/library', lib.created_at || new Date().toISOString());
+    }
+
+    const existingComs = db.prepare('SELECT id, slug, name_ar, name_en, description_ar, description_en, logo_url, created_at FROM committees WHERE is_active = 1 ORDER BY id DESC LIMIT 4').all() as any[];
+    for (const c of existingComs) {
+      upsertUpdate.run(`committee:${c.id}`, 'committee', 'لجنة متخصصة', c.name_ar, c.name_en || '', (c.description_ar || '').slice(0, 220), (c.description_en || '').slice(0, 220), c.logo_url || '', `/committees/${encodeURIComponent(c.slug)}`, c.created_at || new Date().toISOString());
+    }
+
+    db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('migration_live_updates_v1', '1', datetime('now'))").run();
+  }
 
   // Upgrade default favicon_url from raw JPG to 192x192 PNG for Google Search Site Icon compliance
   db.prepare("UPDATE settings SET value = '/icons/logo-192.png' WHERE key = 'favicon_url' AND value = ?").run(OFFICIAL_SDG_LOGO);

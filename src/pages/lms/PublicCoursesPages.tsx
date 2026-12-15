@@ -11,6 +11,7 @@ import {
   GraduationCap,
   MapPin,
   Search,
+  Share2,
   ShieldCheck,
   Upload,
   Users
@@ -19,7 +20,9 @@ import { useApp } from '../../context/AppContext';
 import { SafeImage } from '../../components/SafeImage';
 import { CourseCoverVisual } from '../../components/CourseCoverVisual';
 import { CertificateView } from '../../components/CertificateView';
-import { trackEvent } from '../../lib/analytics';
+import { buildWhatsappShareHref } from '../../components/LiveUpdatesWidget';
+import { apiFetch } from '../../lib/authFetch';
+import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../../lib/analytics';
 
 const TRACK_LABELS: Record<string, string> = {
   cybersecurity: 'الأمن السيبراني',
@@ -34,7 +37,7 @@ const TRACK_LABELS: Record<string, string> = {
 };
 
 export const PublicTrainingCatalogPage: React.FC = () => {
-  const { t, lang, navigate, liveVersion } = useApp();
+  const { t, lang, navigate, liveVersion, settings } = useApp();
   const [courses, setCourses] = useState<any[]>([]);
   const [track, setTrack] = useState('all');
   const [mode, setMode] = useState('all');
@@ -50,8 +53,8 @@ export const PublicTrainingCatalogPage: React.FC = () => {
     if (mode !== 'all') params.set('mode', mode);
     if (q.trim()) params.set('q', q.trim());
     fetch(`/api/lms/public/courses?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => setCourses(Array.isArray(d) ? d : []))
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setCourses(Array.isArray(d) ? d : Array.isArray(d?.items) ? d.items : []))
       .finally(() => setLoading(false));
   }, [track, mode, q, liveVersion]);
 
@@ -74,20 +77,30 @@ export const PublicTrainingCatalogPage: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('/registration-status')}
+            <a
+              href="/registration-status"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/registration-status');
+                }
+              }}
               className="px-4 py-2.5 text-xs sm:text-sm font-medium border border-slate-700 hover:border-cyan-400 text-slate-200 rounded-xl transition-colors"
             >
               {t('متابعة حالة طلب تدريب', 'Track Application')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/student-portal')}
+            </a>
+            <a
+              href="/student-portal"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/student-portal');
+                }
+              }}
               className="px-5 py-2.5 text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors"
             >
               {t('بوابة المتدرب LMS', 'Trainee Portal')}
-            </button>
+            </a>
           </div>
         </div>
       </section>
@@ -173,26 +186,48 @@ export const PublicTrainingCatalogPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <div className="px-5 py-4 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/courses/${c.id}`)}
+                <div className="px-5 py-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <a
+                    href={`/courses/${c.id}`}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate(`/courses/${c.id}`);
+                      }
+                    }}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
                   >
                     <span>{t('المنهج والتفاصيل', 'Course Details')}</span>
                     <ArrowIcon className="w-3.5 h-3.5" />
-                  </button>
-                  {c.registration_status === 'open' ? (
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/courses/${c.id}/register`)}
-                      className="px-4 py-2 text-xs font-semibold bg-[#0a192f] hover:bg-blue-800 text-white rounded-xl transition-colors"
+                  </a>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={buildWhatsappShareHref(c.title_ar, `/courses/${c.id}`, settings.site_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'training', item_id: String(c.id) })}
+                      className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl"
                     >
-                      {t('التسجيل في الدورة', 'Register Now')}
-                    </button>
-                  ) : (
-                    <span className="text-xs text-slate-400 font-semibold">{t('التسجيل مغلق', 'Closed')}</span>
-                  )}
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>{t('واتساب', 'WhatsApp')}</span>
+                    </a>
+                    {c.registration_status === 'open' ? (
+                      <a
+                        href={`/courses/${c.id}/register`}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            navigate(`/courses/${c.id}/register`);
+                          }
+                        }}
+                        className="px-4 py-2 text-xs font-semibold bg-[#0a192f] hover:bg-blue-800 text-white rounded-xl transition-colors"
+                      >
+                        {t('التسجيل في الدورة', 'Register Now')}
+                      </a>
+                    ) : (
+                      <span className="text-xs text-slate-400 font-semibold">{t('التسجيل مغلق', 'Closed')}</span>
+                    )}
+                  </div>
                 </div>
               </article>
             ))}
@@ -204,7 +239,7 @@ export const PublicTrainingCatalogPage: React.FC = () => {
 };
 
 export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseId }) => {
-  const { t, navigate, liveVersion } = useApp();
+  const { t, navigate, liveVersion, settings } = useApp();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -212,9 +247,49 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
     setLoading(true);
     fetch(`/api/lms/public/courses/${courseId}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setData(d))
+      .then((d) => {
+        setData(d);
+        if (d?.course) {
+          const course = d.course;
+          const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+          const pageTitle = `${course.title_ar} | ${siteTitle}`;
+          const pageDesc = (course.summary_ar || course.description_ar || settings.seo_description || course.title_ar).replace(/\s+/g, ' ').trim().slice(0, 165);
+          const rawSiteUrl = (settings.site_url || '').trim().replace(/\/+$/, '');
+          const isInternal = /(localhost|127\.0\.0\.1|ais-dev-|ais-pre-)/i.test(rawSiteUrl);
+          const canonicalOrigin = rawSiteUrl && !isInternal ? rawSiteUrl : OFFICIAL_SITE_ORIGIN;
+          const canonicalUrl = `${canonicalOrigin}/courses/${course.id}`;
+          document.title = pageTitle;
+          const canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+          if (canonicalEl) canonicalEl.href = canonicalUrl;
+          const rawImg = course.cover_image || settings.og_image_url || settings.logo_url || '';
+          const fullImg = rawImg ? (rawImg.startsWith('http') ? rawImg : `${canonicalOrigin}${rawImg.startsWith('/') ? rawImg : `/${rawImg}`}`) : '';
+          const updateMeta = (attr: 'name' | 'property', key: string, content: string) => {
+            if (!content) return;
+            let el = document.querySelector(`meta[${attr}="${key}"]`);
+            if (!el) {
+              el = document.createElement('meta');
+              el.setAttribute(attr, key);
+              document.head.appendChild(el);
+            }
+            el.setAttribute('content', content);
+          };
+          updateMeta('name', 'description', pageDesc);
+          updateMeta('name', 'robots', 'index, follow');
+          updateMeta('property', 'og:title', pageTitle);
+          updateMeta('property', 'og:description', pageDesc);
+          updateMeta('property', 'og:url', canonicalUrl);
+          updateMeta('name', 'twitter:title', pageTitle);
+          updateMeta('name', 'twitter:description', pageDesc);
+          if (fullImg) {
+            updateMeta('property', 'og:image', fullImg);
+            updateMeta('property', 'og:image:secure_url', fullImg);
+            updateMeta('name', 'twitter:image', fullImg);
+          }
+          trackPageView(`/courses/${course.id}`, pageTitle);
+        }
+      })
       .finally(() => setLoading(false));
-  }, [courseId, liveVersion]);
+  }, [courseId, liveVersion, settings]);
 
   if (loading) {
     return <div className="max-w-5xl mx-auto px-4 py-20 text-center text-slate-500">{t('جارٍ تحميل تفاصيل الدورة...', 'Loading course...')}</div>;
@@ -223,50 +298,106 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
         <p className="text-slate-600">{t('الدورة غير موجودة أو غير منشورة حاليًا', 'Course not found')}</p>
-        <button type="button" onClick={() => navigate('/courses')} className="px-4 py-2 bg-blue-700 text-white rounded-xl text-sm">
+        <a
+          href="/courses"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              navigate('/courses');
+            }
+          }}
+          className="inline-block px-4 py-2 bg-blue-700 text-white rounded-xl text-sm"
+        >
           {t('العودة إلى دليل الدورات', 'Back to Courses')}
-        </button>
+        </a>
       </div>
     );
   }
 
   const c = data.course;
-  const syllabus: any[] = data.syllabus || [];
-  const instructors: any[] = data.instructors || [];
+  const syllabus: any[] = data.modules || data.syllabus || [];
+  const days: any[] = data.days || [];
+  const lectures: any[] = data.lectures || [];
+  const instructors: any[] = data.instructors || (data.instructor ? [data.instructor] : []);
 
   return (
     <div className="bg-slate-50 min-h-screen">
       <section className="bg-[#0a192f] text-white py-12 border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-8 space-y-4">
-            <button type="button" onClick={() => navigate('/courses')} className="text-xs text-cyan-300 hover:underline">
-              {t('← العودة إلى الدورات التدريبية', '← Back to Training Catalog')}
-            </button>
+            <a
+              href="/courses"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/courses');
+                }
+              }}
+              className="inline-block text-xs text-cyan-300 hover:underline"
+            >
+              {t('← العودة إلى الدورات والبرامج التدريبية', '← Back to Training Catalog')}
+            </a>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#e6c473] font-bold">
+              <span>{data.program_type_label || c.program_type_label || 'برنامج تدريبي'}</span>
+              {c.days_count ? <span>· {c.days_count} أيام تدريبية</span> : null}
+            </div>
             <h1 className="text-2xl sm:text-4xl font-bold font-display">{t(c.title_ar, c.title_en)}</h1>
             <p className="text-slate-300 text-sm sm:text-base leading-relaxed">{c.summary_ar || c.description_ar}</p>
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300 pt-1">
               <span className="inline-flex items-center gap-1 font-mono-num"><Clock className="w-4 h-4 text-cyan-400" /> {c.hours} {t('ساعة تدريبية', 'hours')}</span>
-              {c.start_date && <span className="inline-flex items-center gap-1 font-mono-num"><Calendar className="w-4 h-4 text-cyan-400" /> {c.start_date}</span>}
+              {c.start_date && <span className="inline-flex items-center gap-1 font-mono-num"><Calendar className="w-4 h-4 text-cyan-400" /> {c.start_date}{c.end_date ? ` → ${c.end_date}` : ''}</span>}
               <span className="inline-flex items-center gap-1"><Users className="w-4 h-4 text-cyan-400" /> {c.seats_taken} / {c.seats_total} {t('مقعد', 'seats')}</span>
               {c.location && <span className="inline-flex items-center gap-1"><MapPin className="w-4 h-4 text-rose-400" /> {c.location}</span>}
             </div>
             <div className="flex flex-wrap gap-3 pt-2">
               {c.registration_status === 'open' && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/courses/${c.id}/register`)}
+                <a
+                  href={`/courses/${c.id}/register`}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate(`/courses/${c.id}/register`);
+                    }
+                  }}
                   className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold rounded-xl transition-colors"
                 >
-                  {t('قدّم للتسجيل في الدورة الآن', 'Apply for This Course')}
-                </button>
+                  {t('التسجيل في البرنامج (للأعضاء)', 'Apply for Program')}
+                </a>
               )}
-              <button
-                type="button"
-                onClick={() => navigate('/student-portal')}
+              <a
+                href="/member/academy"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate('/member/academy');
+                  }
+                }}
+                className="px-5 py-3 border border-slate-600 hover:border-cyan-400 text-slate-100 text-sm font-medium rounded-xl transition-colors"
+              >
+                {t('أكاديميتي ببوابة العضو', 'Member My Academy')}
+              </a>
+              <a
+                href="/student-portal"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate('/student-portal');
+                  }
+                }}
                 className="px-5 py-3 border border-slate-600 hover:border-cyan-400 text-slate-100 text-sm font-medium rounded-xl transition-colors"
               >
                 {t('دخول المتدربين المسجلين', 'Enrolled Trainee Login')}
-              </button>
+              </a>
+              <a
+                href={buildWhatsappShareHref(c.title_ar, `/courses/${c.id}`, settings.site_url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'training', item_id: String(c.id) })}
+                className="inline-flex items-center gap-1.5 px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl transition-colors"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>{t('مشاركة واتساب', 'WhatsApp Share')}</span>
+              </a>
             </div>
           </div>
           <div className="lg:col-span-4 rounded-2xl overflow-hidden border border-slate-700 bg-slate-900">
@@ -326,6 +457,46 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
               </div>
             )}
           </div>
+
+          {(days.length > 0 || lectures.length > 0) && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+              <h2 className="text-lg font-bold text-slate-950 font-display">الجدول الزمني والأيام والمحاضرات المباشرة</h2>
+              {days.length > 0 && (
+                <div className="space-y-2">
+                  {days.map((d) => (
+                    <div key={d.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-[#0a192f]">اليوم {d.day_number}: {d.title_ar}</span>
+                        {d.description_ar && <p className="text-slate-600 mt-0.5">{d.description_ar}</p>}
+                      </div>
+                      {d.day_date && <span className="font-mono-num text-slate-500">{d.day_date}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {lectures.length > 0 && (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                  {lectures.map((lec) => (
+                    <div key={lec.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <p className="font-bold text-slate-900">{lec.title_ar}</p>
+                        <p className="text-slate-500 font-mono-num">
+                          {lec.day_number ? `اليوم ${lec.day_number} · ` : ''}{lec.instructor_name} · {lec.scheduled_start ? String(lec.scheduled_start).replace('T', ' ').slice(0, 16) : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/academy/room/${lec.id}`)}
+                        className="px-3 py-1.5 rounded-lg bg-[#0a192f] text-white font-semibold"
+                      >
+                        دخول القاعة
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <aside className="lg:col-span-4 space-y-5">
@@ -367,7 +538,7 @@ export const PublicCourseDetailPage: React.FC<{ courseId: number }> = ({ courseI
 };
 
 export const PublicCourseRegisterPage: React.FC<{ courseId: number }> = ({ courseId }) => {
-  const { t, navigate } = useApp();
+  const { t, navigate, user } = useApp();
   const [courseData, setCourseData] = useState<any>(null);
   const [form, setForm] = useState({
     full_name: '',
@@ -386,6 +557,7 @@ export const PublicCourseRegisterPage: React.FC<{ courseId: number }> = ({ cours
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [err, setErr] = useState('');
+  const [requiresMembershipErr, setRequiresMembershipErr] = useState(false);
   const [uploadingKey, setUploadingKey] = useState('');
 
   useEffect(() => {
@@ -393,6 +565,16 @@ export const PublicCourseRegisterPage: React.FC<{ courseId: number }> = ({ cours
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setCourseData(d));
   }, [courseId]);
+
+  useEffect(() => {
+    if (user) {
+      setForm((p) => ({
+        ...p,
+        full_name: p.full_name || user.name || '',
+        email: p.email || user.email || ''
+      }));
+    }
+  }, [user]);
 
   const uploadFieldFile = async (file: File, key: string) => {
     setUploadingKey(key);
@@ -413,14 +595,18 @@ export const PublicCourseRegisterPage: React.FC<{ courseId: number }> = ({ cours
     e.preventDefault();
     setSubmitting(true);
     setErr('');
+    setRequiresMembershipErr(false);
     try {
-      const res = await fetch(`/api/lms/public/courses/${courseId}/register`, {
+      const res = await apiFetch(`/api/lms/public/courses/${courseId}/apply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, custom_answers: customAnswers })
       });
       const d = await res.json();
       if (!res.ok) {
+        if (d.requiresActiveMembership || res.status === 403) {
+          setRequiresMembershipErr(true);
+        }
         setErr(d.error || 'تعذر إرسال طلب التسجيل');
       } else {
         trackEvent('training_enroll', { training_id: courseId });
@@ -475,7 +661,21 @@ export const PublicCourseRegisterPage: React.FC<{ courseId: number }> = ({ cours
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 text-sm">
-              {err && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-semibold text-xs">{err}</div>}
+              {err && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl font-semibold text-xs space-y-2">
+                  <p>{err}</p>
+                  {requiresMembershipErr && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button type="button" onClick={() => navigate('/login')} className="px-3 py-1.5 rounded-lg bg-[#0a192f] text-white">
+                        تسجيل الدخول بحساب العضو
+                      </button>
+                      <button type="button" onClick={() => navigate('/join')} className="px-3 py-1.5 rounded-lg bg-blue-700 text-white">
+                        طلب عضوية بالمبادرة
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>

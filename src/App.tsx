@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { FloatingSocialStack } from './components/FloatingSocialStack';
+import { LiveUpdatesWidget } from './components/LiveUpdatesWidget';
 import { HomePage } from './pages/HomePage';
 import { AboutPage, GoalsPage } from './pages/AboutGoalsPages';
 import { CommitteesPage, LeadershipPage, OrgStructurePage } from './pages/LeadershipCommitteesPages';
@@ -32,9 +33,55 @@ import { InstructorPortalPage } from './pages/lms/InstructorPortalPage';
 import { StudentAcademyPage } from './pages/academy/StudentAcademyPage';
 import { LiveLectureRoomPage } from './pages/academy/LiveLectureRoomPage';
 
+const NotFoundView: React.FC = () => {
+  const { t, navigate } = useApp();
+  return (
+    <section className="max-w-3xl mx-auto px-4 py-20 text-center space-y-5">
+      <p className="text-5xl font-extrabold text-slate-900 font-mono-num">404</p>
+      <h1 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
+        {t('الصفحة غير موجودة', 'Page Not Found')}
+      </h1>
+      <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto">
+        {t(
+          'عذرًا، الرابط الذي تحاول الوصول إليه غير متاح أو تم نقله. يمكنك العودة إلى الصفحة الرئيسية أو استكشاف أقسام المبادرة.',
+          'Sorry, the page you are looking for does not exist or has moved. You can return to the homepage or browse our sections.'
+        )}
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+        <a
+          href="/"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              navigate('/');
+            }
+          }}
+          className="px-5 py-2.5 rounded-xl bg-[#0a192f] text-white text-sm font-semibold hover:bg-slate-800 transition-colors"
+        >
+          {t('العودة إلى الرئيسية', 'Back to Homepage')}
+        </a>
+        <a
+          href="/courses"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              navigate('/courses');
+            }
+          }}
+          className="px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-50 transition-colors"
+        >
+          {t('أكاديمية التدريب', 'Training Academy')}
+        </a>
+      </div>
+    </section>
+  );
+};
+
 const RouterView: React.FC = () => {
   const { currentPath } = useApp();
-  const path = currentPath.replace(/\/+$/, '') || '/';
+  const collapsed = currentPath.replace(/\/{2,}/g, '/');
+  const rawPath = collapsed === '/' ? '/' : collapsed.replace(/\/+$/, '') || '/';
+  const path = rawPath === '/index.html' || rawPath === '/index.htm' ? '/' : rawPath;
 
   if (path === '/admin' || path === '/dashboard' || path.startsWith('/admin/')) {
     return <AdminDashboard />;
@@ -67,7 +114,7 @@ const RouterView: React.FC = () => {
     return <StudentDashboardHome />;
   }
 
-  let content: React.ReactNode = <HomePage />;
+  let content: React.ReactNode = <NotFoundView />;
 
   if (path === '/') content = <HomePage />;
   else if (path === '/about') content = <AboutPage />;
@@ -98,6 +145,7 @@ const RouterView: React.FC = () => {
   else if (path === '/contact') content = <ContactPage />;
   else if (path === '/verify') content = <VerifyPage />;
   else if (path === '/member') content = <MemberPortalPage initialTab="card" />;
+  else if (path === '/member/academy') content = <MemberPortalPage initialTab="academy" />;
   else if (path === '/my-certificates') content = <MemberPortalPage initialTab="certificates" />;
   else if (path === '/login') content = <LoginPage />;
 
@@ -107,13 +155,38 @@ const RouterView: React.FC = () => {
       <main className="flex-1">{content}</main>
       <Footer />
       <FloatingSocialStack />
+      <LiveUpdatesWidget />
     </div>
   );
 };
 
 export default function App() {
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
   return (
     <AppProvider>
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
       <RouterView />
     </AppProvider>
   );

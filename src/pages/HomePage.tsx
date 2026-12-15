@@ -3,10 +3,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Bell,
   BookOpen,
   Building2,
   Calendar,
   Camera,
+  CheckCircle2,
   ClipboardCheck,
   Compass,
   Cpu,
@@ -19,9 +21,11 @@ import {
   Lock,
   MapPin,
   Megaphone,
+  MessageCircle,
   Palette,
   PenTool,
   Presentation,
+  Share2,
   ShieldCheck,
   Target,
   Users,
@@ -30,9 +34,10 @@ import {
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
 import { PartnerMarquee } from '../components/PartnerMarquee';
+import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
 import { normalizeExternalUrl } from '../lib/url';
 import { trackEvent } from '../lib/analytics';
-import type { EventItem, GalleryItem, NewsItem, ProjectItem, TrainingItem } from '../types';
+import type { EventItem, GalleryItem, NewsItem, ProjectItem, SiteUpdateItem, TrainingItem } from '../types';
 
 function renderHomeCommitteeIcon(iconKey?: string) {
   switch (iconKey) {
@@ -68,22 +73,65 @@ function renderHomeCommitteeIcon(iconKey?: string) {
 }
 
 export const HomePage: React.FC = () => {
-  const { t, lang, navigate, settings, stats, committees } = useApp();
+  const { t, lang, navigate, settings, stats, committees, liveVersion } = useApp();
   const [homeData, setHomeData] = useState<{
     news: NewsItem[];
     events: EventItem[];
     trainings: TrainingItem[];
     projects: ProjectItem[];
     gallery: GalleryItem[];
-  }>({ news: [], events: [], trainings: [], projects: [], gallery: [] });
+    updates: SiteUpdateItem[];
+  }>({ news: [], events: [], trainings: [], projects: [], gallery: [], updates: [] });
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
+  const [waModalOpen, setWaModalOpen] = useState(false);
+  const [waForm, setWaForm] = useState({ full_name: '', phone: '', consent_given: false });
+  const [waResult, setWaResult] = useState<{ ok?: boolean; msg?: string } | null>(null);
+  const [waSubmitting, setWaSubmitting] = useState(false);
 
   useEffect(() => {
     fetch('/api/public/home')
       .then((r) => r.json())
-      .then((d) => setHomeData(d))
+      .then((d) =>
+        setHomeData({
+          news: Array.isArray(d?.news) ? d.news : [],
+          events: Array.isArray(d?.events) ? d.events : [],
+          trainings: Array.isArray(d?.trainings) ? d.trainings : [],
+          projects: Array.isArray(d?.projects) ? d.projects : [],
+          gallery: Array.isArray(d?.gallery) ? d.gallery : [],
+          updates: Array.isArray(d?.updates) ? d.updates : []
+        })
+      )
       .catch(() => {});
-  }, []);
+  }, [liveVersion]);
+
+  const handleWhatsappSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWaSubmitting(true);
+    setWaResult(null);
+    try {
+      const res = await fetch('/api/public/whatsapp/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          full_name: waForm.full_name,
+          phone: waForm.phone,
+          consent_given: waForm.consent_given,
+          consent_source: 'homepage_updates_section'
+        })
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setWaResult({ ok: false, msg: d.error || t('تعذر إتمام الاشتراك', 'Subscription failed') });
+      } else {
+        setWaResult({ ok: true, msg: d.message });
+        setWaForm({ full_name: '', phone: '', consent_given: false });
+      }
+    } catch {
+      setWaResult({ ok: false, msg: t('تعذر الاتصال بالخادم', 'Network error') });
+    } finally {
+      setWaSubmitting(false);
+    }
+  };
 
   const ArrowIcon = lang === 'ar' ? ArrowLeft : ArrowRight;
 
@@ -208,38 +256,47 @@ export const HomePage: React.FC = () => {
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackEvent('join_cta', { placement: 'hero' });
-                    navigate('/join');
+                <a
+                  href="/join"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      trackEvent('join_cta', { placement: 'hero' });
+                      navigate('/join');
+                    }
                   }}
                   className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white rounded-xl transition-colors whitespace-nowrap"
                   style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
                 >
                   <span>{t('انضم إلى المبادرة الآن', 'Join the Initiative')}</span>
                   <ArrowIcon className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackEvent('courses_cta', { placement: 'hero' });
-                    navigate('/courses');
+                </a>
+                <a
+                  href="/courses"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      trackEvent('courses_cta', { placement: 'hero' });
+                      navigate('/courses');
+                    }
                   }}
                   className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-slate-100 border border-slate-700 hover:border-sky-400 rounded-xl transition-colors whitespace-nowrap"
                 >
                   <span>{t('أكاديمية التدريب والدورات', 'Training Academy')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackEvent('committees_cta', { placement: 'hero' });
-                    navigate('/committees');
+                </a>
+                <a
+                  href="/committees"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      trackEvent('committees_cta', { placement: 'hero' });
+                      navigate('/committees');
+                    }
                   }}
                   className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium text-sky-300 hover:text-sky-200 transition-colors whitespace-nowrap"
                 >
                   <span>{t('اللجان وفرق العمل (13)', 'Committees & Teams (13)')}</span>
-                </button>
+                </a>
               </div>
             </div>
 
@@ -285,6 +342,205 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* 3B. Live Initiative Updates Section («آخر تحديثات المبادرة») */}
+      {homeData.updates.length > 0 && (
+        <section id="latest-updates" className="bg-white py-16 border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold text-blue-700 mb-1 inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>{t('متابعة حية وفورية لأنشطة المبادرة', 'Real-Time Initiative Feed')}</span>
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
+                  {t('آخر تحديثات المبادرة', 'Latest Initiative Updates')}
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWaModalOpen((v) => !v);
+                    setWaResult(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{t('اشترك في تنبيهات واتساب', 'WhatsApp Alerts')}</span>
+                </button>
+                <a
+                  href="/news-and-events"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate('/news-and-events');
+                    }
+                  }}
+                  className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>{t('كافة المستجدات', 'All Updates')}</span>
+                  <ArrowIcon className="w-4 h-4" />
+                </a>
+              </div>
+            </div>
+
+            {waModalOpen && (
+              <div id="whatsapp-alerts" className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-950 font-display flex items-center gap-2">
+                      <Bell className="w-4 h-4 text-emerald-700" />
+                      <span>{t('الاشتراك في تنبيهات واتساب الرسمية لمبادرة جيل رقمي آمن', 'Subscribe to Official WhatsApp Updates')}</span>
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-1">
+                      {t(
+                        'يصلك تنبيه فوري عند نشر خبر أو فعالية أو دورة تدريبية أو إعلان رسمي جديد بعد موافقتك.',
+                        'Receive immediate official notifications whenever new news, events, or training courses are published.'
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWaModalOpen(false)}
+                    className="p-1 text-slate-500 hover:text-slate-900"
+                    aria-label={t('إغلاق', 'Close')}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {waResult && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
+                      waResult.ok
+                        ? 'bg-white border-emerald-300 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
+                    }`}
+                  >
+                    {waResult.ok && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />}
+                    <span>{waResult.msg}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleWhatsappSubscribe} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start text-xs">
+                  <input
+                    placeholder={t('الاسم (اختياري)', 'Name (optional)')}
+                    value={waForm.full_name}
+                    onChange={(e) => setWaForm({ ...waForm, full_name: e.target.value })}
+                    className="md:col-span-3 px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl"
+                  />
+                  <input
+                    required
+                    dir="ltr"
+                    placeholder="01XXXXXXXXX / +201XXXXXXXXX"
+                    value={waForm.phone}
+                    onChange={(e) => setWaForm({ ...waForm, phone: e.target.value })}
+                    className="md:col-span-3 px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl font-mono-num"
+                  />
+                  <label className="md:col-span-4 flex items-start gap-2 bg-white border border-slate-200 rounded-xl p-2.5 cursor-pointer text-[11px] text-slate-700">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={waForm.consent_given}
+                      onChange={(e) => setWaForm({ ...waForm, consent_given: e.target.checked })}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      {t(
+                        'أوافق على تلقي التحديثات الرسمية عبر واتساب مع إمكانية الإلغاء في أي وقت.',
+                        'I opt in to receive official WhatsApp updates.'
+                      )}
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={waSubmitting}
+                    className="md:col-span-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors"
+                  >
+                    {waSubmitting ? t('جارٍ الحفظ...', 'Saving...') : t('تأكيد الاشتراك', 'Subscribe')}
+                  </button>
+                </form>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {homeData.updates.slice(0, 6).map((item) => {
+                const title = t(item.title_ar, item.title_en);
+                const summary = t(item.summary_ar, item.summary_en);
+                const waHref = buildWhatsappShareHref(title, item.target_url || '/', settings.site_url);
+                return (
+                  <article
+                    key={item.id}
+                    className="bg-slate-50/70 border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col justify-between transition-colors"
+                  >
+                    <div>
+                      {item.image_url && (
+                        <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
+                          <SafeImage
+                            src={item.image_url}
+                            alt={title}
+                            fallbackTitle={title}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="p-5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                            {item.badge_ar}
+                          </span>
+                          <span className="text-slate-500 font-mono-num">
+                            {String(item.published_at || '').slice(0, 10)}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-bold text-slate-950 font-display leading-snug line-clamp-2">
+                          {title}
+                        </h3>
+                        {summary && (
+                          <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">{summary}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
+                      <a
+                        href={item.target_url || '/'}
+                        onClick={(e) => {
+                          if (
+                            item.target_url &&
+                            !item.target_url.startsWith('http') &&
+                            !e.metaKey &&
+                            !e.ctrlKey &&
+                            !e.shiftKey &&
+                            !e.altKey
+                          ) {
+                            e.preventDefault();
+                            navigate(item.target_url);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline"
+                      >
+                        <span>{t('عرض التفاصيل', 'View Details')}</span>
+                        <ArrowIcon className="w-3.5 h-3.5" />
+                      </a>
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => trackEvent('share', { method: 'whatsapp', content_type: item.update_type, item_id: String(item.id) })}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>{t('مشاركة واتساب', 'Share')}</span>
+                      </a>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 4. Definition, Vision & Mission */}
       <section className="bg-white py-16 border-b border-slate-200">
@@ -348,10 +604,19 @@ export const HomePage: React.FC = () => {
                 {t('مسارات مبادرة جيل رقمي آمن', 'Seven Strategic Initiative Tracks')}
               </h2>
             </div>
-            <button type="button" onClick={() => navigate('/courses')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
+            <a
+              href="/courses"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/courses');
+                }
+              }}
+              className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5"
+            >
               <span>{t('استعراض الدورات بالمسارات', 'Browse Academy Courses')}</span>
               <ArrowIcon className="w-4 h-4" />
-            </button>
+            </a>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -375,13 +640,18 @@ export const HomePage: React.FC = () => {
                     <p className="text-sm text-slate-600 leading-relaxed">{f.desc_ar}</p>
                   </div>
                   {idx === 6 && (
-                    <button
-                      type="button"
-                      onClick={() => navigate('/join')}
+                    <a
+                      href="/join"
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          navigate('/join');
+                        }
+                      }}
                       className="px-5 py-2.5 text-xs font-semibold text-white bg-[#0a192f] hover:bg-blue-800 rounded-xl whitespace-nowrap shrink-0 self-start sm:self-center"
                     >
                       {t('انضم لمسارك الآن', 'Join Your Track')}
-                    </button>
+                    </a>
                   )}
                 </div>
               );
@@ -400,10 +670,19 @@ export const HomePage: React.FC = () => {
                 {t('الأهداف الاستراتيجية للمبادرة', 'Initiative Strategic Goals')}
               </h2>
             </div>
-            <button type="button" onClick={() => navigate('/goals')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
+            <a
+              href="/goals"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/goals');
+                }
+              }}
+              className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5"
+            >
               <span>{t('عرض صفحة الأهداف الكاملة', 'View Full Goals')}</span>
               <ArrowIcon className="w-4 h-4" />
-            </button>
+            </a>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -428,13 +707,31 @@ export const HomePage: React.FC = () => {
               </h2>
             </div>
             <div className="flex items-center gap-4">
-              <button type="button" onClick={() => navigate('/org-structure')} className="text-sm font-medium text-slate-700 hover:text-blue-700 hover:underline">
+              <a
+                href="/org-structure"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate('/org-structure');
+                  }
+                }}
+                className="text-sm font-medium text-slate-700 hover:text-blue-700 hover:underline"
+              >
                 {t('الهيكل التنظيمي', 'Org Structure')}
-              </button>
-              <button type="button" onClick={() => navigate('/committees')} className="text-sm font-semibold text-blue-700 hover:underline inline-flex items-center gap-1">
+              </a>
+              <a
+                href="/committees"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate('/committees');
+                  }
+                }}
+                className="text-sm font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
+              >
                 <span>{t('عرض كافة التفاصيل', 'Explore All 13')}</span>
                 <ArrowIcon className="w-4 h-4" />
-              </button>
+              </a>
             </div>
           </div>
 
@@ -442,10 +739,15 @@ export const HomePage: React.FC = () => {
             {committees.map((c, idx) => {
               const Icon = renderHomeCommitteeIcon(c.icon_key);
               return (
-                <button
+                <a
                   key={c.id}
-                  type="button"
-                  onClick={() => navigate(`/committees/${c.slug}`)}
+                  href={`/committees/${encodeURIComponent(c.slug)}`}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate(`/committees/${c.slug}`);
+                    }
+                  }}
                   className="text-start border border-slate-200 hover:border-blue-500 bg-white rounded-xl p-5 transition-colors flex items-start justify-between gap-3"
                 >
                   <div className="space-y-1.5 min-w-0">
@@ -471,7 +773,7 @@ export const HomePage: React.FC = () => {
                     <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">{t(c.description_ar, c.description_en)}</p>
                   </div>
                   <ArrowIcon className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
-                </button>
+                </a>
               );
             })}
           </div>
@@ -496,29 +798,44 @@ export const HomePage: React.FC = () => {
               </p>
             </div>
             <div className="lg:col-span-4 flex flex-wrap lg:flex-col gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/student-portal')}
+              <a
+                href="/student-portal"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate('/student-portal');
+                  }
+                }}
                 className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors whitespace-nowrap"
               >
                 <GraduationCap className="w-4 h-4" />
                 <span>{t('دخول بوابة المتدرب', 'Open Trainee Portal')}</span>
-              </button>
+              </a>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => navigate('/courses')}
-                  className="flex-1 px-4 py-2.5 text-xs font-medium border border-slate-700 hover:border-sky-400 text-slate-200 rounded-xl whitespace-nowrap"
+                <a
+                  href="/courses"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate('/courses');
+                    }
+                  }}
+                  className="flex-1 text-center px-4 py-2.5 text-xs font-medium border border-slate-700 hover:border-sky-400 text-slate-200 rounded-xl whitespace-nowrap"
                 >
                   {t('كتالوج الدورات', 'Course Catalog')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/verify-certificate')}
-                  className="flex-1 px-4 py-2.5 text-xs font-medium border border-slate-700 hover:border-amber-400 text-amber-300 rounded-xl whitespace-nowrap"
+                </a>
+                <a
+                  href="/verify-certificate"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate('/verify-certificate');
+                    }
+                  }}
+                  className="flex-1 text-center px-4 py-2.5 text-xs font-medium border border-slate-700 hover:border-amber-400 text-amber-300 rounded-xl whitespace-nowrap"
                 >
                   {t('تحقق من شهادة', 'Verify Certificate')}
-                </button>
+                </a>
               </div>
             </div>
           </div>
@@ -531,16 +848,31 @@ export const HomePage: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-6">
                     <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('أحدث البرامج التدريبية', 'Training Programs')}</h2>
-                    <button type="button" onClick={() => navigate('/courses')} className="text-xs font-semibold text-blue-700 hover:underline">
+                    <a
+                      href="/courses"
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          navigate('/courses');
+                        }
+                      }}
+                      className="text-xs font-semibold text-blue-700 hover:underline"
+                    >
                       {t('عرض الكل', 'View all')}
-                    </button>
+                    </a>
                   </div>
                   <div className={homeData.events.length > 0 ? 'space-y-4' : 'grid grid-cols-1 md:grid-cols-3 gap-4'}>
                     {homeData.trainings.slice(0, 3).map((tr) => (
-                      <div
+                      <a
                         key={tr.id}
-                        onClick={() => navigate(`/courses/${tr.id}`)}
-                        className="cursor-pointer bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
+                        href={`/courses/${tr.id}`}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            navigate(`/courses/${tr.id}`);
+                          }
+                        }}
+                        className="bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
                       >
                         <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
                           <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
@@ -555,7 +887,7 @@ export const HomePage: React.FC = () => {
                           <h3 className="text-sm font-bold text-slate-900 truncate">{t(tr.title_ar, tr.title_en)}</h3>
                           <p className="text-xs text-slate-600 mt-0.5 truncate">{tr.trainer_name}</p>
                         </div>
-                      </div>
+                      </a>
                     ))}
                   </div>
                 </div>
@@ -566,16 +898,31 @@ export const HomePage: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-6">
                     <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأنشطة والفعاليات', 'Events & Activities')}</h2>
-                    <button type="button" onClick={() => navigate('/events')} className="text-xs font-semibold text-blue-700 hover:underline">
+                    <a
+                      href="/events"
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          navigate('/events');
+                        }
+                      }}
+                      className="text-xs font-semibold text-blue-700 hover:underline"
+                    >
                       {t('عرض الكل', 'View all')}
-                    </button>
+                    </a>
                   </div>
                   <div className="space-y-4">
                     {homeData.events.slice(0, 3).map((ev) => (
-                      <div
+                      <a
                         key={ev.id}
-                        onClick={() => navigate(`/events/${ev.id}`)}
-                        className="cursor-pointer bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
+                        href={`/events/${ev.id}`}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            navigate(`/events/${ev.id}`);
+                          }
+                        }}
+                        className="bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
                       >
                         <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
                           <SafeImage src={ev.cover_image} alt={ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
@@ -593,7 +940,7 @@ export const HomePage: React.FC = () => {
                             </p>
                           )}
                         </div>
-                      </div>
+                      </a>
                     ))}
                   </div>
                 </div>
@@ -615,61 +962,38 @@ export const HomePage: React.FC = () => {
                     <p className="text-xs font-semibold text-blue-700 mb-1">{t('المركز الإعلامي', 'Media Center')}</p>
                     <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">{t('أحدث الأخبار والبيانات', 'Latest News & Updates')}</h2>
                   </div>
-                  <button type="button" onClick={() => navigate('/news')} className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5">
+                  <a
+                    href="/news"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate('/news');
+                      }
+                    }}
+                    className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5"
+                  >
                     <span>{t('جميع الأخبار', 'All News')}</span>
                     <ArrowIcon className="w-4 h-4" />
-                  </button>
+                  </a>
                 </div>
 
                 {homeData.news.length === 1 ? (
                   homeData.news.slice(0, 1).map((item) => (
                     <article
                       key={item.id}
-                      onClick={() => navigate(`/news/${item.slug}`)}
-                      className="group cursor-pointer border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors grid grid-cols-1 lg:grid-cols-12"
+                      className="group border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors"
                     >
-                      <div className="lg:col-span-5 aspect-[16/10] lg:aspect-auto overflow-hidden bg-slate-100 relative">
-                        <SafeImage
-                          src={item.cover_image}
-                          alt={item.cover_alt || t(item.title_ar, item.title_en)}
-                          fallbackTitle={item.title_ar}
-                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                        />
-                      </div>
-                      <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-4">
-                        <div className="space-y-3">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                            <span className="font-semibold text-blue-700">{item.category}</span>
-                            {item.department_ar && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>{item.department_ar}</span>
-                              </>
-                            )}
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                          </div>
-                          <h3 className="text-xl sm:text-2xl font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
-                            {t(item.title_ar, item.title_en)}
-                          </h3>
-                          <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{t(item.excerpt_ar, item.excerpt_en)}</p>
-                        </div>
-                        <span className="text-sm font-semibold text-blue-700 inline-flex items-center gap-1.5">
-                          {t('قراءة التفاصيل', 'Read more')}
-                          <ArrowIcon className="w-4 h-4" />
-                        </span>
-                      </div>
-                    </article>
-                  ))
-                ) : (
-                  <div className={`grid grid-cols-1 ${homeData.news.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-6`}>
-                    {homeData.news.slice(0, 3).map((item) => (
-                      <article
-                        key={item.id}
-                        onClick={() => navigate(`/news/${item.slug}`)}
-                        className="group cursor-pointer border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors flex flex-col"
+                      <a
+                        href={`/news/${encodeURIComponent(item.slug)}`}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                            e.preventDefault();
+                            navigate(`/news/${item.slug}`);
+                          }
+                        }}
+                        className="grid grid-cols-1 lg:grid-cols-12"
                       >
-                        <div className="aspect-[4/3] overflow-hidden bg-slate-100 relative">
+                        <div className="lg:col-span-5 aspect-[16/10] lg:aspect-auto overflow-hidden bg-slate-100 relative">
                           <SafeImage
                             src={item.cover_image}
                             alt={item.cover_alt || t(item.title_ar, item.title_en)}
@@ -677,10 +1001,10 @@ export const HomePage: React.FC = () => {
                             className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                           />
                         </div>
-                        <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-2">
-                              <span>{item.category}</span>
+                        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-4">
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                              <span className="font-semibold text-blue-700">{item.category}</span>
                               {item.department_ar && (
                                 <>
                                   <span aria-hidden="true">·</span>
@@ -690,16 +1014,68 @@ export const HomePage: React.FC = () => {
                               <span aria-hidden="true">·</span>
                               <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
                             </div>
-                            <h3 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
+                            <h3 className="text-xl sm:text-2xl font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
                               {t(item.title_ar, item.title_en)}
                             </h3>
-                            <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{t(item.excerpt_ar, item.excerpt_en)}</p>
                           </div>
-                          <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-1">
+                          <span className="text-sm font-semibold text-blue-700 inline-flex items-center gap-1.5">
                             {t('قراءة التفاصيل', 'Read more')}
-                            <ArrowIcon className="w-3.5 h-3.5" />
+                            <ArrowIcon className="w-4 h-4" />
                           </span>
                         </div>
+                      </a>
+                    </article>
+                  ))
+                ) : (
+                  <div className={`grid grid-cols-1 ${homeData.news.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-6`}>
+                    {homeData.news.slice(0, 3).map((item) => (
+                      <article
+                        key={item.id}
+                        className="group border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors flex flex-col"
+                      >
+                        <a
+                          href={`/news/${encodeURIComponent(item.slug)}`}
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              navigate(`/news/${item.slug}`);
+                            }
+                          }}
+                          className="flex flex-col flex-1"
+                        >
+                          <div className="aspect-[4/3] overflow-hidden bg-slate-100 relative">
+                            <SafeImage
+                              src={item.cover_image}
+                              alt={item.cover_alt || t(item.title_ar, item.title_en)}
+                              fallbackTitle={item.title_ar}
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                            />
+                          </div>
+                          <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-2">
+                                <span>{item.category}</span>
+                                {item.department_ar && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{item.department_ar}</span>
+                                  </>
+                                )}
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
+                              </div>
+                              <h3 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
+                                {t(item.title_ar, item.title_en)}
+                              </h3>
+                              <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                            </div>
+                            <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-1">
+                              {t('قراءة التفاصيل', 'Read more')}
+                              <ArrowIcon className="w-3.5 h-3.5" />
+                            </span>
+                          </div>
+                        </a>
                       </article>
                     ))}
                   </div>
@@ -715,9 +1091,18 @@ export const HomePage: React.FC = () => {
                     <p className="text-xs font-semibold text-blue-700 mb-1">{t('الأثر المجتمعي', 'Community Impact')}</p>
                     <h2 className="text-2xl font-bold text-slate-950 font-display">{t('المبادرات والمشروعات', 'Initiatives & Projects')}</h2>
                   </div>
-                  <button type="button" onClick={() => navigate('/projects')} className="text-sm font-medium text-blue-700 hover:underline">
+                  <a
+                    href="/projects"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate('/projects');
+                      }
+                    }}
+                    className="text-sm font-medium text-blue-700 hover:underline"
+                  >
                     {t('عرض كافة المشروعات', 'View Projects')}
-                  </button>
+                  </a>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {homeData.projects.slice(0, 2).map((p) => (
@@ -731,9 +1116,18 @@ export const HomePage: React.FC = () => {
                           <h3 className="text-base font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h3>
                           <p className="text-sm text-slate-600 mt-2 line-clamp-3">{t(p.description_ar, p.description_en)}</p>
                         </div>
-                        <button type="button" onClick={() => navigate('/projects')} className="text-xs font-semibold text-blue-700 hover:underline self-start">
+                        <a
+                          href="/projects"
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              navigate('/projects');
+                            }
+                          }}
+                          className="text-xs font-semibold text-blue-700 hover:underline self-start"
+                        >
                           {t('تفاصيل المشروع', 'Project details')}
-                        </button>
+                        </a>
                       </div>
                     </div>
                   ))}
@@ -753,9 +1147,18 @@ export const HomePage: React.FC = () => {
                 <p className="text-xs font-semibold text-blue-700 mb-1">{t('التوثيق البصري', 'Visual Archive')}</p>
                 <h2 className="text-2xl font-bold text-slate-950 font-display">{t('معرض الصور والفيديوهات', 'Photo & Video Gallery')}</h2>
               </div>
-              <button type="button" onClick={() => navigate('/gallery')} className="text-sm font-medium text-blue-700 hover:underline">
+              <a
+                href="/gallery"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    navigate('/gallery');
+                  }
+                }}
+                className="text-sm font-medium text-blue-700 hover:underline"
+              >
                 {t('المعرض الكامل', 'Full Gallery')}
-              </button>
+              </a>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {homeData.gallery.slice(0, 4).map((g) => (
@@ -791,24 +1194,32 @@ export const HomePage: React.FC = () => {
             )}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                trackEvent('join_cta', { placement: 'footer_banner' });
-                navigate('/join');
+            <a
+              href="/join"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  trackEvent('join_cta', { placement: 'footer_banner' });
+                  navigate('/join');
+                }
               }}
               className="px-6 py-3 text-sm font-semibold text-white rounded-xl transition-colors"
               style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
             >
               {t('تقديم طلب الانضمام والتطوع', 'Apply for Membership')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/verify')}
+            </a>
+            <a
+              href="/verify"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/verify');
+                }
+              }}
               className="px-5 py-3 text-sm font-medium text-amber-300 border border-amber-500/40 hover:border-amber-300 rounded-xl transition-colors"
             >
               {t('التحقق من الكارنيه أو الشهادة', 'Verify Card / Certificate')}
-            </button>
+            </a>
             <a
               href={normalizeExternalUrl(settings.facebook_url) || 'https://www.facebook.com/generation.digital.safe'}
               target="_blank"

@@ -13,6 +13,30 @@ export function generateRoomCode(): string {
   return `SDG-ROOM-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
+export function formatCairoDateTimeParts(d = new Date()): { date: string; time: string } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Cairo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+    const hour = get('hour') === '24' ? '00' : get('hour');
+    return {
+      date: `${get('year')}-${get('month')}-${get('day')}`,
+      time: `${hour}:${get('minute')}:${get('second')}`
+    };
+  } catch {
+    const iso = d.toISOString();
+    return { date: iso.slice(0, 10), time: iso.slice(11, 19) };
+  }
+}
+
 export function initAcademyLiveDatabase(): void {
   try {
     const backupDone = db
@@ -34,7 +58,45 @@ export function initAcademyLiveDatabase(): void {
   ensureColumn('lms_instructors', 'can_host_live', 'INTEGER DEFAULT 1');
   ensureColumn('lms_instructors', 'can_allow_screenshare', 'INTEGER DEFAULT 1');
 
+  // Safe additive Academy V2 columns on existing trainings table
+  ensureColumn('trainings', 'program_type', "TEXT DEFAULT 'course'");
+  ensureColumn('trainings', 'days_count', 'INTEGER DEFAULT 1');
+  ensureColumn('trainings', 'program_status', "TEXT DEFAULT 'upcoming'");
+  ensureColumn('trainings', 'members_only', 'INTEGER DEFAULT 1');
+  ensureColumn('trainings', 'certificate_template_url', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'official_signer_name', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'official_signer_title', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'signature_url', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'stamp_url', "TEXT DEFAULT ''");
+  ensureColumn('trainings', 'auto_issue_certificate', 'INTEGER DEFAULT 0');
+
+  // Safe additive columns on training_registrations
+  ensureColumn('training_registrations', 'member_id', 'INTEGER');
+  ensureColumn('training_registrations', 'program_type_snapshot', "TEXT DEFAULT ''");
+
+  // Safe additive columns on certificates
+  ensureColumn('certificates', 'days_count', 'INTEGER DEFAULT 0');
+  ensureColumn('certificates', 'start_date', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'end_date', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'program_type', "TEXT DEFAULT 'course'");
+  ensureColumn('certificates', 'official_signer_name', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'official_signer_title', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'signature_url', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'stamp_url', "TEXT DEFAULT ''");
+  ensureColumn('certificates', 'attendance_percent_snapshot', 'REAL DEFAULT 0');
+
   db.exec(`
+    CREATE TABLE IF NOT EXISTS academy_program_days (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      day_number INTEGER NOT NULL DEFAULT 1,
+      day_date TEXT DEFAULT '',
+      title_ar TEXT NOT NULL,
+      description_ar TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (course_id) REFERENCES trainings(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS academy_lectures (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       course_id INTEGER NOT NULL,
@@ -121,6 +183,7 @@ export function initAcademyLiveDatabase(): void {
       FOREIGN KEY (course_id) REFERENCES trainings(id) ON DELETE CASCADE
     );
 
+    CREATE INDEX IF NOT EXISTS idx_academy_days_course ON academy_program_days(course_id, day_number);
     CREATE INDEX IF NOT EXISTS idx_academy_lectures_course ON academy_lectures(course_id, status);
     CREATE INDEX IF NOT EXISTS idx_academy_lectures_sched ON academy_lectures(scheduled_start);
     CREATE INDEX IF NOT EXISTS idx_academy_att_lecture ON academy_attendance_logs(lecture_id, user_id);
@@ -128,6 +191,42 @@ export function initAcademyLiveDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_academy_msg_lecture ON academy_lecture_messages(lecture_id, id);
     CREATE INDEX IF NOT EXISTS idx_academy_mat_course ON academy_lecture_materials(course_id, lecture_id);
   `);
+
+  // Safe additive columns on academy_lectures
+  ensureColumn('academy_lectures', 'day_number', 'INTEGER DEFAULT 1');
+  ensureColumn('academy_lectures', 'day_id', 'INTEGER');
+  ensureColumn('academy_lectures', 'trainer_user_id', 'INTEGER');
+
+  // Safe additive archiving columns on academy_lecture_messages
+  ensureColumn('academy_lecture_messages', 'course_id', 'INTEGER');
+  ensureColumn('academy_lecture_messages', 'participant_identifier', "TEXT DEFAULT ''");
+  ensureColumn('academy_lecture_messages', 'sent_date', "TEXT DEFAULT ''");
+  ensureColumn('academy_lecture_messages', 'sent_time', "TEXT DEFAULT ''");
+  ensureColumn('academy_lecture_messages', 'status', "TEXT DEFAULT 'published'");
+  ensureColumn('academy_lecture_messages', 'answered_at', "TEXT DEFAULT ''");
+  ensureColumn('academy_lecture_messages', 'is_deleted', 'INTEGER DEFAULT 0');
+  ensureColumn('academy_lecture_messages', 'deleted_by', "TEXT DEFAULT ''");
+  ensureColumn('academy_lecture_messages', 'deleted_at', "TEXT DEFAULT ''");
+
+  // Non-destructive backfill for existing messages
+  try {
+    db.exec(`
+      UPDATE academy_lecture_messages
+      SET course_id = (SELECT course_id FROM academy_lectures WHERE academy_lectures.id = academy_lecture_messages.lecture_id)
+      WHERE course_id IS NULL;
+
+      UPDATE academy_lecture_messages
+      SET sent_date = substr(created_at, 1, 10),
+          sent_time = COALESCE(NULLIF(substr(created_at, 12, 8), ''), '00:00:00')
+      WHERE (sent_date IS NULL OR sent_date = '') AND created_at != '';
+
+      UPDATE academy_lecture_messages
+      SET status = CASE WHEN is_deleted = 1 THEN 'deleted' WHEN is_answered = 1 THEN 'answered' ELSE 'published' END
+      WHERE status IS NULL OR status = '';
+    `);
+  } catch (err) {
+    console.warn('Message backfill warning:', err);
+  }
 }
 
 export function hasAcademyAdminPerm(user?: SessionPayload | null): boolean {
@@ -395,3 +494,271 @@ export function finalizeAllOpenAttendanceForLecture(lectureId: number): void {
     updateLectureAttendanceProgress(item.id, true);
   }
 }
+
+export const PROGRAM_TYPE_LABELS: Record<string, string> = {
+  course: 'دورة تدريبية',
+  camp: 'معسكر تدريبي',
+  workshop: 'ورشة عمل',
+  program: 'برنامج تدريبي',
+  seminar: 'ندوة',
+  meetup: 'لقاء تدريبي'
+};
+
+export function getActiveMemberForUser(userId: number, email?: string) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const row = db
+    .prepare(
+      `SELECT m.*, c.name_ar as committee_name
+       FROM members m
+       LEFT JOIN committees c ON c.id = m.committee_id
+       WHERE m.user_id = ? OR (? != '' AND lower(m.email) = ?)
+       ORDER BY CASE WHEN m.status = 'active' THEN 0 ELSE 1 END, m.id DESC
+       LIMIT 1`
+    )
+    .get(userId, cleanEmail, cleanEmail) as any;
+
+  return {
+    member: row || null,
+    isActiveMember: Boolean(row && row.status === 'active')
+  };
+}
+
+export interface CertificateEligibilityResult {
+  eligible: boolean;
+  alreadyIssued: boolean;
+  existingCertificate: any | null;
+  programEnded: boolean;
+  enrollmentOk: boolean;
+  attendanceOk: boolean;
+  examsOk: boolean;
+  actualAttendance: number;
+  minAttendance: number;
+  reasons: string[];
+  trainee: any;
+  enrollment: any;
+  course: any;
+}
+
+export function evaluateCertificateEligibility(courseId: number, traineeId: number): CertificateEligibilityResult | null {
+  const course = db.prepare('SELECT * FROM trainings WHERE id = ?').get(courseId) as any;
+  if (!course) return null;
+  const trainee = db
+    .prepare(
+      `SELECT tr.*, m.member_number, m.status as member_status
+       FROM lms_trainees tr
+       LEFT JOIN members m ON m.id = tr.member_id
+       WHERE tr.id = ?`
+    )
+    .get(traineeId) as any;
+  if (!trainee) return null;
+
+  syncTraineeCourseAttendancePercent(courseId, traineeId);
+
+  const enrollment = db
+    .prepare('SELECT * FROM lms_enrollments WHERE course_id = ? AND trainee_id = ?')
+    .get(courseId, traineeId) as any;
+
+  const existingValidCert = db
+    .prepare(
+      `SELECT * FROM certificates
+       WHERE training_id = ?
+         AND status = 'valid'
+         AND (trainee_id = ? OR (? IS NOT NULL AND member_id = ?))
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(courseId, traineeId, trainee.member_id || null, trainee.member_id || null) as any;
+
+  const todayCairo = formatCairoDateTimeParts().date;
+  const programEnded =
+    course.program_status === 'completed' ||
+    course.registration_status === 'completed' ||
+    (Boolean(course.end_date) && String(course.end_date).slice(0, 10) <= todayCairo);
+
+  const enrollmentOk = Boolean(enrollment && ['active', 'completed'].includes(enrollment.status));
+  const minAttendance = Math.max(0, Math.min(100, Number(course.min_attendance_percent ?? 75)));
+  const actualAttendance = Number(enrollment?.attendance_percent ?? 0);
+  const attendanceOk = enrollmentOk && actualAttendance >= minAttendance;
+
+  const publishedExams = db
+    .prepare('SELECT id, title_ar, pass_score FROM lms_exams WHERE course_id = ? AND is_published = 1')
+    .all(courseId) as Array<{ id: number; title_ar: string; pass_score: number }>;
+
+  let examsOk = true;
+  if (publishedExams.length > 0) {
+    for (const ex of publishedExams) {
+      const passedAttempt = db
+        .prepare('SELECT id FROM lms_exam_attempts WHERE exam_id = ? AND trainee_id = ? AND passed = 1 LIMIT 1')
+        .get(ex.id, traineeId);
+      if (!passedAttempt) {
+        examsOk = false;
+        break;
+      }
+    }
+  }
+
+  const reasons: string[] = [];
+  if (!programEnded) {
+    reasons.push('لم ينتهِ البرنامج التدريبي بعد (يجب انتهاء المدة الزمنية أو اعتماد حالة الانتهاء من الإدارة)');
+  }
+  if (!enrollmentOk) {
+    reasons.push('العضو غير مقيد في هذا البرنامج التدريبي بحالة نشطة أو مكتملة');
+  }
+  if (enrollmentOk && !attendanceOk) {
+    reasons.push(`نسبة الحضور (${actualAttendance}%) أقل من الحد الأدنى المطلوب (${minAttendance}%)`);
+  }
+  if (!examsOk) {
+    reasons.push('لم يستوفِ المتدرب اجتياز الاختبارات المعتمدة للبرنامج');
+  }
+  if (existingValidCert) {
+    reasons.push(`تم إصدار شهادة صالحة مسبقًا برقم (${existingValidCert.certificate_number}) ولا يجوز التكرار`);
+  }
+
+  const eligible = programEnded && enrollmentOk && attendanceOk && examsOk && !existingValidCert;
+  return {
+    eligible,
+    alreadyIssued: Boolean(existingValidCert),
+    existingCertificate: existingValidCert || null,
+    programEnded,
+    enrollmentOk,
+    attendanceOk,
+    examsOk,
+    actualAttendance,
+    minAttendance,
+    reasons,
+    trainee,
+    enrollment,
+    course
+  };
+}
+
+function generateNextCertNumSafe(): string {
+  const year = new Date().getFullYear();
+  return `SDG-CERT-${year}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+export function issueEligibleCertificatesForProgram(params: {
+  courseId: number;
+  traineeIds?: number[];
+  issueDate?: string;
+  gradeAr?: string;
+  actorName?: string;
+}): {
+  course: any;
+  created: any[];
+  skipped: Array<{ trainee_id: number; full_name: string; reasons: string[]; existing_certificate_number?: string }>;
+} {
+  const course = db.prepare('SELECT * FROM trainings WHERE id = ?').get(params.courseId) as any;
+  if (!course) {
+    throw new Error('البرنامج التدريبي غير موجود');
+  }
+
+  const enrollments = db
+    .prepare(
+      `SELECT e.trainee_id, tr.full_name
+       FROM lms_enrollments e
+       JOIN lms_trainees tr ON tr.id = e.trainee_id
+       WHERE e.course_id = ?
+       ORDER BY tr.full_name ASC`
+    )
+    .all(params.courseId) as Array<{ trainee_id: number; full_name: string }>;
+
+  const filterIds = Array.isArray(params.traineeIds) ? params.traineeIds.map(Number).filter(Boolean) : [];
+  const targets = filterIds.length > 0 ? enrollments.filter((e) => filterIds.includes(Number(e.trainee_id))) : enrollments;
+
+  const issueDate = String(params.issueDate || formatCairoDateTimeParts().date);
+  const gradeAr = String(params.gradeAr || 'اجتياز معتمد');
+  const typeLabel = PROGRAM_TYPE_LABELS[course.program_type || 'course'] || 'برنامج تدريبي';
+  const created: any[] = [];
+  const skipped: Array<{ trainee_id: number; full_name: string; reasons: string[]; existing_certificate_number?: string }> = [];
+
+  for (const target of targets) {
+    const check = evaluateCertificateEligibility(params.courseId, target.trainee_id);
+    if (!check) continue;
+    if (!check.eligible) {
+      skipped.push({
+        trainee_id: target.trainee_id,
+        full_name: target.full_name,
+        reasons: check.reasons,
+        existing_certificate_number: check.existingCertificate?.certificate_number
+      });
+      continue;
+    }
+
+    const certNum = generateNextCertNumSafe();
+    const qrToken = crypto.randomBytes(12).toString('hex');
+    const daysCount = Math.max(1, Number(course.days_count || 1));
+    const dateRangeSnapshot =
+      course.start_date && course.end_date
+        ? `من ${course.start_date} إلى ${course.end_date}`
+        : course.start_date || issueDate;
+
+    const info = db
+      .prepare(
+        `INSERT INTO certificates (
+           certificate_number, member_id, trainee_id, user_id, recipient_name, recipient_email,
+           course_title, issue_date, trainer_name, template_style, status, qr_token, activity_type,
+           training_id, hours_count, days_count, start_date, end_date, program_type,
+           official_signer_name, official_signer_title, signature_url, stamp_url,
+           grade_ar, title_ar, subtitle_ar,
+           certificate_image_url, training_title_snapshot, training_date_snapshot, organizer_snapshot,
+           attendance_percent_snapshot, is_published
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'official_navy', 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+      )
+      .run(
+        certNum,
+        check.trainee.member_id || null,
+        check.trainee.id,
+        check.trainee.user_id || null,
+        check.trainee.full_name,
+        check.trainee.email || '',
+        course.title_ar,
+        issueDate,
+        course.trainer_name || 'هيئة التدريب المعتمدة',
+        qrToken,
+        course.program_type || 'training',
+        params.courseId,
+        Number(course.hours || 0),
+        daysCount,
+        course.start_date || '',
+        course.end_date || '',
+        course.program_type || 'course',
+        course.official_signer_name || 'م. معاذ محمود الشرقاوي',
+        course.official_signer_title || 'مؤسس ورئيس مبادرة جيل رقمي آمن',
+        course.signature_url || '',
+        course.stamp_url || '',
+        gradeAr,
+        `شهادة إتمام ${typeLabel}`,
+        'تُمنح هذه الشهادة تقديرًا لإتمام المتطلبات التدريبية والحضور المعتمد',
+        course.certificate_template_url || course.certificate_image_url || '',
+        course.title_ar,
+        dateRangeSnapshot,
+        course.organizer_ar || 'مبادرة جيل رقمي آمن',
+        check.actualAttendance
+      );
+
+    db.prepare(
+      `UPDATE lms_enrollments
+       SET status = 'completed',
+           completed_at = COALESCE(NULLIF(completed_at, ''), datetime('now'))
+       WHERE id = ?`
+    ).run(check.enrollment.id);
+
+    const newCert = db.prepare('SELECT * FROM certificates WHERE id = ?').get(Number(info.lastInsertRowid)) as any;
+    created.push(newCert);
+
+    db.prepare(
+      `INSERT INTO notifications (user_id, target_email, course_id, title_ar, message_ar, ref_type, ref_id, category, action_url, is_read)
+       VALUES (?, ?, ?, ?, ?, 'certificate', ?, 'certificate', '/member', 0)`
+    ).run(
+      check.trainee.user_id || null,
+      check.trainee.email || '',
+      params.courseId,
+      `تم إصدار شهادتك المعتمدة: ${course.title_ar}`,
+      `تم إصدار الشهادة رقم ${certNum} بنسبة حضور ${check.actualAttendance}% ويمكنك تحميلها الآن بصيغة PDF.`,
+      certNum
+    );
+  }
+
+  return { course, created, skipped };
+}
+

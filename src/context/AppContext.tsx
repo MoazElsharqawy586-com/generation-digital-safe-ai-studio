@@ -43,7 +43,10 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('sdg_lang') === 'en' ? 'en' : 'ar'));
-  const [currentPath, setCurrentPath] = useState<string>(() => window.location.pathname || '/');
+  const [currentPath, setCurrentPath] = useState<string>(() => {
+    const p = (window.location.pathname || '/').replace(/\/{2,}/g, '/');
+    return p === '/index.html' || p === '/index.htm' ? '/' : p || '/';
+  });
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [committees, setCommittees] = useState<Committee[]>([]);
   const [marqueePartners, setMarqueePartners] = useState<PartnerItem[]>([]);
@@ -126,25 +129,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [refreshBootstrap, refreshUser]);
 
   useEffect(() => {
+    if (typeof navigator !== 'undefined' && /Googlebot|Google-InspectionTool|bingbot|Slurp|DuckDuckBot|Baiduspider|YandexBot/i.test(navigator.userAgent)) {
+      return;
+    }
     let es: EventSource | null = null;
     let retryTimer: number | null = null;
     let cancelled = false;
+    let lastHandledRev = 0;
+
+    const handleSyncPayload = (rawData: string) => {
+      try {
+        const payload = JSON.parse(rawData);
+        if (!payload) return;
+        const rev = Number(payload.rev || 0);
+        if (rev > 0 && rev <= lastHandledRev) return;
+        if (rev > 0) lastHandledRev = rev;
+        if (payload.type === 'invalidate' || payload.type === 'sync' || payload.scope) {
+          setLiveVersion((v) => v + 1);
+          refreshBootstrap();
+        }
+      } catch {
+        // ignore keepalive parse errors
+      }
+    };
 
     const connect = () => {
       if (cancelled) return;
       try {
         es = new EventSource('/api/public/live-stream');
-        es.onmessage = (evt) => {
-          try {
-            const payload = JSON.parse(evt.data);
-            if (payload && (payload.type === 'invalidate' || payload.type === 'sync')) {
-              setLiveVersion((v) => v + 1);
-              refreshBootstrap();
-            }
-          } catch {
-            // ignore keepalive parse errors
-          }
-        };
+        es.onmessage = (evt) => handleSyncPayload(evt.data);
+        es.addEventListener('change', (evt) => handleSyncPayload((evt as MessageEvent).data));
         es.onerror = () => {
           es?.close();
           if (!cancelled) {
@@ -183,7 +197,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Update SEO metadata on route change
   useEffect(() => {
-    const cleanPath = currentPath.replace(/\/+$/, '') || '/';
+    const rawCleanPath = currentPath.replace(/\/+$/, '') || '/';
+    const canonicalPathAliases: Record<string, string> = {
+      '/deputies': '/leadership',
+      '/assistants': '/leadership',
+      '/training': '/courses'
+    };
+    const cleanPath = canonicalPathAliases[rawCleanPath] || rawCleanPath;
     const baseTitle = settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن';
     const baseDesc =
       settings.seo_description ||
@@ -254,10 +274,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         titleAr: 'الاستعلام عن حالة طلب التدريب | مبادرة جيل رقمي آمن',
         titleEn: 'Course Application Status | Safe Digital Generation',
         descAr: 'استعلم عن حالة طلب الالتحاق بالدورات التدريبية داخل مبادرة جيل رقمي آمن.',
-        descEn: 'Track your training enrollment status at Safe Digital Generation.'
+        descEn: 'Track your training enrollment status at Safe Digital Generation.',
+        noindex: true
       },
       '/verify-certificate': {
-        titleAr: 'التحقق من الشهادات التدريبية | مبادرة جيل رقمي آمن',
+        titleAr: 'التحقق من الشهادات | مبادرة جيل رقمي آمن',
         titleEn: 'Verify Training Certificate | Safe Digital Generation',
         descAr: 'تحقق من صحة وموثوقية الشهادات التدريبية الصادرة عن مبادرة جيل رقمي آمن.',
         descEn: 'Verify official training certificates issued by Safe Digital Generation.'
@@ -331,6 +352,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         descEn: baseDesc,
         noindex: true
       },
+      '/member/academy': {
+        titleAr: 'أكاديميتي التدريبية | مبادرة جيل رقمي آمن',
+        titleEn: 'Member Academy | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
+      '/my-certificates': {
+        titleAr: 'شهاداتي التدريبية | مبادرة جيل رقمي آمن',
+        titleEn: 'My Certificates | Safe Digital Generation',
+        descAr: baseDesc,
+        descEn: baseDesc,
+        noindex: true
+      },
       '/admin': {
         titleAr: 'لوحة الإدارة | مبادرة جيل رقمي آمن',
         titleEn: 'Admin Dashboard | Safe Digital Generation',
@@ -357,11 +392,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isPortalRoute =
       cleanPath.startsWith('/student-portal') ||
       cleanPath.startsWith('/instructor') ||
-      cleanPath.startsWith('/admin');
-    const match = routeMeta[cleanPath] || (isPortalRoute ? { titleAr: 'بوابة التدريب | مبادرة جيل رقمي آمن', titleEn: 'Training Portal | Safe Digital Generation', descAr: baseDesc, descEn: baseDesc, noindex: true } : undefined);
+      cleanPath.startsWith('/admin') ||
+      cleanPath.startsWith('/academy') ||
+      /^\/courses\/\d+\/(register|apply)$/.test(cleanPath);
+    const isDetailRoute =
+      cleanPath.startsWith('/news/') ||
+      cleanPath.startsWith('/committees/') ||
+      /^\/events\/\d+$/.test(cleanPath) ||
+      /^\/courses\/\d+$/.test(cleanPath);
+    const match =
+      routeMeta[cleanPath] ||
+      (isPortalRoute
+        ? {
+            titleAr: /^\/courses\/\d+\/(register|apply)$/.test(cleanPath)
+              ? 'التسجيل في البرنامج التدريبي | مبادرة جيل رقمي آمن'
+              : 'بوابة التدريب | مبادرة جيل رقمي آمن',
+            titleEn: 'Training Portal | Safe Digital Generation',
+            descAr: baseDesc,
+            descEn: baseDesc,
+            noindex: true
+          }
+        : undefined);
     const resolvedTitle = match ? (lang === 'ar' ? match.titleAr : match.titleEn) : baseTitle;
     const resolvedDesc = match ? (lang === 'ar' ? match.descAr : match.descEn) : baseDesc;
-    const isDetailRoute = cleanPath.startsWith('/news/') || cleanPath.startsWith('/committees/') || /^\/events\/\d+$/.test(cleanPath) || /^\/courses\/\d+$/.test(cleanPath);
 
     if (!isDetailRoute) {
       document.title = resolvedTitle;
@@ -400,13 +453,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       el.setAttribute('content', content);
     };
 
-    upsertMeta('name', 'robots', match?.noindex ? 'noindex, nofollow' : 'index, follow');
+    const isNoindex = match ? Boolean(match.noindex) : !isDetailRoute;
+    upsertMeta('name', 'robots', isNoindex ? 'noindex, nofollow' : 'index, follow');
 
     if (!isDetailRoute) {
       const rawOgImg = settings.og_image_url || settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
       const absOgImg = rawOgImg.startsWith('http') ? rawOgImg : canonicalOrigin + (rawOgImg.startsWith('/') ? rawOgImg : `/${rawOgImg}`);
       upsertMeta('name', 'description', resolvedDesc);
       upsertMeta('property', 'og:type', 'website');
+      upsertMeta('property', 'og:site_name', 'جيل رقمي آمن | SAFE DIGITAL GENERATION');
       upsertMeta('property', 'og:title', resolvedTitle);
       upsertMeta('property', 'og:description', resolvedDesc);
       upsertMeta('property', 'og:image', absOgImg);

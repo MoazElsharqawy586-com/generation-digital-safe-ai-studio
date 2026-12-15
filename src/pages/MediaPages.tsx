@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Calendar, CheckCircle2, Copy, Download, ExternalLink, Film, Image as ImageIcon, MapPin, Search, Share2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
+import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
 import type { AlbumItem, EventItem, GalleryItem, LibraryItem, NewsItem } from '../types';
 
@@ -35,7 +36,7 @@ function normalizeGallery(raw?: string): NormalizedGalleryItem[] {
 }
 
 export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
-  const { t, navigate, settings } = useApp();
+  const { t, navigate, settings, liveVersion } = useApp();
   const [list, setList] = useState<NewsItem[]>([]);
   const [article, setArticle] = useState<NewsItem | null>(null);
   const [category, setCategory] = useState('all');
@@ -94,16 +95,25 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
         .then((r) => r.json())
         .then((d) => setList(Array.isArray(d) ? d : []));
     }
-  }, [slug, settings]);
+  }, [slug, settings, liveVersion]);
 
   if (slug) {
     if (!article) {
       return (
         <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
           <p className="text-slate-600">{t('جارٍ التحميل أو الخبر غير موجود...', 'Loading or article not found...')}</p>
-          <button type="button" onClick={() => navigate('/news')} className="px-4 py-2 bg-blue-700 text-white rounded-lg text-sm">
+          <a
+            href="/news"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/news');
+              }
+            }}
+            className="inline-block px-4 py-2 bg-blue-700 text-white rounded-lg text-sm"
+          >
             {t('العودة للأخبار', 'Back to News')}
-          </button>
+          </a>
         </div>
       );
     }
@@ -125,9 +135,18 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
     return (
       <article className="bg-slate-50 min-h-screen py-10">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-8">
-          <button type="button" onClick={() => navigate('/news')} className="text-sm font-medium text-blue-700 hover:underline">
+          <a
+            href="/news"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/news');
+              }
+            }}
+            className="inline-block text-sm font-medium text-blue-700 hover:underline"
+          >
             {t('← العودة إلى جميع الأخبار', '← Back to all news')}
-          </button>
+          </a>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             {article.cover_image && (
@@ -305,20 +324,28 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
             {filtered.map((item) => (
               <article
                 key={item.id}
-                onClick={() => navigate(`/news/${item.slug}`)}
-                className="cursor-pointer bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
+                className="bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col justify-between transition-colors"
               >
-                <div className="aspect-[4/3] bg-slate-100 relative">
-                  <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
-                  {item.logo_url && (
-                    <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                      <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
-                    </div>
-                  )}
-                </div>
-                <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1.5">
+                <a
+                  href={`/news/${encodeURIComponent(item.slug)}`}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate(`/news/${item.slug}`);
+                    }
+                  }}
+                  className="flex flex-col flex-1 group"
+                >
+                  <div className="aspect-[4/3] bg-slate-100 relative">
+                    <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
+                    {item.logo_url && (
+                      <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
+                        <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-5 pb-3 space-y-2.5 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span className="font-semibold text-blue-700">{item.category}</span>
                       {item.department_ar && (
                         <>
@@ -329,10 +356,35 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
                     </div>
-                    <h2 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h2>
-                    <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                    <h2 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
+                      {t(item.title_ar, item.title_en)}
+                    </h2>
+                    <p className="text-sm text-slate-600 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
                   </div>
-                  <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
+                </a>
+                <div className="px-5 pb-4 pt-2 flex items-center justify-between gap-2">
+                  <a
+                    href={`/news/${encodeURIComponent(item.slug)}`}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate(`/news/${item.slug}`);
+                      }
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    {t('قراءة الخبر ←', 'Read more →')}
+                  </a>
+                  <a
+                    href={buildWhatsappShareHref(item.title_ar, `/news/${encodeURIComponent(item.slug)}`, settings.site_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'news', item_id: item.slug })}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold"
+                  >
+                    <Share2 className="w-3 h-3" />
+                    <span>{t('واتساب', 'WhatsApp')}</span>
+                  </a>
                 </div>
               </article>
             ))}
@@ -496,7 +548,7 @@ export const GalleryPage: React.FC = () => {
 };
 
 export const LibraryPage: React.FC = () => {
-  const { t } = useApp();
+  const { t, liveVersion } = useApp();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [cat, setCat] = useState('all');
 
@@ -504,7 +556,7 @@ export const LibraryPage: React.FC = () => {
     fetch('/api/public/library')
       .then((r) => r.json())
       .then((d) => setItems(Array.isArray(d) ? d : []));
-  }, []);
+  }, [liveVersion]);
 
   const cats = [
     ['all', t('الكل', 'All')],
@@ -589,7 +641,7 @@ export const LibraryPage: React.FC = () => {
 };
 
 export const NewsAndEventsPage: React.FC = () => {
-  const { t, navigate } = useApp();
+  const { t, navigate, settings, liveVersion } = useApp();
   const [news, setNews] = useState<NewsItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [tab, setTab] = useState<'all' | 'news' | 'events'>('all');
@@ -609,7 +661,7 @@ export const NewsAndEventsPage: React.FC = () => {
         setEvents(Array.isArray(eData) ? eData : []);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [liveVersion]);
 
   const q = search.trim().toLowerCase();
   const filteredNews = news.filter(
@@ -695,9 +747,18 @@ export const NewsAndEventsPage: React.FC = () => {
               <section className="space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأنشطة والفعاليات', 'Activities & Events')}</h2>
-                  <button type="button" onClick={() => navigate('/events')} className="text-xs font-semibold text-blue-700 hover:underline">
+                  <a
+                    href="/events"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate('/events');
+                      }
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
                     {t('عرض صفحة الفعاليات المستقلة', 'Standalone Events View')}
-                  </button>
+                  </a>
                 </div>
 
                 {filteredEvents.length === 0 ? (
@@ -732,18 +793,30 @@ export const NewsAndEventsPage: React.FC = () => {
                             <h3 className="text-lg font-bold text-slate-950 font-display">{t(ev.title_ar, ev.title_en)}</h3>
                             <p className="text-sm text-slate-600 leading-relaxed">{t(ev.description_ar, ev.description_en)}</p>
                           </div>
-                          <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+                          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs text-slate-500">{ev.organizer}</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedEvent(ev);
-                                setRegMsg('');
-                              }}
-                              className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
-                            >
-                              {t('سجل حضورك الآن', 'Register Now')}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <a
+                                href={buildWhatsappShareHref(ev.title_ar, `/events/${ev.id}`, settings.site_url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'event', item_id: String(ev.id) })}
+                                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                              >
+                                <Share2 className="w-3.5 h-3.5" />
+                                <span>{t('واتساب', 'WhatsApp')}</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedEvent(ev);
+                                  setRegMsg('');
+                                }}
+                                className="px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-lg"
+                              >
+                                {t('سجل حضورك الآن', 'Register Now')}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -757,9 +830,18 @@ export const NewsAndEventsPage: React.FC = () => {
               <section className="space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأخبار والبيانات الرسمية', 'News & Press Releases')}</h2>
-                  <button type="button" onClick={() => navigate('/news')} className="text-xs font-semibold text-blue-700 hover:underline">
+                  <a
+                    href="/news"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        navigate('/news');
+                      }
+                    }}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
                     {t('أرشيف الأخبار بالتصنيفات', 'News Archive')}
-                  </button>
+                  </a>
                 </div>
 
                 {filteredNews.length === 0 ? (
@@ -769,20 +851,28 @@ export const NewsAndEventsPage: React.FC = () => {
                     {filteredNews.map((item) => (
                       <article
                         key={item.id}
-                        onClick={() => navigate(`/news/${item.slug}`)}
-                        className="cursor-pointer bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col transition-colors"
+                        className="bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col justify-between transition-colors"
                       >
-                        <div className="aspect-[4/3] bg-slate-100 relative">
-                          <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
-                          {item.logo_url && (
-                            <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
-                              <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="p-5 space-y-2.5 flex-1 flex flex-col justify-between">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1.5">
+                        <a
+                          href={`/news/${encodeURIComponent(item.slug)}`}
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              navigate(`/news/${item.slug}`);
+                            }
+                          }}
+                          className="flex flex-col flex-1 group"
+                        >
+                          <div className="aspect-[4/3] bg-slate-100 relative">
+                            <SafeImage src={item.cover_image} alt={item.cover_alt || item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
+                            {item.logo_url && (
+                              <div className="absolute top-2.5 end-2.5 bg-white/95 p-1 rounded-lg border border-slate-200 shadow-sm">
+                                <img src={item.logo_url} alt={item.department_ar || item.title_ar} className="w-8 h-8 object-contain rounded" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-5 pb-3 space-y-2.5 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                               <span className="font-semibold text-blue-700">{item.category}</span>
                               {item.department_ar && (
                                 <>
@@ -793,10 +883,35 @@ export const NewsAndEventsPage: React.FC = () => {
                               <span aria-hidden="true">·</span>
                               <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
                             </div>
-                            <h3 className="text-base font-bold text-slate-950 font-display leading-snug">{t(item.title_ar, item.title_en)}</h3>
-                            <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                            <h3 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
+                              {t(item.title_ar, item.title_en)}
+                            </h3>
+                            <p className="text-sm text-slate-600 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
                           </div>
-                          <span className="text-xs font-semibold text-blue-700 pt-2">{t('قراءة الخبر ←', 'Read more →')}</span>
+                        </a>
+                        <div className="px-5 pb-4 pt-2 flex items-center justify-between gap-2">
+                          <a
+                            href={`/news/${encodeURIComponent(item.slug)}`}
+                            onClick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                                e.preventDefault();
+                                navigate(`/news/${item.slug}`);
+                              }
+                            }}
+                            className="text-xs font-semibold text-blue-700 hover:underline"
+                          >
+                            {t('قراءة الخبر ←', 'Read more →')}
+                          </a>
+                          <a
+                            href={buildWhatsappShareHref(item.title_ar, `/news/${encodeURIComponent(item.slug)}`, settings.site_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'news', item_id: item.slug })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold"
+                          >
+                            <Share2 className="w-3 h-3" />
+                            <span>{t('واتساب', 'WhatsApp')}</span>
+                          </a>
                         </div>
                       </article>
                     ))}
