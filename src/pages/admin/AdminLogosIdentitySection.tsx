@@ -15,8 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch } from '../../lib/authFetch';
-import { uploadAdminFile } from './adminHelpers';
+import { adminRequest, uploadAdminFile } from './adminHelpers';
 import { SafeImage } from '../../components/SafeImage';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
 import type { BrandLogo } from '../../types';
@@ -54,6 +53,7 @@ export const AdminLogosIdentitySection: React.FC = () => {
   });
   const [savingSlots, setSavingSlots] = useState(false);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<BrandLogo | null>(null);
   const [form, setForm] = useState({
@@ -68,10 +68,21 @@ export const AdminLogosIdentitySection: React.FC = () => {
     assign_slot: ''
   });
 
+  const flash = (msg: string) => {
+    setErrorMsg('');
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 3500);
+  };
+
+  const flashError = (msg: string) => {
+    setNotice('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5000);
+  };
+
   const load = async () => {
-    const res = await apiFetch('/api/admin/brand-logos');
-    if (res.ok) {
-      const data = await res.json();
+    try {
+      const data = await adminRequest('/api/admin/brand-logos');
       setLogos(Array.isArray(data.logos) ? data.logos : []);
       setSlots({
         logo_url: data.settings?.logo_url || '',
@@ -81,6 +92,8 @@ export const AdminLogosIdentitySection: React.FC = () => {
         umbrella_logo_url: data.settings?.umbrella_logo_url || '',
         ministry_logo_url: data.settings?.ministry_logo_url || ''
       });
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل الشعارات');
     }
   };
 
@@ -88,76 +101,83 @@ export const AdminLogosIdentitySection: React.FC = () => {
     load();
   }, []);
 
-  const flash = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 3500);
-  };
-
   const saveQuickSlots = async () => {
     setSavingSlots(true);
     try {
-      const res = await apiFetch('/api/admin/brand-logos/quick-settings', {
+      await adminRequest('/api/admin/brand-logos/quick-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(slots)
       });
-      if (res.ok) {
-        await refreshBootstrap();
-        flash('تم حفظ توزيع الشعارات والأيقونات وتحديث الموقع الفوري بنجاح ✓');
-      }
+      await refreshBootstrap();
+      flash('تم حفظ توزيع الشعارات والأيقونات وتحديث الموقع الفوري بنجاح ✓');
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر حفظ الشعارات');
     } finally {
       setSavingSlots(false);
     }
   };
 
   const uploadToSlot = async (slotKey: string, file: File) => {
-    const url = await uploadAdminFile(file, 'logos');
-    const nextSlots = { ...slots, [slotKey]: url };
-    setSlots(nextSlots);
-    await apiFetch('/api/admin/brand-logos/quick-settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [slotKey]: url })
-    });
-    await refreshBootstrap();
-    flash('تم رفع الشعار الجديد وحفظه مباشرة في قاعدة البيانات ✓');
+    try {
+      const url = await uploadAdminFile(file, 'logos');
+      const nextSlots = { ...slots, [slotKey]: url };
+      setSlots(nextSlots);
+      await adminRequest('/api/admin/brand-logos/quick-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [slotKey]: url })
+      });
+      await refreshBootstrap();
+      flash('تم رفع الشعار الجديد وحفظه مباشرة في قاعدة البيانات ✓');
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر رفع وحفظ الشعار');
+    }
   };
 
   const assignLogoToSlot = async (logoId: number, slot: string, slotLabel: string) => {
-    const res = await apiFetch(`/api/admin/brand-logos/${logoId}/assign`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slot })
-    });
-    if (res.ok) {
+    try {
+      await adminRequest(`/api/admin/brand-logos/${logoId}/assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slot })
+      });
       await load();
       await refreshBootstrap();
       flash(`تم تعيين الشعار بنجاح لخانة: ${slotLabel} ✓`);
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تعيين الشعار');
     }
   };
 
   const saveLogoModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.logo_url) return;
-    const url = editing ? `/api/admin/brand-logos/${editing.id}` : '/api/admin/brand-logos';
-    const res = await apiFetch(url, {
-      method: editing ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form)
-    });
-    if (res.ok) {
+    try {
+      const url = editing ? `/api/admin/brand-logos/${editing.id}` : '/api/admin/brand-logos';
+      await adminRequest(url, {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form)
+      });
       setModalOpen(false);
       await load();
       await refreshBootstrap();
       flash(editing ? 'تم تعديل الشعار وتحديث الموقع ✓' : 'تمت إضافة الشعار الجديد بنجاح ✓');
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر حفظ الشعار');
     }
   };
 
   const deleteLogo = async (id: number) => {
-    await apiFetch(`/api/admin/brand-logos/${id}`, { method: 'DELETE' });
-    await load();
-    await refreshBootstrap();
-    flash('تم حذف الشعار بنجاح');
+    try {
+      await adminRequest(`/api/admin/brand-logos/${id}`, { method: 'DELETE' });
+      await load();
+      await refreshBootstrap();
+      flash('تم حذف الشعار بنجاح');
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر حذف الشعار');
+    }
   };
 
   const slotCards = [
@@ -177,6 +197,7 @@ export const AdminLogosIdentitySection: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="إدارة الشعارات والهوية البصرية"
         notice={notice}
+        error={errorMsg}
         onSave={saveQuickSlots}
         saving={savingSlots}
         saveLabel="حفظ الشعارات والهوية"

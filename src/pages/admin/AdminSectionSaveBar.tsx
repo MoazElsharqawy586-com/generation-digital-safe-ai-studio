@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Save } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Save } from 'lucide-react';
 
 interface AdminSectionSaveBarProps {
   sectionName: string;
   notice?: string;
   error?: string;
-  onSave?: () => Promise<boolean | void> | boolean | void;
+  onSave?: () => Promise<void> | void;
   saving?: boolean;
   saveLabel?: string;
   extraActions?: React.ReactNode;
@@ -21,23 +21,33 @@ export const AdminSectionSaveBar: React.FC<AdminSectionSaveBarProps> = ({
   extraActions
 }) => {
   const [localSaved, setLocalSaved] = useState(false);
+  const [localError, setLocalError] = useState('');
 
   const handleSave = async () => {
-    const result = onSave ? await onSave() : true;
-    if (result !== false) {
+    setLocalError('');
+    try {
+      if (onSave) {
+        await onSave();
+      }
       setLocalSaved(true);
       setTimeout(() => setLocalSaved(false), 3000);
+    } catch (err: any) {
+      setLocalError(err?.message || 'تعذر حفظ التعديلات');
     }
   };
 
+  const displayError = error || localError;
+
   return (
     <div className="space-y-3">
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs font-bold">
-          {error}
+      {displayError && (
+        <div className="p-3 bg-red-50 border border-red-200 text-red-900 rounded-xl text-xs font-bold flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+          <span>{displayError}</span>
         </div>
       )}
-      {(notice || localSaved) && (
+
+      {(notice || localSaved) && !displayError && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{notice || 'تم الحفظ بنجاح وتحديث بيانات الموقع ✓'}</span>

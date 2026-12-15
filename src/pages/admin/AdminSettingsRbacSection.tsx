@@ -1,18 +1,32 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, CheckSquare, Database, Download, Edit3, ExternalLink, HardDrive, KeyRound, Lock, Plus, RefreshCw, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { uploadAdminFile } from './adminHelpers';
-import { apiFetch } from '../../lib/authFetch';
+import { adminRequest, uploadAdminFile } from './adminHelpers';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
+import { WorkspaceSyncCard } from './WorkspaceSyncCard';
 
 export const AdminContactsTab: React.FC = () => {
   const [list, setList] = useState<any[]>([]);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const flash = (msg: string) => {
+    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
-  const load = () => apiFetch('/api/admin/contacts').then((r) => r.json()).then((d) => setList(Array.isArray(d) ? d : []));
+  const flashError = (msg: string) => {
+    setNotice('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5000);
+  };
+  const load = async () => {
+    try {
+      const d = await adminRequest('/api/admin/contacts');
+      setList(Array.isArray(d) ? d : []);
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل الرسائل');
+    }
+  };
   useEffect(() => { load(); }, []);
 
   return (
@@ -20,6 +34,7 @@ export const AdminContactsTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الرسائل والشكاوى"
         notice={notice}
+        error={errorMsg}
         onSave={async () => {
           await load();
           flash('تم حفظ ومزامنة حالة الرسائل بنجاح ✓');
@@ -55,9 +70,17 @@ export const AdminContactsTab: React.FC = () => {
                   <select
                     value={m.status}
                     onChange={async (e) => {
-                      await apiFetch(`/api/admin/contacts/${m.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: e.target.value }) });
-                      await load();
-                      flash('تم حفظ حالة الرسالة بنجاح ✓');
+                      try {
+                        await adminRequest(`/api/admin/contacts/${m.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ status: e.target.value })
+                        });
+                        await load();
+                        flash('تم حفظ حالة الرسالة بنجاح ✓');
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر تحديث حالة الرسالة');
+                      }
                     }}
                     className="px-2 py-1 border border-slate-200 rounded"
                   >
@@ -68,9 +91,13 @@ export const AdminContactsTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/admin/contacts/${m.id}`, { method: 'DELETE' });
-                      await load();
-                      flash('تم حذف الرسالة بنجاح ✓');
+                      try {
+                        await adminRequest(`/api/admin/contacts/${m.id}`, { method: 'DELETE' });
+                        await load();
+                        flash('تم حذف الرسالة بنجاح ✓');
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر حذف الرسالة');
+                      }
                     }}
                     className="p-1.5 text-red-600 hover:bg-red-50 rounded"
                     title="حذف الرسالة"
@@ -94,17 +121,26 @@ export const AdminSettingsTab: React.FC = () => {
   const [form, setForm] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const loadSettings = async () => {
+    try {
+      const d = await adminRequest('/api/admin/settings');
+      setForm(d || {});
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'تعذر تحميل الإعدادات');
+    }
+  };
 
   useEffect(() => {
-    apiFetch('/api/admin/settings')
-      .then((r) => r.json())
-      .then((d) => setForm(d || {}));
+    loadSettings();
   }, []);
 
   const persistSettings = async () => {
     setSaving(true);
+    setErrorMsg('');
     try {
-      await apiFetch('/api/admin/settings', {
+      await adminRequest('/api/admin/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form)
@@ -112,6 +148,10 @@ export const AdminSettingsTab: React.FC = () => {
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
       await refreshBootstrap();
+    } catch (err: any) {
+      setSaved(false);
+      setErrorMsg(err?.message || 'تعذر حفظ الإعدادات');
+      throw err;
     } finally {
       setSaving(false);
     }
@@ -119,7 +159,11 @@ export const AdminSettingsTab: React.FC = () => {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    await persistSettings();
+    try {
+      await persistSettings();
+    } catch {
+      // handled in errorMsg state
+    }
   };
 
   return (
@@ -127,10 +171,12 @@ export const AdminSettingsTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="إعدادات الموقع والهوية البصرية"
         notice={saved ? 'تم حفظ جميع الإعدادات وتحديث الموقع بنجاح ✓' : ''}
+        error={errorMsg}
         onSave={persistSettings}
         saving={saving}
         saveLabel="حفظ الإعدادات"
       />
+      <WorkspaceSyncCard onSynced={loadSettings} />
       <form onSubmit={save} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6 text-xs">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-950 font-display">إعدادات الموقع والهوية البصرية و SEO</h3>
@@ -515,14 +561,16 @@ export const AdminUsersRbacTab: React.FC = () => {
   const canEditAdmin = hasPermission('admins:edit');
   const canDeleteAdmin = hasPermission('admins:delete');
 
-  const load = () =>
-    apiFetch('/api/admin/admins')
-      .then((r) => r.json())
-      .then((d) => {
-        setAdmins(d.admins || []);
-        if (Array.isArray(d.permissionGroups)) setPermissionGroups(d.permissionGroups);
-        if (d.roleDefaults) setRoleDefaults(d.roleDefaults);
-      });
+  const load = async () => {
+    try {
+      const d = await adminRequest('/api/admin/admins');
+      setAdmins(d.admins || []);
+      if (Array.isArray(d.permissionGroups)) setPermissionGroups(d.permissionGroups);
+      if (d.roleDefaults) setRoleDefaults(d.roleDefaults);
+    } catch (e: any) {
+      setErr(e?.message || 'تعذر تحميل قائمة المشرفين');
+    }
+  };
   useEffect(() => {
     load();
   }, []);
@@ -575,18 +623,16 @@ export const AdminUsersRbacTab: React.FC = () => {
     setErr('');
     setOkMsg('');
     try {
-      const res = await apiFetch(`/api/admin/admins/${permModal.user_id}/permissions`, {
+      await adminRequest(`/api/admin/admins/${permModal.user_id}/permissions`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ permissions: permModal.perms })
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'تعذر حفظ الصلاحيات');
       setOkMsg(`تم تحديث الصلاحيات التفصيلية لحساب (${permModal.name}) بنجاح.`);
       setPermModal(null);
-      load();
+      await load();
     } catch (e: any) {
-      setErr(e.message);
+      setErr(e.message || 'تعذر حفظ الصلاحيات');
     } finally {
       setSavingPerms(false);
     }
@@ -599,6 +645,7 @@ export const AdminUsersRbacTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="إدارة المشرفين والصلاحيات"
         notice={okMsg}
+        error={err}
         onSave={async () => {
           await load();
           setOkMsg('تم حفظ ومزامنة بيانات المشرفين والصلاحيات بنجاح ✓');
@@ -630,17 +677,17 @@ export const AdminUsersRbacTab: React.FC = () => {
             e.preventDefault();
             setErr('');
             setOkMsg('');
-            const res = await apiFetch('/api/admin/admins', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(form)
-            });
-            const d = await res.json();
-            if (!res.ok) setErr(d.error || 'تعذر الإنشاء');
-            else {
+            try {
+              const d = await adminRequest('/api/admin/admins', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(form)
+              });
               setOkMsg(d.promoted ? 'تمت ترقية الحساب المسجل مسبقًا إلى مشرف بنجاح.' : 'تم إنشاء حساب المشرف الجديد بنجاح.');
               setForm({ name: '', email: '', password: '', admin_role: 'admin', title_ar: '' });
-              load();
+              await load();
+            } catch (e: any) {
+              setErr(e?.message || 'تعذر الإنشاء');
             }
           }}
           className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs"
@@ -696,12 +743,16 @@ export const AdminUsersRbacTab: React.FC = () => {
                       value={a.admin_role}
                       disabled={!canEditAdmin || (isTargetSuper && !isSuperAdmin)}
                       onChange={async (e) => {
-                        await apiFetch(`/api/admin/admins/${a.user_id}`, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ admin_role: e.target.value })
-                        });
-                        load();
+                        try {
+                          await adminRequest(`/api/admin/admins/${a.user_id}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ admin_role: e.target.value })
+                          });
+                          await load();
+                        } catch (error: any) {
+                          setErr(error?.message || 'تعذر تحديث الدور');
+                        }
                       }}
                       className="px-2 py-1 border border-slate-200 rounded disabled:opacity-60"
                     >
@@ -732,12 +783,16 @@ export const AdminUsersRbacTab: React.FC = () => {
                       type="button"
                       disabled={!canEditAdmin || (isTargetSuper && !isSuperAdmin)}
                       onClick={async () => {
-                        await apiFetch(`/api/admin/admins/${a.user_id}`, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ status: a.status === 'active' ? 'suspended' : 'active' })
-                        });
-                        load();
+                        try {
+                          await adminRequest(`/api/admin/admins/${a.user_id}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: a.status === 'active' ? 'suspended' : 'active' })
+                          });
+                          await load();
+                        } catch (error: any) {
+                          setErr(error?.message || 'تعذر تغيير الحالة');
+                        }
                       }}
                       className={`font-semibold ${a.status === 'active' ? 'text-emerald-700' : 'text-red-600'} disabled:opacity-50`}
                     >
@@ -786,8 +841,12 @@ export const AdminUsersRbacTab: React.FC = () => {
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/api/admin/admins/${a.user_id}`, { method: 'DELETE' });
-                            load();
+                            try {
+                              await adminRequest(`/api/admin/admins/${a.user_id}`, { method: 'DELETE' });
+                              await load();
+                            } catch (error: any) {
+                              setErr(error?.message || 'تعذر حذف المشرف');
+                            }
                           }}
                           className="p-1 text-red-600 hover:bg-red-50 rounded"
                         >
@@ -931,17 +990,17 @@ export const AdminUsersRbacTab: React.FC = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                const res = await apiFetch(`/api/admin/admins/${pwdEdit.user_id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ password: pwdEdit.password })
-                });
-                if (res.ok) {
+                setErr('');
+                try {
+                  await adminRequest(`/api/admin/admins/${pwdEdit.user_id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: pwdEdit.password })
+                  });
                   setPwdEdit(null);
                   setOkMsg('تم تحديث كلمة مرور المشرف بنجاح.');
-                } else {
-                  const d = await res.json();
-                  setErr(d.error || 'تعذر تغيير كلمة المرور');
+                } catch (error: any) {
+                  setErr(error?.message || 'تعذر تغيير كلمة المرور');
                 }
               }}
               className="space-y-3"
@@ -972,19 +1031,18 @@ export const AdminUsersRbacTab: React.FC = () => {
               onSubmit={async (e) => {
                 e.preventDefault();
                 setErr('');
-                const res = await apiFetch(`/api/admin/admins/${editingAdmin.user_id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(editingAdmin)
-                });
-                const d = await res.json();
-                if (!res.ok) {
-                  setErr(d.error || 'تعذر حفظ تعديل البيانات');
-                  return;
+                try {
+                  await adminRequest(`/api/admin/admins/${editingAdmin.user_id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(editingAdmin)
+                  });
+                  setEditingAdmin(null);
+                  setOkMsg(`تم حفظ تعديلات بيانات المشرف (${editingAdmin.name}) بنجاح ✓`);
+                  await load();
+                } catch (error: any) {
+                  setErr(error?.message || 'تعذر حفظ تعديل البيانات');
                 }
-                setEditingAdmin(null);
-                setOkMsg(`تم حفظ تعديلات بيانات المشرف (${editingAdmin.name}) بنجاح ✓`);
-                load();
               }}
               className="space-y-3"
             >
@@ -1034,7 +1092,16 @@ export const AdminUsersRbacTab: React.FC = () => {
 export const AdminAuditLogsTab: React.FC = () => {
   const [logs, setLogs] = useState<any[]>([]);
   const [notice, setNotice] = useState('');
-  const load = () => apiFetch('/api/admin/audit-logs').then((r) => r.json()).then((d) => setLogs(Array.isArray(d) ? d : []));
+  const [errorMsg, setErrorMsg] = useState('');
+  const load = async () => {
+    try {
+      setErrorMsg('');
+      const d = await adminRequest('/api/admin/audit-logs');
+      setLogs(Array.isArray(d) ? d : []);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'تعذر تحميل سجل النشاط');
+    }
+  };
   useEffect(() => {
     load();
   }, []);
@@ -1044,6 +1111,7 @@ export const AdminAuditLogsTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="سجل النشاط والمراجعة"
         notice={notice}
+        error={errorMsg}
         saveLabel="حفظ وتحديث السجل"
         onSave={async () => {
           await load();

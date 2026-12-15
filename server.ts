@@ -51,7 +51,7 @@ const isProd =
 const PORT = isProd ? Number(process.env.PORT) || 3000 : 3000;
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 

@@ -3804,4 +3804,182 @@ router.get('/audit-logs', requirePermission('audit'), (_req: AuthedRequest, res:
   res.json(db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200').all());
 });
 
+// ==================== WORKSPACE STATUS & SNAPSHOT SYNC ====================
+const SNAPSHOT_CONTENT_TABLES = [
+  'settings',
+  'brand_logos',
+  'committees',
+  'leadership',
+  'committee_members',
+  'news',
+  'events',
+  'trainings',
+  'projects',
+  'partners',
+  'albums',
+  'gallery',
+  'digital_library',
+  'join_questions',
+  'card_designs',
+  'card_logos',
+  'certificates'
+] as const;
+
+const SNAPSHOT_MEMBER_TABLES = ['members', 'membership_cards'] as const;
+
+router.get('/workspace-status', requireAnyPermission(['dashboard', 'settings']), (req: AuthedRequest, res: Response) => {
+  const lastAudit = db.prepare('SELECT action, entity_type, admin_email, created_at FROM audit_logs ORDER BY id DESC LIMIT 1').get() || null;
+  const auditCount = (db.prepare('SELECT COUNT(*) as c FROM audit_logs').get() as { c: number }).c;
+  const counts = {
+    members: (db.prepare('SELECT COUNT(*) as c FROM members').get() as { c: number }).c,
+    applications: (db.prepare('SELECT COUNT(*) as c FROM membership_applications').get() as { c: number }).c,
+    leadership: (db.prepare('SELECT COUNT(*) as c FROM leadership').get() as { c: number }).c,
+    committees: (db.prepare('SELECT COUNT(*) as c FROM committees').get() as { c: number }).c,
+    news: (db.prepare('SELECT COUNT(*) as c FROM news').get() as { c: number }).c,
+    events: (db.prepare('SELECT COUNT(*) as c FROM events').get() as { c: number }).c,
+    trainings: (db.prepare('SELECT COUNT(*) as c FROM trainings').get() as { c: number }).c,
+    projects: (db.prepare('SELECT COUNT(*) as c FROM projects').get() as { c: number }).c,
+    partners: (db.prepare('SELECT COUNT(*) as c FROM partners').get() as { c: number }).c,
+    certificates: (db.prepare('SELECT COUNT(*) as c FROM certificates').get() as { c: number }).c,
+    brandLogos: (db.prepare('SELECT COUNT(*) as c FROM brand_logos').get() as { c: number }).c,
+    settings: (db.prepare('SELECT COUNT(*) as c FROM settings').get() as { c: number }).c
+  };
+  res.json({
+    host: req.get('host') || '',
+    auditCount,
+    lastAudit,
+    counts
+  });
+});
+
+router.get('/workspace-snapshot', requirePermission('settings'), (req: AuthedRequest, res: Response) => {
+  const includeFiles = req.query.includeFiles !== '0';
+  const includeMembers = req.query.includeMembers !== '0';
+  const tables: Record<string, any[]> = {};
+
+  for (const tbl of SNAPSHOT_CONTENT_TABLES) {
+    tables[tbl] = db.prepare(`SELECT * FROM ${tbl}`).all();
+  }
+  if (includeMembers) {
+    for (const tbl of SNAPSHOT_MEMBER_TABLES) {
+      tables[tbl] = db.prepare(`SELECT * FROM ${tbl}`).all();
+    }
+  }
+
+  const uploaded_files: { relPath: string; base64: string }[] = [];
+  if (includeFiles) {
+    const allowedFolders = ['images', 'logos', 'avatars', 'documents', 'media'];
+    let totalBytes = 0;
+    const MAX_TOTAL_BYTES = 15 * 1024 * 1024;
+    for (const folder of allowedFolders) {
+      const dir = path.resolve(process.cwd(), 'uploads', folder);
+      if (!fs.existsSync(dir)) continue;
+      for (const fileName of fs.readdirSync(dir)) {
+        const fullPath = path.join(dir, fileName);
+        try {
+          const stat = fs.statSync(fullPath);
+          if (!stat.isFile() || stat.size > 3 * 1024 * 1024) continue;
+          if (totalBytes + stat.size > MAX_TOTAL_BYTES) break;
+          totalBytes += stat.size;
+          uploaded_files.push({
+            relPath: `/uploads/${folder}/${fileName}`,
+            base64: fs.readFileSync(fullPath).toString('base64')
+          });
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  }
+
+  res.json({
+    version: 1,
+    exported_at: new Date().toISOString(),
+    source_host: req.get('host') || '',
+    tables,
+    uploaded_files
+  });
+});
+
+router.post('/workspace-snapshot/import', requirePermission('settings'), (req: AuthedRequest, res: Response) => {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || !body.tables || typeof body.tables !== 'object') {
+    res.status(400).json({ error: 'صيغة ملف النسخة الاحتياطية غير صالحة' });
+    return;
+  }
+
+  const allowedFolders = new Set(['images', 'logos', 'avatars', 'documents', 'media']);
+  let restoredFiles = 0;
+  if (Array.isArray(body.uploaded_files)) {
+    for (const f of body.uploaded_files) {
+      if (!f || typeof f.relPath !== 'string' || typeof f.base64 !== 'string') continue;
+      const parts = f.relPath.replace(/^\/+/, '').split('/');
+      if (parts.length !== 3 || parts[0] !== 'uploads' || !allowedFolders.has(parts[1])) continue;
+      const safeName = path.basename(parts[2]).replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!safeName || safeName === '.' || safeName === '..') continue;
+      const targetDir = path.resolve(process.cwd(), 'uploads', parts[1]);
+      if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, safeName), Buffer.from(f.base64, 'base64'));
+      restoredFiles++;
+    }
+  }
+
+  const importedTables: string[] = [];
+  const allAllowedTables = [...SNAPSHOT_CONTENT_TABLES, ...SNAPSHOT_MEMBER_TABLES];
+  const validUserIds = new Set<number>(
+    (db.prepare('SELECT id FROM users').all() as { id: number }[]).map((u) => Number(u.id))
+  );
+
+  db.pragma('foreign_keys = OFF');
+  try {
+    const tx = db.transaction(() => {
+      for (const tbl of allAllowedTables) {
+        const rows = body.tables[tbl];
+        if (!Array.isArray(rows)) continue;
+
+        if (tbl === 'settings') {
+          const upsert = db.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))");
+          for (const r of rows) {
+            if (r && typeof r.key === 'string') {
+              upsert.run(r.key, String(r.value ?? ''));
+            }
+          }
+          importedTables.push(tbl);
+          continue;
+        }
+
+        const tableCols = (db.prepare(`PRAGMA table_info(${tbl})`).all() as { name: string }[]).map((c) => c.name);
+        if (tableCols.length === 0) continue;
+
+        db.prepare(`DELETE FROM ${tbl}`).run();
+        for (const r of rows) {
+          if (!r || typeof r !== 'object') continue;
+          const cols = tableCols.filter((c) => Object.prototype.hasOwnProperty.call(r, c));
+          if (cols.length === 0) continue;
+          const placeholders = cols.map(() => '?').join(', ');
+          const values = cols.map((c) => {
+            if ((tbl === 'members' || tbl === 'committee_members') && c === 'user_id' && r[c] != null) {
+              return validUserIds.has(Number(r[c])) ? Number(r[c]) : null;
+            }
+            return r[c];
+          });
+          db.prepare(`INSERT OR REPLACE INTO ${tbl} (${cols.join(', ')}) VALUES (${placeholders})`).run(...values);
+        }
+        importedTables.push(tbl);
+      }
+    });
+    tx();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+
+  logAudit(req, 'import_workspace_snapshot', 'system', 'snapshot', {
+    source_host: body.source_host || '',
+    importedTables,
+    restoredFiles
+  });
+  syncPublicSeoFiles();
+  res.json({ success: true, importedTables, restoredFiles });
+});
+
 export default router;

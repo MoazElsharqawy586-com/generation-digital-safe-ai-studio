@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Edit3, ExternalLink, Eye, EyeOff, FileText, Globe, GraduationCap, Image as ImageIcon, Save, ShieldAlert, Sparkles, Star, Trash2, Upload, X } from 'lucide-react';
+import { Award, CheckCircle2, Edit3, ExternalLink, Globe, GraduationCap, Image as ImageIcon, Plus, Save, Sparkles, Star, Trash2, Upload, Users, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { uploadAdminFile, uploadAdminFileWithMeta, validateAdminUploadFile } from './adminHelpers';
+import { adminRequest, uploadAdminFile } from './adminHelpers';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
-import { apiFetch } from '../../lib/authFetch';
 import { normalizeExternalUrl } from '../../lib/url';
 import { ACTIVITY_TYPE_LABELS, CertificateView } from '../../components/CertificateView';
 
@@ -38,25 +37,36 @@ export const AdminMediaLibraryTab: React.FC = () => {
   const [libForm, setLibForm] = useState({ title_ar: '', category: 'pdf_guide', description_ar: '', file_url: '', external_url: '' });
   const [editingLib, setEditingLib] = useState<any | null>(null);
   const [notice, setNotice] = useState('');
-
-  const load = async () => {
-    const [m, l] = await Promise.all([
-      apiFetch('/api/admin/media').then((r) => r.json()),
-      apiFetch('/api/admin/library').then((r) => r.json())
-    ]);
-    setMedia({
-      albums: m.albums || [],
-      items: m.items || [],
-      entities: m.entities || { news: [], projects: [], events: [] }
-    });
-    setLibrary(Array.isArray(l) ? l : []);
-  };
-  useEffect(() => { load(); }, []);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const flashNotice = (msg: string) => {
+    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3000);
   };
+  const flashError = (msg: string) => {
+    setNotice('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5000);
+  };
+
+  const load = async () => {
+    try {
+      const [m, l] = await Promise.all([
+        adminRequest('/api/admin/media'),
+        adminRequest('/api/admin/library')
+      ]);
+      setMedia({
+        albums: m.albums || [],
+        items: m.items || [],
+        entities: m.entities || { news: [], projects: [], events: [] }
+      });
+      setLibrary(Array.isArray(l) ? l : []);
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل المعرض والمكتبة');
+    }
+  };
+  useEffect(() => { load(); }, []);
 
   const getTargetOptions = (entityType: string) => {
     if (entityType === 'news') return media.entities.news || [];
@@ -74,18 +84,20 @@ export const AdminMediaLibraryTab: React.FC = () => {
   };
 
   const setAsMainCover = async (item: any) => {
-    const res = await apiFetch(`/api/admin/gallery/${item.id}/set-cover`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        entity_type: item.entity_type,
-        entity_id: item.entity_id
-      })
-    });
-    if (res.ok) {
+    try {
+      await adminRequest(`/api/admin/gallery/${item.id}/set-cover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entity_type: item.entity_type,
+          entity_id: item.entity_id
+        })
+      });
       flashNotice('تم تعيين الصورة كصورة رئيسية وحفظها بنجاح ✓');
       load();
       refreshBootstrap();
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تعيين الصورة');
     }
   };
 
@@ -94,6 +106,7 @@ export const AdminMediaLibraryTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="المعرض والمكتبة الرقمية"
         notice={notice}
+        error={errorMsg}
         saveLabel="حفظ وتحديث المعرض والمكتبة"
         onSave={async () => {
           await load();
@@ -120,10 +133,14 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await apiFetch('/api/admin/albums', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(albumForm) });
-              setAlbumForm({ title_ar: '', category: 'events', description_ar: '' });
-              flashNotice('تم إنشاء وحفظ الألبوم ✓');
-              load();
+              try {
+                await adminRequest('/api/admin/albums', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(albumForm) });
+                setAlbumForm({ title_ar: '', category: 'events', description_ar: '' });
+                flashNotice('تم إنشاء وحفظ الألبوم ✓');
+                load();
+              } catch (err: any) {
+                flashError(err?.message || 'تعذر إنشاء الألبوم');
+              }
             }}
             className="lg:col-span-4 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
           >
@@ -143,28 +160,32 @@ export const AdminMediaLibraryTab: React.FC = () => {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await apiFetch('/api/admin/gallery', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  ...mediaForm,
-                  album_id: mediaForm.album_id ? Number(mediaForm.album_id) : null,
-                  entity_id: mediaForm.entity_id ? Number(mediaForm.entity_id) : null
-                })
-              });
-              setMediaForm({
-                album_id: '',
-                media_type: 'image',
-                title_ar: '',
-                caption_ar: '',
-                alt_text: '',
-                url: '',
-                event_date: '',
-                entity_type: 'none',
-                entity_id: ''
-              });
-              flashNotice('تم حفظ وإضافة الوسائط إلى قاعدة البيانات ✓');
-              load();
+              try {
+                await adminRequest('/api/admin/gallery', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    ...mediaForm,
+                    album_id: mediaForm.album_id ? Number(mediaForm.album_id) : null,
+                    entity_id: mediaForm.entity_id ? Number(mediaForm.entity_id) : null
+                  })
+                });
+                setMediaForm({
+                  album_id: '',
+                  media_type: 'image',
+                  title_ar: '',
+                  caption_ar: '',
+                  alt_text: '',
+                  url: '',
+                  event_date: '',
+                  entity_type: 'none',
+                  entity_id: ''
+                });
+                flashNotice('تم حفظ وإضافة الوسائط إلى قاعدة البيانات ✓');
+                load();
+              } catch (err: any) {
+                flashError(err?.message || 'تعذر حفظ الوسائط');
+              }
             }}
             className="lg:col-span-8 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
           >
@@ -243,9 +264,13 @@ export const AdminMediaLibraryTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiFetch(`/api/admin/albums/${alb.id}`, { method: 'DELETE' });
-                        flashNotice('تم حذف الألبوم وحفظ التغييرات ✓');
-                        load();
+                        try {
+                          await adminRequest(`/api/admin/albums/${alb.id}`, { method: 'DELETE' });
+                          flashNotice('تم حذف الألبوم وحفظ التغييرات ✓');
+                          load();
+                        } catch (err: any) {
+                          flashError(err?.message || 'تعذر حذف الألبوم');
+                        }
                       }}
                       className="p-1 text-red-600 hover:bg-red-50 rounded"
                       title="حذف الألبوم"
@@ -278,14 +303,18 @@ export const AdminMediaLibraryTab: React.FC = () => {
             <button
               type="button"
               onClick={async () => {
-                await apiFetch(`/api/admin/albums/${editingAlbum.id}`, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(editingAlbum)
-                });
-                setEditingAlbum(null);
-                flashNotice('تم حفظ تعديلات الألبوم بنجاح ✓');
-                load();
+                try {
+                  await adminRequest(`/api/admin/albums/${editingAlbum.id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(editingAlbum)
+                  });
+                  setEditingAlbum(null);
+                  flashNotice('تم حفظ تعديلات الألبوم بنجاح ✓');
+                  load();
+                } catch (err: any) {
+                  flashError(err?.message || 'تعذر حفظ الألبوم');
+                }
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg font-semibold"
             >
@@ -341,22 +370,26 @@ export const AdminMediaLibraryTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/admin/gallery/${editingItem.id}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          title_ar: editingItem.title_ar,
-                          caption_ar: editingItem.caption_ar,
-                          alt_text: editingItem.alt_text,
-                          url: editingItem.url,
-                          thumbnail_url: editingItem.url,
-                          entity_type: editingItem.entity_type || 'none',
-                          entity_id: editingItem.entity_id ? Number(editingItem.entity_id) : null
-                        })
-                      });
-                      setEditingItem(null);
-                      flashNotice('تم حفظ وتحديث بيانات الصورة ✓');
-                      load();
+                      try {
+                        await adminRequest(`/api/admin/gallery/${editingItem.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            title_ar: editingItem.title_ar,
+                            caption_ar: editingItem.caption_ar,
+                            alt_text: editingItem.alt_text,
+                            url: editingItem.url,
+                            thumbnail_url: editingItem.url,
+                            entity_type: editingItem.entity_type || 'none',
+                            entity_id: editingItem.entity_id ? Number(editingItem.entity_id) : null
+                          })
+                        });
+                        setEditingItem(null);
+                        flashNotice('تم حفظ وتحديث بيانات الصورة ✓');
+                        load();
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر حفظ التعديلات');
+                      }
                     }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-lg font-semibold"
                   >
@@ -417,9 +450,13 @@ export const AdminMediaLibraryTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/admin/gallery/${item.id}`, { method: 'DELETE' });
-                      flashNotice('تم حذف العنصر وحفظ التغييرات ✓');
-                      load();
+                      try {
+                        await adminRequest(`/api/admin/gallery/${item.id}`, { method: 'DELETE' });
+                        flashNotice('تم حذف العنصر وحفظ التغييرات ✓');
+                        load();
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر حذف العنصر');
+                      }
                     }}
                     className="text-red-600 p-1 hover:bg-red-50 rounded"
                     title="حذف"
@@ -452,10 +489,14 @@ export const AdminMediaLibraryTab: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await apiFetch('/api/admin/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(libForm) });
-            setLibForm({ title_ar: '', category: 'pdf_guide', description_ar: '', file_url: '', external_url: '' });
-            flashNotice('تم حفظ وإضافة العنصر إلى المكتبة الرقمية ✓');
-            load();
+            try {
+              await adminRequest('/api/admin/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(libForm) });
+              setLibForm({ title_ar: '', category: 'pdf_guide', description_ar: '', file_url: '', external_url: '' });
+              flashNotice('تم حفظ وإضافة العنصر إلى المكتبة الرقمية ✓');
+              load();
+            } catch (err: any) {
+              flashError(err?.message || 'تعذر إضافة العنصر');
+            }
           }}
           className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
         >
@@ -499,9 +540,13 @@ export const AdminMediaLibraryTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    await apiFetch(`/api/admin/library/${item.id}`, { method: 'DELETE' });
-                    flashNotice('تم حذف العنصر من المكتبة وحفظ التغييرات ✓');
-                    load();
+                    try {
+                      await adminRequest(`/api/admin/library/${item.id}`, { method: 'DELETE' });
+                      flashNotice('تم حذف العنصر من المكتبة وحفظ التغييرات ✓');
+                      load();
+                    } catch (err: any) {
+                      flashError(err?.message || 'تعذر حذف العنصر');
+                    }
                   }}
                   className="text-red-600 p-1 hover:bg-red-50 rounded"
                 >
@@ -523,14 +568,18 @@ export const AdminMediaLibraryTab: React.FC = () => {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await apiFetch(`/api/admin/library/${editingLib.id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(editingLib)
-                  });
-                  setEditingLib(null);
-                  flashNotice('تم حفظ تعديلات المكتبة الرقمية ✓');
-                  load();
+                  try {
+                    await adminRequest(`/api/admin/library/${editingLib.id}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(editingLib)
+                    });
+                    setEditingLib(null);
+                    flashNotice('تم حفظ تعديلات المكتبة الرقمية ✓');
+                    load();
+                  } catch (err: any) {
+                    flashError(err?.message || 'تعذر تعديل العنصر');
+                  }
                 }}
                 className="space-y-3"
               >
@@ -582,7 +631,6 @@ export const AdminCertificatesTab: React.FC = () => {
     events: []
   });
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'hidden' | 'suspended'>('all');
   const [recipientMode, setRecipientMode] = useState<'members' | 'program' | 'manual'>('members');
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
@@ -594,24 +642,14 @@ export const AdminCertificatesTab: React.FC = () => {
   const [selectedRegIds, setSelectedRegIds] = useState<number[]>([]);
   const [loadingRegs, setLoadingRegs] = useState(false);
 
-  // Uploaded Official Certificate File (PNG/JPG/PDF) with preview-before-save support
-  const [pendingCertFile, setPendingCertFile] = useState<File | null>(null);
-  const [pendingCertPreviewUrl, setPendingCertPreviewUrl] = useState('');
-  const [pendingCertMime, setPendingCertMime] = useState('');
-  const [uploadedCertUrl, setUploadedCertUrl] = useState('');
-  const [uploadedCertMime, setUploadedCertMime] = useState('');
-  const [uploadedCertName, setUploadedCertName] = useState('');
-  const [uploadingCert, setUploadingCert] = useState(false);
-
+  // Studio fields (editable manually or generated by AI)
   const [studio, setStudio] = useState({
     activity_type: 'training' as 'training' | 'workshop' | 'periodic' | 'honor',
     training_id: '',
     event_id: '',
-    title_ar: 'شهادة إتمام برنامج تدريبي معتمد',
+    title_ar: 'شهادة إتمام وتقدير رسمية',
     subtitle_ar: 'SAFE DIGITAL GENERATION — شهادة معتمدة',
     course_title: '',
-    organizer_snapshot: 'مبادرة جيل رقمي آمن',
-    training_date_snapshot: new Date().toISOString().slice(0, 10),
     body_text_ar: 'تشهد إدارة مبادرة جيل رقمي آمن بأن المشارك / المتدرب قد أتم بنجاح جميع المتطلبات والمهارات العملية المقررة في:',
     issue_date: new Date().toISOString().slice(0, 10),
     trainer_name: 'لجنة التدريب والتثقيف',
@@ -619,129 +657,51 @@ export const AdminCertificatesTab: React.FC = () => {
     grade_ar: 'اجتياز بنجاح',
     template_style: 'official_navy',
     primary_color: '#0A192F',
-    accent_color: '#06B6D4',
-    is_published: true
+    accent_color: '#06B6D4'
   });
 
-  // Optional AI Helper (collapsed by default; never overrides an uploaded certificate file)
-  const [showAiStudio, setShowAiStudio] = useState(false);
+  // AI Tool State
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiError, setAiError] = useState('');
 
   const [issuing, setIssuing] = useState(false);
-  const [previewCert, setPreviewCert] = useState<any | null>(null);
   const [editingCert, setEditingCert] = useState<any | null>(null);
-  const [editingCertPendingFile, setEditingCertPendingFile] = useState<File | null>(null);
-  const [editingCertPreviewUrl, setEditingCertPreviewUrl] = useState('');
-  const [editingCertPreviewMime, setEditingCertPreviewMime] = useState('');
-  const [savingEditCert, setSavingEditCert] = useState(false);
-  const [suspendModalCert, setSuspendModalCert] = useState<{ id: number; recipient_name: string; certificate_number: string; reason: string } | null>(null);
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const flashNotice = (msg: string) => {
     setErrorMsg('');
     setNotice(msg);
-    setTimeout(() => setNotice(''), 4500);
+    setTimeout(() => setNotice(''), 4000);
   };
 
   const flashError = (msg: string) => {
     setNotice('');
     setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5500);
+    setTimeout(() => setErrorMsg(''), 5000);
   };
 
   const load = async () => {
-    const [certsData, optsData] = await Promise.all([
-      apiFetch(`/api/admin/certificates?search=${encodeURIComponent(search)}`).then((r) => r.json()),
-      apiFetch('/api/admin/certificates/options').then((r) => (r.ok ? r.json() : { members: [], trainings: [], events: [] }))
-    ]);
-    setCerts(Array.isArray(certsData) ? certsData : []);
-    setOptions({
-      members: Array.isArray(optsData?.members) ? optsData.members : [],
-      trainings: Array.isArray(optsData?.trainings) ? optsData.trainings : [],
-      events: Array.isArray(optsData?.events) ? optsData.events : []
-    });
+    try {
+      const [certsData, optsData] = await Promise.all([
+        adminRequest(`/api/admin/certificates?search=${encodeURIComponent(search)}`),
+        adminRequest('/api/admin/certificates/options').catch(() => ({ members: [], trainings: [], events: [] }))
+      ]);
+      setCerts(Array.isArray(certsData) ? certsData : []);
+      setOptions({
+        members: Array.isArray(optsData?.members) ? optsData.members : [],
+        trainings: Array.isArray(optsData?.trainings) ? optsData.trainings : [],
+        events: Array.isArray(optsData?.events) ? optsData.events : []
+      });
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل الشهادات');
+    }
   };
 
   useEffect(() => {
     load();
   }, []);
-
-  useEffect(() => {
-    return () => {
-      if (pendingCertPreviewUrl && pendingCertPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(pendingCertPreviewUrl);
-      }
-    };
-  }, [pendingCertPreviewUrl]);
-
-  const clearPendingUpload = () => {
-    if (pendingCertPreviewUrl && pendingCertPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(pendingCertPreviewUrl);
-    }
-    setPendingCertFile(null);
-    setPendingCertPreviewUrl('');
-    setPendingCertMime('');
-  };
-
-  const handleSelectOfficialCertFile = (file: File) => {
-    try {
-      validateAdminUploadFile(file);
-      if (pendingCertPreviewUrl && pendingCertPreviewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(pendingCertPreviewUrl);
-      }
-      const objectUrl = URL.createObjectURL(file);
-      setPendingCertFile(file);
-      setPendingCertPreviewUrl(objectUrl);
-      setPendingCertMime(file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'));
-      setErrorMsg('');
-    } catch (err: any) {
-      flashError(err?.message || 'ملف الشهادة غير صالح');
-    }
-  };
-
-  const commitPendingOfficialCertFile = async (saveToTrainingToo = false): Promise<{ url: string; mime: string; name: string } | null> => {
-    if (!pendingCertFile) {
-      if (!uploadedCertUrl) return null;
-      return { url: uploadedCertUrl, mime: uploadedCertMime, name: uploadedCertName };
-    }
-    setUploadingCert(true);
-    try {
-      const meta = await uploadAdminFileWithMeta(pendingCertFile, 'certificates');
-      setUploadedCertUrl(meta.url);
-      setUploadedCertMime(meta.mimetype);
-      setUploadedCertName(meta.originalName || meta.filename);
-      clearPendingUpload();
-
-      if (saveToTrainingToo && studio.training_id) {
-        const res = await apiFetch(`/api/admin/trainings/${studio.training_id}/certificate-template`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            certificate_image_url: meta.url,
-            certificate_image_mime: meta.mimetype,
-            certificate_file_name: meta.originalName || meta.filename
-          })
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || 'تم رفع الملف ولكن تعذر ربطه بالتدريب');
-        }
-        await load();
-        flashNotice('تم حفظ صورة الشهادة الرسمية وربطها بالتدريب بنجاح ✓');
-      } else {
-        flashNotice('تم رفع واعتماد ملف الشهادة الرسمية بنجاح ✓');
-      }
-      return { url: meta.url, mime: meta.mimetype, name: meta.originalName || meta.filename };
-    } catch (err: any) {
-      flashError(err?.message || 'تعذر رفع ملف الشهادة الرسمية');
-      return null;
-    } finally {
-      setUploadingCert(false);
-    }
-  };
 
   const loadProgramRegistrants = async (type: 'training' | 'event', id: string) => {
     if (!id) {
@@ -751,11 +711,12 @@ export const AdminCertificatesTab: React.FC = () => {
     }
     setLoadingRegs(true);
     try {
-      const res = await apiFetch(`/api/admin/certificates/program-registrants?source_type=${type}&source_id=${id}`);
-      const data = await res.json();
+      const data = await adminRequest(`/api/admin/certificates/program-registrants?source_type=${type}&source_id=${id}`);
       const list = Array.isArray(data) ? data : [];
       setRegistrants(list);
       setSelectedRegIds(list.filter((r) => !r.already_certified && (type === 'event' || r.status !== 'pending')).map((r) => r.id));
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل المسجلين');
     } finally {
       setLoadingRegs(false);
     }
@@ -766,19 +727,13 @@ export const AdminCertificatesTab: React.FC = () => {
     if (type === 'training') {
       const tr = options.trainings.find((t) => String(t.id) === id);
       if (tr) {
-        clearPendingUpload();
-        setUploadedCertUrl(tr.certificate_image_url || '');
-        setUploadedCertMime(tr.certificate_image_mime || '');
-        setUploadedCertName(tr.certificate_file_name || '');
         setStudio((prev) => ({
           ...prev,
           activity_type: 'training',
           training_id: id,
           event_id: '',
           course_title: tr.title_ar || prev.course_title,
-          organizer_snapshot: tr.organizer_ar || prev.organizer_snapshot || 'مبادرة جيل رقمي آمن',
-          training_date_snapshot: tr.start_date || prev.issue_date,
-          trainer_name: tr.trainer_name || tr.organizer_ar || prev.trainer_name,
+          trainer_name: tr.trainer_name || prev.trainer_name,
           hours_count: Number(tr.hours || 0),
           title_ar: 'شهادة إتمام برنامج تدريبي معتمد'
         }));
@@ -793,8 +748,6 @@ export const AdminCertificatesTab: React.FC = () => {
           event_id: id,
           training_id: '',
           course_title: ev.title_ar || prev.course_title,
-          organizer_snapshot: ev.organizer || 'مبادرة جيل رقمي آمن',
-          training_date_snapshot: ev.event_date || prev.issue_date,
           trainer_name: ev.organizer || prev.trainer_name,
           title_ar: isPeriodic ? 'شهادة مشاركة وتميز في الدوري التوعوي' : 'شهادة حضور ومشاركة في ورشة عمل'
         }));
@@ -811,7 +764,7 @@ export const AdminCertificatesTab: React.FC = () => {
     setAiGenerating(true);
     setAiError('');
     try {
-      const res = await apiFetch('/api/admin/certificates/ai-generate', {
+      const data = await adminRequest('/api/admin/certificates/ai-generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -823,11 +776,6 @@ export const AdminCertificatesTab: React.FC = () => {
           style_preference: CERT_STYLE_OPTIONS.find((s) => s.id === studio.template_style)?.label || ''
         })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setAiError(data.error || 'تعذر إنشاء الشهادة بالذكاء الاصطناعي');
-        return;
-      }
       setStudio((prev) => ({
         ...prev,
         title_ar: data.title_ar || prev.title_ar,
@@ -840,9 +788,9 @@ export const AdminCertificatesTab: React.FC = () => {
         primary_color: data.primary_color || prev.primary_color,
         accent_color: data.accent_color || prev.accent_color
       }));
-      flashNotice('تمت صياغة بيانات الشهادة بنجاح ✓');
-    } catch {
-      setAiError('حدث خطأ في الاتصال بخادم الذكاء الاصطناعي.');
+      flashNotice('تم إنشاء محتوى وتصميم الشهادة بالذكاء الاصطناعي بنجاح ✨ يمكنك المراجعة ثم إصدارها للأعضاء.');
+    } catch (err: any) {
+      setAiError(err?.message || 'حدث خطأ في الاتصال بخادم الذكاء الاصطناعي.');
     } finally {
       setAiGenerating(false);
     }
@@ -850,69 +798,13 @@ export const AdminCertificatesTab: React.FC = () => {
 
   const handleIssueCertificates = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!studio.course_title.trim() && !studio.training_id) {
-      flashError('يرجى تحديد التدريب أو كتابة اسم التدريب أولاً');
+    if (!studio.course_title.trim()) {
+      flashError('يرجى إدخال اسم التدريب أو الورشة أو الدوري');
       return;
     }
 
     setIssuing(true);
     try {
-      let activeImageUrl = uploadedCertUrl;
-      let activeImageMime = uploadedCertMime;
-      let activeImageName = uploadedCertName;
-
-      if (pendingCertFile) {
-        const uploadedMeta = await commitPendingOfficialCertFile(Boolean(studio.training_id));
-        if (!uploadedMeta) return;
-        activeImageUrl = uploadedMeta.url;
-        activeImageMime = uploadedMeta.mime;
-        activeImageName = uploadedMeta.name;
-      }
-
-      if (studio.training_id && recipientMode === 'members') {
-        if (selectedMemberIds.length === 0) {
-          flashError('اختر الأعضاء الذين اجتازوا التدريب لإصدار الشهادة لهم فقط');
-          return;
-        }
-        if (!activeImageUrl) {
-          flashError('يرجى رفع صورة أو ملف PDF للشهادة الرسمية الخاصة بهذا التدريب أولاً');
-          return;
-        }
-        const res = await apiFetch('/api/admin/certificates/issue-for-training', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            training_id: Number(studio.training_id),
-            member_ids: selectedMemberIds,
-            certificate_image_url: activeImageUrl,
-            certificate_image_mime: activeImageMime,
-            certificate_file_name: activeImageName,
-            course_title: studio.course_title.trim(),
-            organizer_snapshot: studio.organizer_snapshot.trim(),
-            training_date_snapshot: studio.training_date_snapshot,
-            issue_date: studio.issue_date,
-            trainer_name: studio.trainer_name,
-            hours_count: studio.hours_count,
-            grade_ar: studio.grade_ar,
-            title_ar: studio.title_ar,
-            is_published: studio.is_published
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          flashError(data.error || 'تعذر إصدار الشهادات');
-          return;
-        }
-        setSelectedMemberIds([]);
-        flashNotice(
-          `تم إصدار ${data.count} شهادة بالصورة الرسمية للأعضاء المحددين فقط ✓${
-            data.skipped ? ` (تم تخطي ${data.skipped} حاصل عليها مسبقًا)` : ''
-          }`
-        );
-        await load();
-        return;
-      }
-
       if (recipientMode === 'program') {
         if (!programSource.id) {
           flashError('اختر التدريب أو الورشة/الفعالية المراد منح الشهادات لمشاركيها');
@@ -922,23 +814,16 @@ export const AdminCertificatesTab: React.FC = () => {
           flashError('حدد مشاركًا واحدًا على الأقل لإصدار الشهادة');
           return;
         }
-        const res = await apiFetch('/api/admin/certificates/award-from-program', {
+        const data = await adminRequest('/api/admin/certificates/award-from-program', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             source_type: programSource.type,
             source_id: Number(programSource.id),
             registration_ids: selectedRegIds,
-            ...studio,
-            certificate_image_url: activeImageUrl,
-            certificate_image_mime: activeImageMime
+            ...studio
           })
         });
-        const data = await res.json();
-        if (!res.ok) {
-          flashError(data.error || 'تعذر إصدار الشهادات');
-          return;
-        }
         flashNotice(`تم منح وإصدار ${data.count} شهادة بنجاح ✓${data.skipped ? ` (تم تخطي ${data.skipped} لديه شهادة مسبقة)` : ''}`);
         await Promise.all([load(), loadProgramRegistrants(programSource.type, programSource.id)]);
         return;
@@ -949,25 +834,18 @@ export const AdminCertificatesTab: React.FC = () => {
           flashError('حدد عضوًا واحدًا على الأقل من القائمة لإضافة الشهادة له');
           return;
         }
-        const res = await apiFetch('/api/admin/certificates', {
+        const data = await adminRequest('/api/admin/certificates', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...studio,
             training_id: studio.training_id ? Number(studio.training_id) : null,
             event_id: studio.event_id ? Number(studio.event_id) : null,
-            certificate_image_url: activeImageUrl,
-            certificate_image_mime: activeImageMime,
             member_ids: selectedMemberIds
           })
         });
-        const data = await res.json();
-        if (!res.ok) {
-          flashError(data.error || 'تعذر إصدار الشهادات للأعضاء');
-          return;
-        }
         setSelectedMemberIds([]);
-        flashNotice(`تمت إضافة وإصدار ${data.count} شهادة للأعضاء المحددين فقط ✓`);
+        flashNotice(`تمت إضافة وإصدار ${data.count} شهادة للأعضاء المحددين وحفظها في بواباتهم ✓`);
         await load();
         return;
       }
@@ -976,74 +854,24 @@ export const AdminCertificatesTab: React.FC = () => {
         flashError('أدخل اسم المستفيد لإصدار الشهادة');
         return;
       }
-      const res = await apiFetch('/api/admin/certificates', {
+      await adminRequest('/api/admin/certificates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...studio,
           training_id: studio.training_id ? Number(studio.training_id) : null,
           event_id: studio.event_id ? Number(studio.event_id) : null,
-          certificate_image_url: activeImageUrl,
-          certificate_image_mime: activeImageMime,
           recipient_name: manualRecipient.recipient_name.trim(),
           recipient_email: manualRecipient.recipient_email.trim()
         })
       });
-      const data = await res.json();
-      if (!res.ok) {
-        flashError(data.error || 'تعذر إصدار الشهادة');
-        return;
-      }
       setManualRecipient({ recipient_name: '', recipient_email: '' });
       flashNotice('تم إصدار الشهادة وحفظها بنجاح ✓');
       await load();
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر إصدار الشهادة');
     } finally {
       setIssuing(false);
-    }
-  };
-
-  const togglePublishCert = async (c: any) => {
-    const nextPublished = Number(c.is_published ?? 1) === 1 ? 0 : 1;
-    const res = await apiFetch(`/api/admin/certificates/${c.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_published: nextPublished })
-    });
-    if (res.ok) {
-      flashNotice(nextPublished ? 'تم إظهار الشهادة في صفحة العضو ✓' : 'تم إخفاء الشهادة عن العرض دون حذفها ✓');
-      load();
-    } else {
-      flashError('تعذر تحديث حالة النشر');
-    }
-  };
-
-  const reactivateCert = async (c: any) => {
-    const res = await apiFetch(`/api/admin/certificates/${c.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'valid', status_reason: '' })
-    });
-    if (res.ok) {
-      flashNotice('تمت إعادة تفعيل الشهادة ✓');
-      load();
-    }
-  };
-
-  const submitSuspendCert = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!suspendModalCert) return;
-    const reason = suspendModalCert.reason.trim() || 'إيقاف إداري';
-    const res = await apiFetch(`/api/admin/certificates/${suspendModalCert.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'suspended', status_reason: reason })
-    });
-    if (res.ok) {
-      setSuspendModalCert(null);
-      flashNotice('تم إيقاف الشهادة وتسجيل السبب في السجل الإداري ✓');
-      load();
-    } else {
-      flashError('تعذر إيقاف الشهادة');
     }
   };
 
@@ -1058,32 +886,22 @@ export const AdminCertificatesTab: React.FC = () => {
     );
   });
 
-  const filteredCerts = certs.filter((c) => {
-    if (statusFilter === 'published') return c.status === 'valid' && Number(c.is_published ?? 1) === 1;
-    if (statusFilter === 'hidden') return Number(c.is_published ?? 1) === 0;
-    if (statusFilter === 'suspended') return c.status !== 'valid';
-    return true;
-  });
-
-  const effectivePreviewImageUrl = pendingCertPreviewUrl || uploadedCertUrl;
-  const effectivePreviewImageMime = pendingCertPreviewUrl ? pendingCertMime : uploadedCertMime;
-
   const previewRecipientName =
     recipientMode === 'members' && selectedMemberIds.length > 0
       ? options.members.find((m) => m.id === selectedMemberIds[0])?.full_name || 'اسم العضو المختار'
       : recipientMode === 'program' && selectedRegIds.length > 0
         ? registrants.find((r) => r.id === selectedRegIds[0])?.full_name || 'اسم المشارك'
-        : manualRecipient.recipient_name.trim() || 'اسم العضو المجتاز (معاينة)';
+        : manualRecipient.recipient_name.trim() || 'اسم العضو / المتدرب (معاينة)';
 
   return (
     <div className="space-y-6">
       <AdminSectionSaveBar
-        sectionName="إدارة الشهادات التدريبية"
+        sectionName="الشهادات الإلكترونية واستوديو الذكاء الاصطناعي"
         notice={notice}
         saveLabel="تحديث ومزامنة الشهادات"
         onSave={async () => {
           await load();
-          flashNotice('تم تحديث سجل الشهادات التدريبية بنجاح ✓');
+          flashNotice('تم تحديث سجل الشهادات الإلكترونية بنجاح ✓');
         }}
       />
 
@@ -1093,60 +911,105 @@ export const AdminCertificatesTab: React.FC = () => {
         </div>
       )}
 
-      {/* Main Official Training Certificate Issuance + Live Preview */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <form onSubmit={handleIssueCertificates} className="xl:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-slate-950 font-display">
-                إصدار الشهادات التدريبية المعتمدة بالصورة الرسمية
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                اختر التدريب ← ارفع صورة أو PDF الشهادة الرسمية ← عاينها ← اختر الأعضاء الذين اجتازوا التدريب ← أصدر الشهادات لهم فقط.
-              </p>
+      {/* AI Certificate Generator Studio */}
+      <div className="bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 text-white rounded-2xl p-6 space-y-4 border border-blue-800/50 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-cyan-300 text-xs font-bold">
+              <Sparkles className="w-4 h-4" />
+              <span>أداة الذكاء الاصطناعي لعمل وتصميم الشهادات (AI Studio)</span>
             </div>
+            <h3 className="text-base sm:text-lg font-bold font-display">
+              صمّم وصُغ شهادة رسمية للتدريبات والورش والدوريات بضغطة زر
+            </h3>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {[
+              { id: 'training', label: 'بعد تدريب' },
+              { id: 'workshop', label: 'بعد ورشة عمل' },
+              { id: 'periodic', label: 'دورة / دوري' },
+              { id: 'honor', label: 'تكريم عضو' }
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setStudio((p) => ({ ...p, activity_type: item.id as any }))}
+                className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${
+                  studio.activity_type === item.id
+                    ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                    : 'bg-white/10 text-slate-200 border-white/15 hover:bg-white/20'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+          <div className="lg:col-span-8">
+            <textarea
+              rows={2}
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              placeholder="صف الشهادة للذكاء الاصطناعي (مثال: شهادة اجتياز ورشة عمل الأمن السيبراني وحماية البيانات لمدة 8 ساعات بتقدير امتياز بطابع ملكي ذهبي)"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white placeholder:text-slate-300 focus:outline-none focus:border-cyan-400"
+            />
+          </div>
+          <div className="lg:col-span-4 flex flex-col justify-between gap-2">
+            <select
+              value={studio.template_style}
+              onChange={(e) => {
+                const chosen = CERT_STYLE_OPTIONS.find((s) => s.id === e.target.value) || CERT_STYLE_OPTIONS[0];
+                setStudio((p) => ({
+                  ...p,
+                  template_style: chosen.id,
+                  primary_color: chosen.primary,
+                  accent_color: chosen.accent
+                }));
+              }}
+              className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/20 text-white font-semibold"
+            >
+              {CERT_STYLE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  قالب التصميم: {opt.label}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
-              onClick={() => setShowAiStudio((s) => !s)}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700 inline-flex items-center gap-1.5"
+              disabled={aiGenerating}
+              onClick={runAiCertificateGenerator}
+              className="w-full py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
             >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-600" />
-              <span>{showAiStudio ? 'إخفاء الصياغة الذكية' : 'صياغة نصوص اختيارية'}</span>
+              <Sparkles className="w-4 h-4" />
+              <span>{aiGenerating ? 'جارٍ التصميم والصياغة بالذكاء الاصطناعي...' : 'إنشاء الشهادة بالذكاء الاصطناعي'}</span>
             </button>
           </div>
+        </div>
 
-          {showAiStudio && (
-            <div className="bg-slate-950 text-white rounded-xl p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-bold text-cyan-300 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4" /> مساعدة صياغة العنوان والتفاصيل (اختياري — لا تستبدل صورة الشهادة المرفوعة)
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  value={aiPrompt}
-                  onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="وصف مختصر للتدريب..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-white placeholder:text-slate-300"
-                />
-                <button
-                  type="button"
-                  disabled={aiGenerating}
-                  onClick={runAiCertificateGenerator}
-                  className="px-4 py-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold disabled:opacity-60"
-                >
-                  {aiGenerating ? 'جارٍ الصياغة...' : 'اقتراح النصوص'}
-                </button>
-              </div>
-              {aiError && <p className="text-rose-300 font-semibold">{aiError}</p>}
-            </div>
-          )}
+        {aiError && (
+          <div className="text-xs font-bold text-red-200 bg-red-950/60 border border-red-400/40 px-3.5 py-2.5 rounded-xl">
+            {aiError}
+          </div>
+        )}
+      </div>
 
-          {/* Step 1: Training / Event Selection */}
-          <div className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 space-y-3">
-            <p className="font-bold text-slate-950 flex items-center gap-1.5">
+      {/* Live Preview + Customization & Member Assignment */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Form & Member Picker */}
+        <form onSubmit={handleIssueCertificates} className="xl:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <h3 className="text-base font-bold text-slate-950 font-display">
+              تخصيص الشهادة وإصدارها للأعضاء أو بعد التدريبات والورش والدوريات
+            </h3>
+          </div>
+
+          {/* Link with Trainings / Workshops & Events */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <p className="font-bold text-slate-900 flex items-center gap-1.5">
               <GraduationCap className="w-4 h-4 text-blue-700" />
-              <span>1. تحديد التدريب أو الورشة التابعة لها الشهادة</span>
+              <span>ربط الشهادة ببرنامج تدريبي أو ورشة عمل أو دوري (اختياري)</span>
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select
@@ -1156,12 +1019,12 @@ export const AdminCertificatesTab: React.FC = () => {
                   if (id) selectProgramForStudio('training', id);
                   else setStudio((p) => ({ ...p, training_id: '' }));
                 }}
-                className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold"
+                className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
-                <option value="">-- اختر التدريب ({options.trainings.length}) --</option>
+                <option value="">-- اختيار من البرامج التدريبية ({options.trainings.length}) --</option>
                 {options.trainings.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.title_ar} {t.certificate_image_url ? '✓ (له صورة شهادة)' : ''}
+                    {t.title_ar} ({t.hours} ساعة)
                   </option>
                 ))}
               </select>
@@ -1174,7 +1037,7 @@ export const AdminCertificatesTab: React.FC = () => {
                 }}
                 className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
-                <option value="">-- أو اختيار ورشة / فعالية ({options.events.length}) --</option>
+                <option value="">-- اختيار من الورش والندوات والدوريات ({options.events.length}) --</option>
                 {options.events.map((ev) => (
                   <option key={ev.id} value={ev.id}>
                     {ev.title_ar}
@@ -1182,100 +1045,106 @@ export const AdminCertificatesTab: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          </div>
+
+          {/* Certificate Content Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">عنوان الشهادة الرئيسي *</span>
               <input
                 required
-                placeholder="اسم التدريب *"
+                value={studio.title_ar}
+                onChange={(e) => setStudio((p) => ({ ...p, title_ar: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">العنوان الفرعي / الشارة</span>
+              <input
+                value={studio.subtitle_ar}
+                onChange={(e) => setStudio((p) => ({ ...p, subtitle_ar: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </label>
+            <label className="block space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-700">اسم التدريب / الورشة / الدوري *</span>
+              <input
+                required
+                placeholder="مثال: معسكر الأمن السيبراني التطبيقي / ورشة الحماية الرقمية / دوري الوعي التقني"
                 value={studio.course_title}
                 onChange={(e) => setStudio((p) => ({ ...p, course_title: e.target.value }))}
-                className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
               />
+            </label>
+            <label className="block space-y-1 sm:col-span-2">
+              <span className="font-semibold text-slate-700">نص الاعتماد على الشهادة</span>
+              <textarea
+                rows={2}
+                value={studio.body_text_ar}
+                onChange={(e) => setStudio((p) => ({ ...p, body_text_ar: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">المدرب / الجهة المانحة</span>
               <input
-                placeholder="الجهة المنظمة / المنفذة"
-                value={studio.organizer_snapshot}
-                onChange={(e) => setStudio((p) => ({ ...p, organizer_snapshot: e.target.value }))}
-                className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                value={studio.trainer_name}
+                onChange={(e) => setStudio((p) => ({ ...p, trainer_name: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
               />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">تاريخ الإصدار</span>
               <input
                 type="date"
-                title="تاريخ التدريب"
-                value={studio.training_date_snapshot}
-                onChange={(e) => setStudio((p) => ({ ...p, training_date_snapshot: e.target.value }))}
-                className="px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono-num"
+                value={studio.issue_date}
+                onChange={(e) => setStudio((p) => ({ ...p, issue_date: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
               />
-            </div>
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">عدد الساعات (اختياري)</span>
+              <input
+                type="number"
+                min={0}
+                value={studio.hours_count}
+                onChange={(e) => setStudio((p) => ({ ...p, hours_count: Number(e.target.value) }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono-num"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">التقدير / النتيجة (اختياري)</span>
+              <input
+                placeholder="مثال: امتياز / اجتياز بنجاح"
+                value={studio.grade_ar}
+                onChange={(e) => setStudio((p) => ({ ...p, grade_ar: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">لون الإطار الرئيسي</span>
+              <input
+                type="color"
+                value={studio.primary_color}
+                onChange={(e) => setStudio((p) => ({ ...p, primary_color: e.target.value }))}
+                className="w-full h-9 rounded border border-slate-300"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700">اللون التمييزي</span>
+              <input
+                type="color"
+                value={studio.accent_color}
+                onChange={(e) => setStudio((p) => ({ ...p, accent_color: e.target.value }))}
+                className="w-full h-9 rounded border border-slate-300"
+              />
+            </label>
           </div>
 
-          {/* Step 2: Upload / Preview Official Training Certificate Image or PDF */}
-          <div className="bg-amber-50/60 border border-amber-200 rounded-xl p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-bold text-slate-950 flex items-center gap-1.5">
-                <ImageIcon className="w-4 h-4 text-amber-700" />
-                <span>2. رفع / استبدال صورة الشهادة الرسمية للتدريب (PNG / JPG / JPEG / PDF)</span>
-              </p>
-              {(effectivePreviewImageUrl) && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {pendingCertFile ? 'معاينة قبل الحفظ جاهزة' : 'ملف الشهادة الرسمية معتمد ✓'}
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 px-4 py-2 border border-dashed border-amber-500 rounded-lg bg-white cursor-pointer hover:bg-amber-50 font-bold text-amber-900">
-                <Upload className="w-4 h-4 text-amber-700" />
-                <span>{effectivePreviewImageUrl ? 'استبدال ملف / صورة الشهادة' : 'اختيار صورة أو ملف PDF للشهادة'}</span>
-                <input
-                  type="file"
-                  accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleSelectOfficialCertFile(file);
-                    e.currentTarget.value = '';
-                  }}
-                />
-              </label>
-
-              {pendingCertFile && (
-                <button
-                  type="button"
-                  disabled={uploadingCert}
-                  onClick={() => commitPendingOfficialCertFile(Boolean(studio.training_id))}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold disabled:opacity-50"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{uploadingCert ? 'جارٍ الحفظ...' : studio.training_id ? 'حفظ الصورة على التدريب الآن' : 'رفع واعتماد الملف الآن'}</span>
-                </button>
-              )}
-
-              {(pendingCertFile || uploadedCertUrl) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearPendingUpload();
-                    setUploadedCertUrl('');
-                    setUploadedCertMime('');
-                    setUploadedCertName('');
-                  }}
-                  className="px-3 py-2 border border-red-200 bg-white text-red-700 rounded-lg font-semibold hover:bg-red-50"
-                >
-                  إزالة المرفق
-                </button>
-              )}
-            </div>
-
-            {pendingCertFile && (
-              <p className="text-[11px] font-semibold text-amber-900">
-                الملف المحدد للمعاينة: <span className="font-mono-num">{pendingCertFile.name}</span> — يظهر بالمعاينة على اليسار وسيُرفع ويُحفظ تلقائيًا عند الضغط على حفظ أو إصدار.
-              </p>
-            )}
-          </div>
-
-          {/* Step 3: Select Passed Members */}
+          {/* Recipient Selector Tabs */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-bold text-slate-900">3. اختيار الأعضاء الذين اجتازوا التدريب</p>
+              <p className="font-bold text-slate-900">لمن تُمنح الشهادة؟</p>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -1284,7 +1153,7 @@ export const AdminCertificatesTab: React.FC = () => {
                     recipientMode === 'members' ? 'bg-blue-700 text-white border-blue-700' : 'bg-white text-slate-700 border-slate-300'
                   }`}
                 >
-                  الأعضاء ({options.members.length})
+                  اختيار من الأعضاء ({options.members.length})
                 </button>
                 <button
                   type="button"
@@ -1293,7 +1162,7 @@ export const AdminCertificatesTab: React.FC = () => {
                     recipientMode === 'program' ? 'bg-blue-700 text-white border-blue-700' : 'bg-white text-slate-700 border-slate-300'
                   }`}
                 >
-                  مسجلو التدريب
+                  مسجلو التدريب / الورشة
                 </button>
                 <button
                   type="button"
@@ -1321,7 +1190,7 @@ export const AdminCertificatesTab: React.FC = () => {
                     onClick={() => setSelectedMemberIds(filteredMembers.map((m) => m.id))}
                     className="px-2.5 py-2 border border-slate-300 bg-white hover:bg-slate-100 rounded-lg font-semibold"
                   >
-                    تحديد الظاهر ({filteredMembers.length})
+                    تحديد الكل ({filteredMembers.length})
                   </button>
                   {selectedMemberIds.length > 0 && (
                     <button
@@ -1329,11 +1198,11 @@ export const AdminCertificatesTab: React.FC = () => {
                       onClick={() => setSelectedMemberIds([])}
                       className="px-2.5 py-2 border border-red-200 bg-white text-red-600 hover:bg-red-50 rounded-lg font-semibold"
                     >
-                      إلغاء التحديد ({selectedMemberIds.length})
+                      إلغاء ({selectedMemberIds.length})
                     </button>
                   )}
                 </div>
-                <div className="max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
+                <div className="max-h-52 overflow-y-auto bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
                   {filteredMembers.length === 0 ? (
                     <p className="p-4 text-center text-slate-500">لا يوجد أعضاء مسجلون مطابقون للبحث.</p>
                   ) : (
@@ -1360,7 +1229,7 @@ export const AdminCertificatesTab: React.FC = () => {
                               </p>
                             </div>
                           </div>
-                          {checked && <span className="text-[10px] font-bold text-emerald-700 shrink-0">مختار ✓</span>}
+                          {checked && <span className="text-[10px] font-bold text-emerald-700 shrink-0">محدد ✓</span>}
                         </label>
                       );
                     })
@@ -1373,7 +1242,7 @@ export const AdminCertificatesTab: React.FC = () => {
               <div className="space-y-2.5">
                 {!programSource.id ? (
                   <p className="text-slate-600 bg-white border border-slate-200 rounded-lg p-3">
-                    اختر التدريب أو الورشة أولاً لعرض المسجلين ومنحهم الشهادات.
+                    اختر برنامجًا تدريبيًا أو ورشة/فعالية من القسم أعلاه لعرض المشاركين ومنحهم الشهادات دفعة واحدة.
                   </p>
                 ) : loadingRegs ? (
                   <p className="text-slate-500 p-3">جارٍ تحميل المشاركين...</p>
@@ -1415,10 +1284,20 @@ export const AdminCertificatesTab: React.FC = () => {
                             </div>
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
-                                r.already_certified ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                                r.already_certified
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : r.status === 'completed'
+                                    ? 'bg-blue-50 text-blue-700'
+                                    : 'bg-slate-100 text-slate-600'
                               }`}
                             >
-                              {r.already_certified ? `تم منحه (${r.certificate_number})` : 'غير ممنوح'}
+                              {r.already_certified
+                                ? `تم منحه (${r.certificate_number})`
+                                : r.status === 'completed'
+                                  ? 'أتم التدريب'
+                                  : r.status === 'confirmed'
+                                    ? 'مسجل / مقبول'
+                                    : 'قيد الانتظار'}
                             </span>
                           </label>
                         );
@@ -1438,7 +1317,7 @@ export const AdminCertificatesTab: React.FC = () => {
                   className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
                 />
                 <input
-                  placeholder="البريد الإلكتروني (لربطها بحسابه إن وجد)"
+                  placeholder="البريد الإلكتروني (لربطها بحسابه تلقائيًا إن وجد)"
                   value={manualRecipient.recipient_email}
                   onChange={(e) => setManualRecipient((p) => ({ ...p, recipient_email: e.target.value }))}
                   className="px-3 py-2 border border-slate-300 rounded-lg bg-white"
@@ -1447,37 +1326,9 @@ export const AdminCertificatesTab: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">تاريخ الإصدار</span>
-              <input
-                type="date"
-                value={studio.issue_date}
-                onChange={(e) => setStudio((p) => ({ ...p, issue_date: e.target.value }))}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-slate-700">المدرب / الجهة المانحة</span>
-              <input
-                value={studio.trainer_name}
-                onChange={(e) => setStudio((p) => ({ ...p, trainer_name: e.target.value }))}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-              />
-            </label>
-            <label className="flex items-center gap-2 font-bold text-slate-800 pt-4 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={studio.is_published}
-                onChange={(e) => setStudio((p) => ({ ...p, is_published: e.target.checked }))}
-              />
-              <span>نشر الشهادة فورًا للعضو</span>
-            </label>
-          </div>
-
           <button
             type="submit"
-            disabled={issuing || uploadingCert}
+            disabled={issuing}
             className="w-full py-3 px-5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <Award className="w-4 h-4" />
@@ -1485,40 +1336,32 @@ export const AdminCertificatesTab: React.FC = () => {
               {issuing
                 ? 'جارٍ إصدار الشهادات...'
                 : recipientMode === 'members'
-                  ? `إصدار الشهادة بالصورة الرسمية للأعضاء المحددين (${selectedMemberIds.length})`
+                  ? `إصدار وإضافة الشهادة للأعضاء المحددين (${selectedMemberIds.length})`
                   : recipientMode === 'program'
                     ? `منح الشهادات للمشاركين المحددين (${selectedRegIds.length})`
-                    : 'حفظ وإصدار الشهادة'}
+                    : 'حفظ وإصدار الشهادة الإلكترونية'}
             </span>
           </button>
         </form>
 
-        {/* Live Preview of Uploaded Certificate Before Publish/Issue */}
+        {/* Live Certificate Preview */}
         <div className="xl:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-950 font-display">معاينة الشهادة قبل النشر والإصدار</h3>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-950 font-display">المعاينة الحية للشهادة قبل الإصدار</h3>
             <span className="text-[11px] font-bold text-blue-700">
-              {effectivePreviewImageUrl ? 'صورة الشهادة الرسمية المرفوعة' : ACTIVITY_TYPE_LABELS[studio.activity_type] || 'برنامج معتمد'}
+              {ACTIVITY_TYPE_LABELS[studio.activity_type] || 'برنامج معتمد'}
             </span>
           </div>
-          {!effectivePreviewImageUrl && (
-            <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              ارفع صورة الشهادة الرسمية للتدريب أعلاه لتظهر صورتك الأصلية هنا وتُعتمد للأعضاء المختارين دون قالب افتراضي.
-            </div>
-          )}
           <CertificateView
             compactActions
             qrDataUrl=""
             cert={{
               certificate_number: 'CERT-PREVIEW',
               recipient_name: previewRecipientName,
-              course_title: studio.course_title || 'اسم التدريب المختار',
-              training_title_snapshot: studio.course_title || 'اسم التدريب المختار',
-              training_date_snapshot: studio.training_date_snapshot,
-              organizer_snapshot: studio.organizer_snapshot,
+              course_title: studio.course_title || 'اسم التدريب أو الورشة أو الدوري',
               issue_date: studio.issue_date,
               trainer_name: studio.trainer_name,
-              template_style: effectivePreviewImageUrl ? 'uploaded_image' : studio.template_style,
+              template_style: studio.template_style,
               activity_type: studio.activity_type,
               hours_count: studio.hours_count,
               grade_ar: studio.grade_ar,
@@ -1527,10 +1370,7 @@ export const AdminCertificatesTab: React.FC = () => {
               body_text_ar: studio.body_text_ar,
               primary_color: studio.primary_color,
               accent_color: studio.accent_color,
-              certificate_image_url: effectivePreviewImageUrl,
-              certificate_image_mime: effectivePreviewImageMime,
-              status: 'valid',
-              is_published: studio.is_published ? 1 : 0
+              status: 'valid'
             }}
           />
         </div>
@@ -1539,18 +1379,8 @@ export const AdminCertificatesTab: React.FC = () => {
       {/* Issued Certificates Registry */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-base font-bold font-display">سجل الشهادات الصادرة ({filteredCerts.length})</h3>
-          <div className="flex flex-wrap gap-2">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-            >
-              <option value="all">كل الشهادات</option>
-              <option value="published">السارية والمنشورة</option>
-              <option value="hidden">المخفية عن العضو</option>
-              <option value="suspended">الموقوفة / الملغاة</option>
-            </select>
+          <h3 className="text-base font-bold font-display">سجل الشهادات الصادرة ({certs.length})</h3>
+          <div className="flex gap-2">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -1566,176 +1396,86 @@ export const AdminCertificatesTab: React.FC = () => {
           <table className="w-full text-xs text-start">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                <th className="py-2.5 px-3 text-start">رقم الشهادة</th>
-                <th className="py-2.5 px-3 text-start">المستفيد</th>
-                <th className="py-2.5 px-3 text-start">التدريب والجهة المنظمة</th>
-                <th className="py-2.5 px-3 text-start">المستند</th>
-                <th className="py-2.5 px-3 text-start">الحالة والنشر</th>
-                <th className="py-2.5 px-3 text-start">إجراءات</th>
+                <th className="py-2 px-3 text-start">رقم الشهادة</th>
+                <th className="py-2 px-3 text-start">المستفيد</th>
+                <th className="py-2 px-3 text-start">البرنامج / النشاط</th>
+                <th className="py-2 px-3 text-start">النوع والتقدير</th>
+                <th className="py-2 px-3 text-start">التاريخ</th>
+                <th className="py-2 px-3 text-start">الحالة</th>
+                <th className="py-2 px-3 text-start">إجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredCerts.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
-                    لا توجد شهادات مطابقة.
+              {certs.map((c) => (
+                <tr key={c.id}>
+                  <td className="py-2 px-3 font-mono-num font-bold text-blue-700">{c.certificate_number}</td>
+                  <td className="py-2 px-3">
+                    <p className="font-semibold text-slate-900">{c.recipient_name}</p>
+                    {c.recipient_email && <p className="text-[11px] text-slate-400 font-mono-num">{c.recipient_email}</p>}
+                  </td>
+                  <td className="py-2 px-3 font-medium">{c.course_title}</td>
+                  <td className="py-2 px-3 text-[11px] text-slate-600">
+                    {ACTIVITY_TYPE_LABELS[c.activity_type || 'training'] || 'تدريب'}
+                    {c.grade_ar ? ` · ${c.grade_ar}` : ''}
+                    {c.hours_count ? ` (${c.hours_count} س)` : ''}
+                  </td>
+                  <td className="py-2 px-3 font-mono-num">{c.issue_date}</td>
+                  <td className="py-2 px-3 font-semibold">{c.status === 'valid' ? 'سارية' : 'ملغاة'}</td>
+                  <td className="py-2 px-3 flex flex-wrap gap-2">
+                    <a href={`/verify?cert=${c.certificate_number}`} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">
+                      عرض / PDF
+                    </a>
+                    <button type="button" onClick={() => setEditingCert({ ...c })} className="text-indigo-700 font-semibold hover:underline">
+                      تعديل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminRequest(`/api/admin/certificates/${c.id}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status: c.status === 'valid' ? 'revoked' : 'valid' })
+                          });
+                          flashNotice('تم تحديث وحفظ حالة الشهادة ✓');
+                          load();
+                        } catch (err: any) {
+                          flashError(err?.message || 'تعذر تحديث حالة الشهادة');
+                        }
+                      }}
+                      className="text-amber-700 hover:underline"
+                    >
+                      {c.status === 'valid' ? 'إلغاء' : 'تفعيل'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminRequest(`/api/admin/certificates/${c.id}`, { method: 'DELETE' });
+                          flashNotice('تم حذف الشهادة وحفظ التغييرات ✓');
+                          load();
+                        } catch (err: any) {
+                          flashError(err?.message || 'تعذر حذف الشهادة');
+                        }
+                      }}
+                      className="text-red-600 hover:underline"
+                    >
+                      حذف
+                    </button>
                   </td>
                 </tr>
-              ) : (
-                filteredCerts.map((c) => {
-                  const isPublished = Number(c.is_published ?? 1) === 1;
-                  const isPdf = Boolean(c.certificate_image_mime?.includes('pdf') || /\.pdf(\?|$)/i.test(String(c.certificate_image_url || '')));
-                  return (
-                    <tr key={c.id} className={c.status !== 'valid' ? 'bg-rose-50/40' : !isPublished ? 'bg-amber-50/30' : ''}>
-                      <td className="py-2.5 px-3 font-mono-num font-bold text-blue-700">{c.certificate_number}</td>
-                      <td className="py-2.5 px-3">
-                        <p className="font-semibold text-slate-900">{c.recipient_name}</p>
-                        {c.recipient_email && <p className="text-[11px] text-slate-400 font-mono-num">{c.recipient_email}</p>}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <p className="font-semibold text-slate-900">{c.training_title_snapshot || c.course_title}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {c.organizer_snapshot || c.trainer_name || 'مبادرة جيل رقمي آمن'} · <span className="font-mono-num">{c.training_date_snapshot || c.issue_date}</span>
-                        </p>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        {c.certificate_image_url ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
-                            {isPdf ? <FileText className="w-3 h-3" /> : <ImageIcon className="w-3 h-3" />}
-                            <span>{isPdf ? 'ملف PDF مرفوع' : 'صورة رسمية مرفوعة'}</span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">سجل قديم</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`font-bold ${c.status === 'valid' ? 'text-emerald-700' : 'text-rose-700'}`}>
-                            {c.status === 'valid' ? 'سارية' : 'موقوفة'}
-                          </span>
-                          <span className="text-slate-300">·</span>
-                          <span className={`font-semibold ${isPublished ? 'text-blue-700' : 'text-amber-700'}`}>
-                            {isPublished ? 'منشورة' : 'مخفية'}
-                          </span>
-                        </div>
-                        {c.status_reason && c.status !== 'valid' && (
-                          <p className="text-[10px] text-rose-700">{c.status_reason}</p>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewCert(c)}
-                          className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> معاينة / تحميل
-                        </button>
-                        <a href={`/verify?cert=${c.certificate_number}`} target="_blank" rel="noopener noreferrer" className="text-slate-600 hover:underline">
-                          تحقق QR
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCert({ ...c });
-                            setEditingCertPendingFile(null);
-                            setEditingCertPreviewUrl(c.certificate_image_url || '');
-                            setEditingCertPreviewMime(c.certificate_image_mime || '');
-                          }}
-                          className="text-indigo-700 font-semibold hover:underline"
-                        >
-                          تعديل / استبدال الصورة
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => togglePublishCert(c)}
-                          className="inline-flex items-center gap-1 text-slate-700 hover:underline font-medium"
-                        >
-                          {isPublished ? <EyeOff className="w-3.5 h-3.5 text-amber-600" /> : <Eye className="w-3.5 h-3.5 text-emerald-700" />}
-                          <span>{isPublished ? 'إخفاء' : 'نشر'}</span>
-                        </button>
-                        {c.status === 'valid' ? (
-                          <button
-                            type="button"
-                            onClick={() => setSuspendModalCert({ id: c.id, recipient_name: c.recipient_name, certificate_number: c.certificate_number, reason: c.status_reason || '' })}
-                            className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:underline"
-                          >
-                            <ShieldAlert className="w-3.5 h-3.5" /> إيقاف
-                          </button>
-                        ) : (
-                          <button type="button" onClick={() => reactivateCert(c)} className="text-emerald-700 font-bold hover:underline">
-                            إعادة تفعيل
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
+              ))}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Certificate Full Preview / Download / Print Modal */}
-      {previewCert && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full p-5 sm:p-6 space-y-4 border border-slate-200 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-950 font-display">معاينة وتحميل الشهادة ({previewCert.certificate_number})</h3>
-                <p className="text-xs text-slate-500">{previewCert.recipient_name} — {previewCert.training_title_snapshot || previewCert.course_title}</p>
-              </div>
-              <button type="button" onClick={() => setPreviewCert(null)}>
-                <X className="w-5 h-5 text-slate-500" />
-              </button>
-            </div>
-            <CertificateView cert={previewCert} qrDataUrl="" />
-          </div>
-        </div>
-      )}
-
-      {/* Suspend Certificate with Reason Modal */}
-      {suspendModalCert && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <form onSubmit={submitSuspendCert} className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-950 font-display">إيقاف الشهادة ({suspendModalCert.certificate_number})</h3>
-              <button type="button" onClick={() => setSuspendModalCert(null)}>
-                <X className="w-4 h-4 text-slate-400" />
-              </button>
-            </div>
-            <p className="text-slate-600">
-              المستفيد: <strong>{suspendModalCert.recipient_name}</strong>. لن تُحذف الشهادة من السجلات، ويمكن إعادة تفعيلها لاحقًا.
-            </p>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">سبب الإيقاف (يُحفظ في سجل العمليات ويظهر عند التحقق) *</label>
-              <textarea
-                required
-                rows={3}
-                value={suspendModalCert.reason}
-                onChange={(e) => setSuspendModalCert({ ...suspendModalCert, reason: e.target.value })}
-                placeholder="اكتب سبب إيقاف الشهادة..."
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setSuspendModalCert(null)} className="px-4 py-2 border border-slate-300 rounded-lg font-semibold">
-                إلغاء
-              </button>
-              <button type="submit" className="px-4 py-2 bg-rose-700 text-white rounded-lg font-bold">
-                تأكيد الإيقاف
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Edit Certificate + Replace Official Image Modal */}
+      {/* Edit Certificate Modal */}
       {editingCert && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 border border-slate-200 text-xs max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-950 font-display">تعديل الشهادة أو استبدال صورتها ({editingCert.certificate_number})</h3>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-950 font-display">تعديل بيانات الشهادة ({editingCert.certificate_number})</h3>
               <button type="button" onClick={() => setEditingCert(null)}>
                 <X className="w-5 h-5 text-slate-400" />
               </button>
@@ -1743,370 +1483,42 @@ export const AdminCertificatesTab: React.FC = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                setSavingEditCert(true);
                 try {
-                  let finalImageUrl = editingCert.certificate_image_url || '';
-                  let finalImageMime = editingCert.certificate_image_mime || '';
-                  if (editingCertPendingFile) {
-                    const meta = await uploadAdminFileWithMeta(editingCertPendingFile, 'certificates');
-                    finalImageUrl = meta.url;
-                    finalImageMime = meta.mimetype;
-                  }
-                  const res = await apiFetch(`/api/admin/certificates/${editingCert.id}`, {
+                  await adminRequest(`/api/admin/certificates/${editingCert.id}`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      ...editingCert,
-                      certificate_image_url: finalImageUrl,
-                      certificate_image_mime: finalImageMime
-                    })
+                    body: JSON.stringify(editingCert)
                   });
-                  if (!res.ok) {
-                    const err = await res.json().catch(() => ({}));
-                    flashError(err.error || 'تعذر حفظ التعديلات');
-                    return;
-                  }
                   setEditingCert(null);
                   flashNotice('تم حفظ تعديلات الشهادة بنجاح ✓');
                   load();
                 } catch (err: any) {
-                  flashError(err?.message || 'حدث خطأ أثناء رفع أو حفظ الشهادة');
-                } finally {
-                  setSavingEditCert(false);
+                  flashError(err?.message || 'تعذر حفظ تعديلات الشهادة');
                 }
               }}
               className="space-y-3"
             >
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2.5">
-                <p className="font-bold text-amber-950">صورة / ملف الشهادة الرسمية</p>
-                {editingCertPreviewUrl ? (
-                  editingCertPreviewMime.includes('pdf') || /\.pdf(\?|$)/i.test(editingCertPreviewUrl) ? (
-                    <div className="p-3 bg-white border border-amber-200 rounded-lg flex items-center justify-between">
-                      <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                        <FileText className="w-4 h-4 text-rose-600" /> ملف PDF محدد للمعاينة
-                      </span>
-                      <a href={editingCertPreviewUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">فتح</a>
-                    </div>
-                  ) : (
-                    <img src={editingCertPreviewUrl} alt="معاينة الشهادة" className="w-full max-h-48 object-contain rounded-lg border border-amber-200 bg-white" />
-                  )
-                ) : (
-                  <p className="text-slate-500">لا توجد صورة شهادة مرفوعة حاليًا</p>
-                )}
-                <label className="inline-flex items-center gap-1.5 px-3 py-2 border border-dashed border-amber-500 bg-white rounded-lg cursor-pointer font-semibold text-amber-900">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{editingCertPreviewUrl ? 'استبدال صورة / PDF الشهادة' : 'رفع صورة / PDF للشهادة'}</span>
-                  <input
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      try {
-                        validateAdminUploadFile(f);
-                        setEditingCertPendingFile(f);
-                        setEditingCertPreviewUrl(URL.createObjectURL(f));
-                        setEditingCertPreviewMime(f.type || (f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'));
-                      } catch (err: any) {
-                        flashError(err?.message || 'ملف غير مدعوم');
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-
               <input required placeholder="اسم المستفيد" value={editingCert.recipient_name || ''} onChange={(e) => setEditingCert({ ...editingCert, recipient_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <input placeholder="البريد الإلكتروني" value={editingCert.recipient_email || ''} onChange={(e) => setEditingCert({ ...editingCert, recipient_email: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
-              <input required placeholder="اسم التدريب" value={editingCert.training_title_snapshot || editingCert.course_title || ''} onChange={(e) => setEditingCert({ ...editingCert, course_title: e.target.value, training_title_snapshot: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+              <input placeholder="عنوان الشهادة" value={editingCert.title_ar || ''} onChange={(e) => setEditingCert({ ...editingCert, title_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+              <input required placeholder="اسم التدريب / الورشة / الدوري" value={editingCert.course_title || ''} onChange={(e) => setEditingCert({ ...editingCert, course_title: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+              <textarea rows={2} placeholder="نص الاعتماد" value={editingCert.body_text_ar || ''} onChange={(e) => setEditingCert({ ...editingCert, body_text_ar: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
               <div className="grid grid-cols-2 gap-2">
-                <input type="date" value={editingCert.training_date_snapshot || editingCert.issue_date || ''} onChange={(e) => setEditingCert({ ...editingCert, issue_date: e.target.value, training_date_snapshot: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
-                <input placeholder="الجهة المنظمة / المدرب" value={editingCert.organizer_snapshot || editingCert.trainer_name || ''} onChange={(e) => setEditingCert({ ...editingCert, trainer_name: e.target.value, organizer_snapshot: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
+                <input type="number" min={0} placeholder="عدد الساعات" value={editingCert.hours_count || 0} onChange={(e) => setEditingCert({ ...editingCert, hours_count: Number(e.target.value) })} className="px-3 py-2 border border-slate-300 rounded-lg font-mono-num" />
+                <input placeholder="التقدير" value={editingCert.grade_ar || ''} onChange={(e) => setEditingCert({ ...editingCert, grade_ar: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
               </div>
-              <div className="grid grid-cols-2 gap-2 items-center">
-                <select value={editingCert.status || 'valid'} onChange={(e) => setEditingCert({ ...editingCert, status: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg bg-white">
-                  <option value="valid">سارية</option>
-                  <option value="suspended">موقوفة</option>
-                </select>
-                <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Number(editingCert.is_published ?? 1) === 1}
-                    onChange={(e) => setEditingCert({ ...editingCert, is_published: e.target.checked ? 1 : 0 })}
-                  />
-                  <span>ظاهرة للعضو (منشورة)</span>
-                </label>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="date" value={editingCert.issue_date || ''} onChange={(e) => setEditingCert({ ...editingCert, issue_date: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
+                <input placeholder="المدرب / الجهة المانحة" value={editingCert.trainer_name || ''} onChange={(e) => setEditingCert({ ...editingCert, trainer_name: e.target.value })} className="px-3 py-2 border border-slate-300 rounded-lg" />
               </div>
-              {editingCert.status !== 'valid' && (
-                <input
-                  placeholder="سبب الإيقاف"
-                  value={editingCert.status_reason || ''}
-                  onChange={(e) => setEditingCert({ ...editingCert, status_reason: e.target.value })}
-                  className="w-full px-3 py-2 border border-rose-300 rounded-lg bg-rose-50/40"
-                />
-              )}
-              <button type="submit" disabled={savingEditCert} className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50">
-                <Save className="w-4 h-4" /> {savingEditCert ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+              <select value={editingCert.status || 'valid'} onChange={(e) => setEditingCert({ ...editingCert, status: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                <option value="valid">سارية</option>
+                <option value="revoked">ملغاة</option>
+              </select>
+              <button type="submit" className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5">
+                <Save className="w-4 h-4" /> حفظ التعديلات
               </button>
             </form>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-export const AdminCertificateImagesTab: React.FC = () => {
-  const [templates, setTemplates] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [pendingByTraining, setPendingByTraining] = useState<Record<number, { file: File; previewUrl: string; mime: string; syncExisting: boolean }>>({});
-  const [savingId, setSavingId] = useState<number | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<{ url: string; mime: string; title: string } | null>(null);
-  const [notice, setNotice] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const flashNotice = (msg: string) => {
-    setErrorMsg('');
-    setNotice(msg);
-    setTimeout(() => setNotice(''), 4000);
-  };
-
-  const flashError = (msg: string) => {
-    setNotice('');
-    setErrorMsg(msg);
-    setTimeout(() => setErrorMsg(''), 5000);
-  };
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const res = await apiFetch('/api/admin/certificate-templates');
-      const data = await res.json();
-      setTemplates(Array.isArray(data) ? data : []);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  const handleSelectFile = (trainingId: number, file: File) => {
-    try {
-      validateAdminUploadFile(file);
-      const url = URL.createObjectURL(file);
-      setPendingByTraining((prev) => ({
-        ...prev,
-        [trainingId]: {
-          file,
-          previewUrl: url,
-          mime: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'),
-          syncExisting: prev[trainingId]?.syncExisting ?? true
-        }
-      }));
-      setErrorMsg('');
-    } catch (err: any) {
-      flashError(err?.message || 'نوع أو حجم الملف غير مدعوم');
-    }
-  };
-
-  const saveTrainingTemplate = async (trainingId: number) => {
-    const pending = pendingByTraining[trainingId];
-    if (!pending) return;
-    setSavingId(trainingId);
-    try {
-      const meta = await uploadAdminFileWithMeta(pending.file, 'certificates');
-      const res = await apiFetch(`/api/admin/trainings/${trainingId}/certificate-template`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          certificate_image_url: meta.url,
-          certificate_image_mime: meta.mimetype,
-          certificate_file_name: meta.originalName || meta.filename,
-          sync_existing_certificates: pending.syncExisting
-        })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'تعذر حفظ صورة الشهادة');
-      }
-      if (pending.previewUrl.startsWith('blob:')) URL.revokeObjectURL(pending.previewUrl);
-      setPendingByTraining((prev) => {
-        const copy = { ...prev };
-        delete copy[trainingId];
-        return copy;
-      });
-      await load();
-      flashNotice('تم حفظ واعتماد صورة الشهادة للتدريب بنجاح ✓');
-    } catch (err: any) {
-      flashError(err?.message || 'فشل رفع أو حفظ صورة الشهادة');
-    } finally {
-      setSavingId(null);
-    }
-  };
-
-  return (
-    <div className="space-y-6">
-      <AdminSectionSaveBar
-        sectionName="إدارة صور الشهادات"
-        notice={notice}
-        saveLabel="تحديث قائمة صور الشهادات"
-        onSave={load}
-      />
-
-      {errorMsg && (
-        <div className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-4 py-3 rounded-xl">
-          {errorMsg}
-        </div>
-      )}
-
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2 text-xs">
-        <h3 className="text-base font-bold text-slate-950 font-display">قوالب صور الشهادات الرسمية لكل تدريب</h3>
-        <p className="text-slate-600">
-          ارفع صورة الشهادة الرسمية (PNG / JPG / JPEG) أو ملف PDF لكل تدريب وعاينها قبل الحفظ. يمكن استبدال الصورة وتحديثها في جميع الشهادات الصادرة لنفس التدريب بضغطة زر دون حذف أي شهادة.
-        </p>
-      </div>
-
-      {loading ? (
-        <div className="p-8 text-center text-xs text-slate-500">جارٍ تحميل التدريبات وصور الشهادات...</div>
-      ) : templates.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
-          لا توجد تدريبات مسجلة بعد. أضف تدريبًا أولاً من قسم إدارة التدريبات.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {templates.map((t) => {
-            const pending = pendingByTraining[t.id];
-            const displayUrl = pending ? pending.previewUrl : t.certificate_image_url;
-            const displayMime = pending ? pending.mime : (t.certificate_image_mime || '');
-            const isPdf = Boolean(displayMime.includes('pdf') || /\.pdf(\?|$)/i.test(String(displayUrl || '')));
-
-            return (
-              <div key={t.id} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 text-xs flex flex-col justify-between">
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-950">{t.title_ar}</h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        الجهة المنظمة: {t.organizer_ar || 'مبادرة جيل رقمي آمن'} · التاريخ:{' '}
-                        <span className="font-mono-num">{t.start_date || '—'}</span>
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 font-bold shrink-0">
-                      {Number(t.issued_certificates_count || 0)} شهادة مصدرة
-                    </span>
-                  </div>
-
-                  {displayUrl ? (
-                    <div className="border border-slate-200 rounded-xl bg-slate-50 p-3 space-y-2">
-                      {isPdf ? (
-                        <div className="py-6 text-center space-y-2">
-                          <FileText className="w-8 h-8 text-rose-600 mx-auto" />
-                          <p className="font-bold text-slate-800">ملف شهادة بصيغة PDF</p>
-                          <button
-                            type="button"
-                            onClick={() => setPreviewUrl({ url: displayUrl, mime: displayMime, title: t.title_ar })}
-                            className="text-blue-700 font-semibold underline"
-                          >
-                            معاينة ملف PDF
-                          </button>
-                        </div>
-                      ) : (
-                        <img
-                          src={displayUrl}
-                          alt={`شهادة ${t.title_ar}`}
-                          onClick={() => setPreviewUrl({ url: displayUrl, mime: displayMime, title: t.title_ar })}
-                          className="w-full h-44 object-contain bg-white rounded-lg cursor-pointer"
-                        />
-                      )}
-                      {pending && (
-                        <p className="text-[11px] font-bold text-amber-800 text-center">
-                          معاينة قبل الحفظ — لم يتم الحفظ النهائي بعد
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="border border-dashed border-slate-300 rounded-xl bg-slate-50 py-10 text-center text-slate-500">
-                      لم يتم رفع صورة شهادة لهذا التدريب بعد
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2.5 pt-2 border-t border-slate-100">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-dashed border-blue-400 bg-blue-50/50 hover:bg-blue-50 rounded-lg cursor-pointer font-bold text-blue-800">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{displayUrl ? 'استبدال صورة الشهادة' : 'رفع صورة الشهادة'}</span>
-                      <input
-                        type="file"
-                        accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleSelectFile(t.id, f);
-                          e.currentTarget.value = '';
-                        }}
-                      />
-                    </label>
-                    {displayUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewUrl({ url: displayUrl, mime: displayMime, title: t.title_ar })}
-                        className="inline-flex items-center gap-1 px-3 py-2 border border-slate-300 rounded-lg font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> معاينة كاملة
-                      </button>
-                    )}
-                  </div>
-
-                  {pending && (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
-                      <label className="flex items-center gap-2 font-semibold text-emerald-950 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={pending.syncExisting}
-                          onChange={(e) =>
-                            setPendingByTraining((prev) => ({
-                              ...prev,
-                              [t.id]: { ...prev[t.id], syncExisting: e.target.checked }
-                            }))
-                          }
-                        />
-                        <span>تحديث الصورة في جميع الشهادات المصدرة لهذا التدريب ({Number(t.issued_certificates_count || 0)})</span>
-                      </label>
-                      <button
-                        type="button"
-                        disabled={savingId === t.id}
-                        onClick={() => saveTrainingTemplate(t.id)}
-                        className="w-full py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{savingId === t.id ? 'جارٍ الرفع والحفظ...' : 'حفظ واعتماد صورة الشهادة'}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {previewUrl && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full p-5 space-y-3 border border-slate-200 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <h4 className="text-sm font-bold text-slate-950">معاينة شهادة تدريب: {previewUrl.title}</h4>
-              <button type="button" onClick={() => setPreviewUrl(null)}>
-                <X className="w-5 h-5 text-slate-500" />
-              </button>
-            </div>
-            {previewUrl.mime.includes('pdf') || /\.pdf(\?|$)/i.test(previewUrl.url) ? (
-              <iframe src={previewUrl.url} title={previewUrl.title} className="w-full h-[70vh] rounded-xl border border-slate-200" />
-            ) : (
-              <img src={previewUrl.url} alt={previewUrl.title} className="w-full max-h-[75vh] object-contain mx-auto rounded-xl" />
-            )}
           </div>
         </div>
       )}
@@ -2135,48 +1547,70 @@ export const AdminPartnersTab: React.FC = () => {
   });
   const [editingPartner, setEditingPartner] = useState<any | null>(null);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const flashNotice = (msg: string) => {
+    setErrorMsg('');
     setNotice(msg);
     setTimeout(() => setNotice(''), 3200);
   };
+  const flashError = (msg: string) => {
+    setNotice('');
+    setErrorMsg(msg);
+    setTimeout(() => setErrorMsg(''), 5000);
+  };
 
-  const load = () => apiFetch('/api/admin/partners').then((r) => r.json()).then((d) => setPartners(Array.isArray(d) ? d : []));
+  const load = async () => {
+    try {
+      const d = await adminRequest('/api/admin/partners');
+      setPartners(Array.isArray(d) ? d : []);
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر تحميل الشركاء');
+    }
+  };
   useEffect(() => { load(); }, []);
 
   const saveMarquee = async () => {
-    await apiFetch('/api/admin/marquee-settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(marquee)
-    });
-    await refreshBootstrap();
-    flashNotice('تم حفظ إعدادات الشريط المتحرك والشركاء بنجاح ✓');
+    try {
+      await adminRequest('/api/admin/marquee-settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(marquee)
+      });
+      await refreshBootstrap();
+      flashNotice('تم حفظ إعدادات الشريط المتحرك والشركاء بنجاح ✓');
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر حفظ إعدادات الشريط');
+    }
   };
 
   const saveEditPartner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPartner) return;
-    await apiFetch(`/api/admin/partners/${editingPartner.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name_ar: editingPartner.name_ar,
-        name_en: editingPartner.name_en,
-        partner_type: editingPartner.partner_type,
-        description_ar: editingPartner.description_ar,
-        description_en: editingPartner.description_en,
-        logo_url: editingPartner.logo_url,
-        website_url: editingPartner.website_url,
-        marquee_order: Number(editingPartner.marquee_order ?? 10),
-        show_in_marquee: Boolean(editingPartner.show_in_marquee),
-        is_visible: Boolean(editingPartner.is_visible)
-      })
-    });
-    setEditingPartner(null);
-    flashNotice('تم حفظ تعديلات بيانات الشريك وموقعه الإلكتروني بنجاح ✓');
-    load();
-    refreshBootstrap();
+    try {
+      await adminRequest(`/api/admin/partners/${editingPartner.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name_ar: editingPartner.name_ar,
+          name_en: editingPartner.name_en,
+          partner_type: editingPartner.partner_type,
+          description_ar: editingPartner.description_ar,
+          description_en: editingPartner.description_en,
+          logo_url: editingPartner.logo_url,
+          website_url: editingPartner.website_url,
+          marquee_order: Number(editingPartner.marquee_order ?? 10),
+          show_in_marquee: Boolean(editingPartner.show_in_marquee),
+          is_visible: Boolean(editingPartner.is_visible)
+        })
+      });
+      setEditingPartner(null);
+      flashNotice('تم حفظ تعديلات بيانات الشريك وموقعه الإلكتروني بنجاح ✓');
+      load();
+      refreshBootstrap();
+    } catch (err: any) {
+      flashError(err?.message || 'تعذر حفظ تعديلات الشريك');
+    }
   };
 
   return (
@@ -2184,6 +1618,7 @@ export const AdminPartnersTab: React.FC = () => {
       <AdminSectionSaveBar
         sectionName="الشركاء والشريط المتحرك"
         notice={notice}
+        error={errorMsg}
         saveLabel="حفظ جميع التغييرات"
         onSave={async () => {
           await saveMarquee();
@@ -2229,11 +1664,15 @@ export const AdminPartnersTab: React.FC = () => {
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          await apiFetch('/api/admin/partners', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-          setForm({ name_ar: '', name_en: '', partner_type: 'partner', description_ar: '', logo_url: '', website_url: '', show_in_marquee: true, marquee_order: 10 });
-          flashNotice('تم حفظ وإضافة الشريك وموقعه الإلكتروني بنجاح ✓');
-          load();
-          refreshBootstrap();
+          try {
+            await adminRequest('/api/admin/partners', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+            setForm({ name_ar: '', name_en: '', partner_type: 'partner', description_ar: '', logo_url: '', website_url: '', show_in_marquee: true, marquee_order: 10 });
+            flashNotice('تم حفظ وإضافة الشريك وموقعه الإلكتروني بنجاح ✓');
+            load();
+            refreshBootstrap();
+          } catch (err: any) {
+            flashError(err?.message || 'تعذر إضافة الشريك');
+          }
         }}
         className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs"
       >
@@ -2319,14 +1758,18 @@ export const AdminPartnersTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/admin/partners/${p.id}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ show_in_marquee: !p.show_in_marquee })
-                      });
-                      flashNotice('تم تحديث وحفظ ظهور الشريك في الشريط ✓');
-                      load();
-                      refreshBootstrap();
+                      try {
+                        await adminRequest(`/api/admin/partners/${p.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ show_in_marquee: !p.show_in_marquee })
+                        });
+                        flashNotice('تم تحديث وحفظ ظهور الشريك في الشريط ✓');
+                        load();
+                        refreshBootstrap();
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر تحديث الشريك');
+                      }
                     }}
                     className="px-2.5 py-1 border border-slate-300 rounded-md hover:bg-slate-50"
                   >
@@ -2335,14 +1778,18 @@ export const AdminPartnersTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/admin/partners/${p.id}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ is_visible: !p.is_visible })
-                      });
-                      flashNotice('تم تحديث وحفظ حالة الشريك ✓');
-                      load();
-                      refreshBootstrap();
+                      try {
+                        await adminRequest(`/api/admin/partners/${p.id}`, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ is_visible: !p.is_visible })
+                        });
+                        flashNotice('تم تحديث وحفظ حالة الشريك ✓');
+                        load();
+                        refreshBootstrap();
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر تحديث الشريك');
+                      }
                     }}
                     className="px-2.5 py-1 border border-slate-300 rounded-md hover:bg-slate-50"
                   >
@@ -2351,10 +1798,14 @@ export const AdminPartnersTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/api/admin/partners/${p.id}`, { method: 'DELETE' });
-                      flashNotice('تم حذف الشريك وحفظ التغييرات ✓');
-                      load();
-                      refreshBootstrap();
+                      try {
+                        await adminRequest(`/api/admin/partners/${p.id}`, { method: 'DELETE' });
+                        flashNotice('تم حذف الشريك وحفظ التغييرات ✓');
+                        load();
+                        refreshBootstrap();
+                      } catch (err: any) {
+                        flashError(err?.message || 'تعذر حذف الشريك');
+                      }
                     }}
                     className="p-1.5 text-red-600 hover:bg-red-50 rounded-md"
                     title="حذف الشريك"
