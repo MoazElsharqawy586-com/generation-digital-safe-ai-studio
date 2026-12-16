@@ -219,13 +219,28 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
     setLastError(msg);
   };
 
-  const refreshCloudMeta = useCallback(async (): Promise<CloudMetaSummary | null> => {
-    if (!auth.currentUser) return null;
+  const formatCloudError = useCallback((err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : String(err ?? '');
+    let innerMsg = raw;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.error === 'string') innerMsg = parsed.error;
+    } catch {
+      // plain string
+    }
+    if (innerMsg.includes('Missing or insufficient permissions') || innerMsg.includes('permission-denied')) {
+      return 'البريد المتصل بحساب جوجل غير مدرج ضمن قائمة مسؤولي السحابة المعتمدين (يرجى استخدام البريد الإداري المعتمد).';
+    }
+    return innerMsg || fallback;
+  }, []);
+
+  const refreshCloudMeta = useCallback(async (): Promise<{ summary: CloudMetaSummary | null; permissionDenied: boolean }> => {
+    if (!auth.currentUser) return { summary: null, permissionDenied: false };
     try {
       const snap = await getDoc(doc(db, 'cloud_meta', 'latest'));
       if (!snap.exists()) {
         setCloudMeta(null);
-        return null;
+        return { summary: null, permissionDenied: false };
       }
       const d = snap.data() || {};
       let updatedAtText = '';
@@ -251,31 +266,32 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
         updatedAtMs,
       };
       setCloudMeta(summary);
-      return summary;
+      return { summary, permissionDenied: false };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('Missing or insufficient permissions')) {
-        flashErr('البريد المتصل بحساب جوجل غير مدرج ضمن قائمة مسؤولي السحابة المعتمدين.');
-        return null;
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        flashErr(formatCloudError(error, ''));
+        return { summary: null, permissionDenied: true };
       }
       handleFirestoreError(error, OperationType.GET, 'cloud_meta/latest');
     }
-  }, []);
+  }, [formatCloudError]);
 
   const connectGoogleVault = async () => {
     setLastError('');
     try {
       await signInWithPopup(auth, googleProvider);
-      const meta = await refreshCloudMeta();
+      const { summary, permissionDenied } = await refreshCloudMeta();
+      if (permissionDenied) return;
       flashMsg(
-        meta
-          ? `تم الاتصال وتفعيل المزامنة الدائمة مع السحابة (${meta.membersCount} عضو) ✓`
+        summary
+          ? `تم الاتصال وتفعيل المزامنة الدائمة مع السحابة (${summary.membersCount} عضو) ✓`
           : 'تم تسجيل الدخول وتفعيل المزامنة السحابية الدائمة ✓'
       );
     } catch (error: any) {
       const code = error?.code || '';
       if (code === 'auth/popup-closed-by-user') return;
-      flashErr(error?.message || 'تعذر الاتصال بحساب جوجل للخزنة السحابية');
+      flashErr(formatCloudError(error, 'تعذر الاتصال بحساب جوجل للخزنة السحابية'));
     }
   };
 
@@ -327,7 +343,7 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
             getDocs(query(collection(db, 'cloud_audit'), limit(500))),
             getDocs(query(collection(db, 'public_cards_index'), limit(500))),
             getDocs(query(collection(db, 'cloud_site_content'), limit(30))),
-          ]);
+          ]).catch((err) => handleFirestoreError(err, OperationType.LIST, 'cloud_vault_collections'));
 
         const exCommittees = new Map<string, any>(exComSnap.docs.map((d) => [d.id, d.data()]));
         const exMembers = new Map<string, any>(exMemSnap.docs.map((d) => [d.id, d.data()]));
@@ -665,14 +681,14 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         return true;
       } catch (err: any) {
-        if (!silent) flashErr(err?.message || 'حدث خطأ أثناء المزامنة السحابية');
+        if (!silent) flashErr(formatCloudError(err, 'حدث خطأ أثناء المزامنة السحابية'));
         return false;
       } finally {
         syncInFlightRef.current = false;
         setSyncing(false);
       }
     },
-    [isLocalAdmin, refreshCloudMeta, user?.email]
+    [formatCloudError, isLocalAdmin, refreshCloudMeta, user?.email]
   );
 
   const restoreFromCloudVault = useCallback(
@@ -694,7 +710,7 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
           getDocs(query(collection(db, 'cloud_applications'), limit(500))),
           getDocs(query(collection(db, 'public_join_inbox'), limit(100))),
           getDocs(query(collection(db, 'cloud_site_content'), limit(30))),
-        ]);
+        ]).catch((err) => handleFirestoreError(err, OperationType.LIST, 'cloud_vault_restore'));
 
         const siteContent: Record<string, unknown[]> = {};
         for (const docSnap of siteSnap.docs) {
@@ -747,14 +763,14 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         return true;
       } catch (error: any) {
-        if (!silent) flashErr(error?.message || 'حدث خطأ أثناء الاستعادة من السحابة');
+        if (!silent) flashErr(formatCloudError(error, 'حدث خطأ أثناء الاستعادة من السحابة'));
         return false;
       } finally {
         restoreInFlightRef.current = false;
         setRestoring(false);
       }
     },
-    [isLocalAdmin, refreshBootstrap, refreshCloudMeta]
+    [formatCloudError, isLocalAdmin, refreshBootstrap, refreshCloudMeta]
   );
 
   const pullExternalNow = useCallback(
@@ -926,8 +942,8 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
       if (now - lastVisibilityCheckAtRef.current < 20000) return;
       lastVisibilityCheckAtRef.current = now;
       const prevMs = lastSeenMetaMsRef.current;
-      void refreshCloudMeta().then((meta) => {
-        if (meta && meta.updatedAtMs > prevMs && now - lastCloudWriteAtRef.current > 6000) {
+      void refreshCloudMeta().then(({ summary }) => {
+        if (summary && summary.updatedAtMs > prevMs && now - lastCloudWriteAtRef.current > 6000) {
           void restoreFromCloudVault(true, true);
         }
       });
@@ -955,6 +971,11 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => document.removeEventListener('visibilitychange', onFocusVisible);
   }, [isLocalAdmin, pullExternalNow]);
 
+  const refreshCloudMetaPublic = useCallback(async (): Promise<CloudMetaSummary | null> => {
+    const { summary } = await refreshCloudMeta();
+    return summary;
+  }, [refreshCloudMeta]);
+
   return (
     <FirebaseVaultContext.Provider
       value={{
@@ -969,7 +990,7 @@ export const FirebaseVaultProvider: React.FC<{ children: React.ReactNode }> = ({
         lastError,
         connectGoogleVault,
         disconnectGoogleVault,
-        refreshCloudMeta,
+        refreshCloudMeta: refreshCloudMetaPublic,
         syncSnapshotToCloud,
         restoreFromCloudVault,
         pullExternalNow,

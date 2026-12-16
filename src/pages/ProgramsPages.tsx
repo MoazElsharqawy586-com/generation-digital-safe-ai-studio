@@ -8,7 +8,7 @@ import {
   buildShareUrl,
   buildTelegramShareHref,
   buildWhatsappShareHref
-} from '../components/LiveUpdatesWidget';
+} from '../lib/shareUtils';
 import { apiFetch } from '../lib/authFetch';
 import { normalizeExternalUrl } from '../lib/url';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';

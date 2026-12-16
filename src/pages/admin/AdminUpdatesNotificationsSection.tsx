@@ -1,23 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   Bell,
   CheckCheck,
-  CheckCircle2,
   Eye,
   EyeOff,
+  Mail,
   Megaphone,
-  MessageCircle,
   Send,
   Trash2,
-  Upload,
-  Users
+  Upload
 } from 'lucide-react';
 import { apiFetch } from '../../lib/authFetch';
 import { useApp } from '../../context/AppContext';
 import { uploadAdminFile } from './adminHelpers';
 import { AdminSectionSaveBar } from './AdminSectionSaveBar';
-import type { AdminNotificationItem, SiteUpdateItem, WhatsappStatusInfo } from '../../types';
+import type { AdminNotificationItem, SiteUpdateItem } from '../../types';
 
 const REF_TYPE_LABELS: Record<string, { label: string; cls: string }> = {
   application: { label: 'طلب انضمام', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
@@ -148,16 +145,7 @@ export const AdminNotificationsBell: React.FC<{ onJump: (tab: string) => void }>
 export const AdminUpdatesWhatsappTab: React.FC = () => {
   const { refreshBootstrap } = useApp();
   const [items, setItems] = useState<SiteUpdateItem[]>([]);
-  const [logs, setLogs] = useState<any[]>([]);
-  const [subscribers, setSubscribers] = useState<any[]>([]);
-  const [waStatus, setWaStatus] = useState<WhatsappStatusInfo>({
-    configured: false,
-    hasToken: false,
-    hasPhoneNumberId: false,
-    apiVersion: 'v21.0'
-  });
   const [notice, setNotice] = useState('');
-  const [dispatchNotice, setDispatchNotice] = useState<{ ok?: boolean; msg: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     update_type: 'announcement',
@@ -165,8 +153,7 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
     title_ar: '',
     summary_ar: '',
     target_url: '/news-and-events',
-    image_url: '',
-    send_whatsapp: false
+    image_url: ''
   });
 
   const flash = (msg: string) => {
@@ -175,19 +162,10 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
   };
 
   const load = useCallback(async () => {
-    const [updRes, subRes] = await Promise.all([
-      apiFetch('/api/admin/updates'),
-      apiFetch('/api/admin/whatsapp/subscribers').catch(() => null)
-    ]);
+    const updRes = await apiFetch('/api/admin/updates');
     if (updRes.ok) {
       const d = await updRes.json();
       setItems(Array.isArray(d?.items) ? d.items : []);
-      setLogs(Array.isArray(d?.logs) ? d.logs : []);
-      if (d?.whatsappStatus) setWaStatus(d.whatsappStatus);
-    }
-    if (subRes && subRes.ok) {
-      const subs = await subRes.json();
-      setSubscribers(Array.isArray(subs) ? subs : []);
     }
   }, []);
 
@@ -199,7 +177,6 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
     e.preventDefault();
     if (!form.title_ar.trim()) return;
     setSubmitting(true);
-    setDispatchNotice(null);
     try {
       const res = await apiFetch('/api/admin/updates', {
         method: 'POST',
@@ -216,16 +193,9 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
           title_ar: '',
           summary_ar: '',
           target_url: '/news-and-events',
-          image_url: '',
-          send_whatsapp: false
+          image_url: ''
         });
-        flash('تم نشر التحديث المباشر في الرئيسية ونافذة «تابع جديد المبادرة» بنجاح ✓');
-        if (d.whatsappDispatch) {
-          setDispatchNotice({
-            ok: d.whatsappDispatch.status === 'sent',
-            msg: d.whatsappDispatch.message || 'تم تسجيل محاولة الإرسال'
-          });
-        }
+        flash('تم نشر التحديث وإرسال إشعار النشرة البريدية تلقائيًا عند أول نشر ✓');
         await load();
         await refreshBootstrap();
       }
@@ -252,90 +222,37 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
     await refreshBootstrap();
   };
 
-  const handleSendWhatsapp = async (updateId: number) => {
-    setDispatchNotice(null);
-    const res = await apiFetch(`/api/admin/updates/${updateId}/send-whatsapp`, { method: 'POST' });
-    const d = await res.json();
-    setDispatchNotice({
-      ok: d.status === 'sent',
-      msg: d.message || (res.ok ? 'تمت العملية' : 'تعذر الإرسال')
-    });
-    await load();
-  };
-
-  const activeSubs = subscribers.filter((s) => Number(s.is_active) === 1);
-
   return (
     <div className="space-y-6">
       <AdminSectionSaveBar
-        sectionName="التحديثات المباشرة و WhatsApp Cloud API"
+        sectionName="التحديثات والإعلانات المباشرة"
         notice={notice}
         onSave={async () => {
           await load();
-          flash('تمت مزامنة التحديثات وسجلات واتساب بنجاح ✓');
+          flash('تمت مزامنة التحديثات بنجاح ✓');
         }}
       />
 
-      {/* Real WhatsApp Business Cloud API Status Card */}
-      <div
-        className={`rounded-2xl border p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-          waStatus.configured
-            ? 'bg-emerald-50/70 border-emerald-200'
-            : 'bg-amber-50/80 border-amber-200'
-        }`}
-      >
-        <div className="space-y-1.5 text-xs">
-          <div className="flex items-center gap-2">
-            {waStatus.configured ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
-            )}
-            <h3 className="text-sm font-bold text-slate-950 font-display">
-              حالة الربط مع Meta WhatsApp Business Cloud API ({waStatus.apiVersion})
-            </h3>
-          </div>
-          {waStatus.configured ? (
-            <p className="text-emerald-900">
-              الربط مفعل على الخادم (Phone ID: <span className="font-mono-num">{waStatus.phoneNumberIdMasked}</span>) وجاهز لإرسال التنبيهات الرسمية للمشتركين الموافقين.
-            </p>
-          ) : (
-            <p className="text-amber-950 leading-relaxed">
-              <strong>غير مهيأ حاليًا على الخادم:</strong> أزرار المشاركة الفورية عبر WhatsApp تعمل مباشرة للزوار، بينما يتطلب الإرسال التلقائي الجماعي تعيين متغيرات البيئة <span className="font-mono-num">WHATSAPP_CLOUD_ACCESS_TOKEN</span> و <span className="font-mono-num">WHATSAPP_PHONE_NUMBER_ID</span> في إعدادات الخادم. لا يتم ادّعاء إرسال وهمي عند غيابها.
-            </p>
-          )}
-        </div>
-        <div className="flex items-center gap-4 shrink-0 text-xs bg-white border border-slate-200 rounded-xl px-4 py-3">
-          <Users className="w-4 h-4 text-emerald-700" />
-          <div>
-            <p className="text-slate-500">المشتركون الموافقون (Opt-in)</p>
-            <p className="text-base font-extrabold text-slate-950 font-mono-num">{activeSubs.length}</p>
-          </div>
-        </div>
+      <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 flex items-start gap-3 text-xs text-slate-800">
+        <Mail className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          أي خبر أو فعالية أو دورة تدريبية أو إعلان رسمي يُنشر للمرة الأولى يتم إرساله تلقائيًا لمشتركي النشرة البريدية
+          من البريد الرسمي <strong dir="ltr">generationdigitalsafe@gmail.com</strong>، دون إعادة إرسال عند التعديلات
+          اللاحقة. لمتابعة المشتركين وسجلات الإرسال، انتقل إلى تبويب <strong>«النشرة البريدية والمشتركين»</strong>.
+        </p>
       </div>
-
-      {dispatchNotice && (
-        <div
-          className={`p-4 rounded-xl border text-xs font-semibold ${
-            dispatchNotice.ok
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-amber-50 border-amber-200 text-amber-950'
-          }`}
-        >
-          {dispatchNotice.msg}
-        </div>
-      )}
 
       {/* Composer for Manual Announcements / Achievements / Volunteering */}
       <form onSubmit={handlePublish} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-xs">
         <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
           <Megaphone className="w-4 h-4 text-blue-700" />
           <h3 className="text-base font-bold text-slate-950 font-display">
-            نشر إعلان رسمي / إنجاز وتكريم / فتح باب تطوع في التحديثات المباشرة
+            نشر إعلان رسمي / إنجاز وتكريم / فتح باب تطوع
           </h3>
         </div>
         <p className="text-slate-500">
-          ملاحظة: الأخبار، الفعاليات، الدورات التدريبية، الشركاء، اللجان، والمكتبة الرقمية تُضاف تلقائيًا لجدول التحديثات المباشرة بمجرد نشرها من أقسامها، وهذه اللوحة لنشر الإعلانات والتكريمات والتحديثات الفورية وإدارة البث.
+          ملاحظة: الأخبار، الفعاليات، الدورات التدريبية، الشركاء، والمكتبة الرقمية تُنشر وتُرسل تلقائيًا من أقسامها، وهذه
+          اللوحة لنشر الإعلانات والتكريمات الفورية وإدارة عرضها في الرئيسية.
         </p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
@@ -402,29 +319,21 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
             <label className="block font-semibold mb-1">الوصف المختصر</label>
             <textarea
               rows={2}
-              placeholder="ملخص واضح يظهر في الصفحة الرئيسية ونافذة «تابع جديد المبادرة»..."
+              placeholder="ملخص واضح يظهر في قسم آخر تحديثات المبادرة وفي رسالة النشرة البريدية..."
               value={form.summary_ar}
               onChange={(e) => setForm({ ...form, summary_ar: e.target.value })}
               className="w-full px-3 py-2 border border-slate-300 rounded-xl"
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-semibold">
-            <input
-              type="checkbox"
-              checked={form.send_whatsapp}
-              onChange={(e) => setForm({ ...form, send_whatsapp: e.target.checked })}
-            />
-            <span>محاولة إرسال تنبيه للمشتركين عبر WhatsApp Cloud API فور النشر</span>
-          </label>
+        <div className="flex justify-end pt-2">
           <button
             type="submit"
             disabled={submitting}
             className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
-            <span>{submitting ? 'جارٍ النشر...' : 'نشر في التحديثات المباشرة'}</span>
+            <span>{submitting ? 'جارٍ النشر...' : 'نشر التحديث وإشعار المشتركين'}</span>
           </button>
         </div>
       </form>
@@ -456,15 +365,6 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleSendWhatsapp(item.id)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-semibold"
-                    title="إرسال للمشتركين عبر WhatsApp Cloud API"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>بث واتساب</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => handleTogglePublish(item)}
                     className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700"
                     title={Number(item.is_published) === 1 ? 'إخفاء من العرض' : 'إظهار بالموقع'}
@@ -485,66 +385,7 @@ export const AdminUpdatesWhatsappTab: React.FC = () => {
           )}
         </div>
       </div>
-
-      {/* Dispatch Logs & Subscribers */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <h3 className="text-sm font-bold text-slate-950 font-display">
-            المشتركون في تنبيهات واتساب ({subscribers.length})
-          </h3>
-          <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-            {subscribers.length === 0 ? (
-              <p className="py-6 text-center text-slate-500">لا يوجد مشتركون مسجلون بعد.</p>
-            ) : (
-              subscribers.map((s) => (
-                <div key={s.id} className="py-2.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-slate-900">{s.full_name}</p>
-                    <p className="font-mono-num text-slate-500" dir="ltr">+{s.phone}</p>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded font-semibold ${Number(s.is_active) === 1 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                    {Number(s.is_active) === 1 ? 'نشط' : 'ملغى'}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <h3 className="text-sm font-bold text-slate-950 font-display">
-            سجل محاولات الإرسال عبر WhatsApp Cloud API ({logs.length})
-          </h3>
-          <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-            {logs.length === 0 ? (
-              <p className="py-6 text-center text-slate-500">لا توجد عمليات بث مسجلة بعد.</p>
-            ) : (
-              logs.map((l) => (
-                <div key={l.id} className="py-2.5 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-900 truncate">{l.update_title || `#${l.update_id}`}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold ${
-                        l.status === 'sent'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : l.status === 'unconfigured'
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-rose-50 text-rose-700'
-                      }`}
-                    >
-                      {l.status}
-                    </span>
-                  </div>
-                  <p className="text-slate-500 font-mono-num">
-                    الهدف: {l.recipient_count} · تم: {l.sent_count} · فشل: {l.failed_count}
-                  </p>
-                  {l.error_message && <p className="text-rose-700">{l.error_message}</p>}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
     </div>
   );
 };
+

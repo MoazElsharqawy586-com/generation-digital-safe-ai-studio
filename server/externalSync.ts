@@ -697,6 +697,21 @@ export function mergeSiteContentSections(
                   const incVal = sanitized[c];
                   const curVal = normalizeSqlValue(existing[c]);
                   if (incVal === null && curVal !== null) return false;
+                  const incStr = String(incVal ?? '').trim();
+                  const curStr = String(curVal ?? '').trim();
+                  if (sectionKey === 'partners' && c === 'website_url' && curStr !== '' && (incStr === '' || incStr === '#')) {
+                    return false;
+                  }
+                  if (
+                    sectionKey === 'settings' &&
+                    c === 'value' &&
+                    ['umbrella_website_url', 'ministry_website_url', 'site_url', 'location_url'].includes(String(existing.key || ''))
+                  ) {
+                    if (curStr !== '' && (incStr === '' || incStr === '/' || incStr === '#')) return false;
+                    if (String(existing.key || '') === 'site_url' && (incStr.includes('ais-dev-') || incStr.includes('ais-pre-'))) {
+                      return false;
+                    }
+                  }
                   return String(incVal ?? '') !== String(curVal ?? '');
                 })
               : [];

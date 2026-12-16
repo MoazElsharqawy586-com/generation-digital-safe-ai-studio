@@ -50,6 +50,7 @@ import { AdminCommitteesWorkspaceTab, AdminOrgHierarchyTab } from './admin/Admin
 import { AdminLmsDashboard } from './lms/AdminLmsDashboard';
 import { AdminAcademySection } from './academy/AdminAcademySection';
 import { AdminNotificationsBell, AdminUpdatesWhatsappTab } from './admin/AdminUpdatesNotificationsSection';
+import { AdminNewsletterSection } from './admin/AdminNewsletterSection';
 
 const AdminLoginGate: React.FC = () => {
   const { user, applyAuthSession, logout, navigate } = useApp();
@@ -228,7 +229,8 @@ export const AdminDashboard: React.FC = () => {
     { id: 'academy', label: 'إدارة الأكاديمية', icon: Video, perm: 'lms' },
     { id: 'lms', label: 'نظام التدريب والتعليم (LMS)', icon: GraduationCap, perm: 'lms' },
     { id: 'news', label: 'الأخبار', icon: FileText, perm: 'news' },
-    { id: 'updates', label: 'التحديثات المباشرة وواتساب', icon: Bell, perm: 'news' },
+    { id: 'newsletter', label: 'النشرة البريدية والمشتركين', icon: Mail, perm: 'news' },
+    { id: 'updates', label: 'التحديثات والإعلانات المباشرة', icon: Bell, perm: 'news' },
     { id: 'events', label: 'الأنشطة والفعاليات', icon: Calendar, perm: 'events' },
     { id: 'projects', label: 'المشروعات', icon: FolderKanban, perm: 'projects' },
     { id: 'media', label: 'المعرض والمكتبة', icon: ImageIcon, perm: 'media' },
@@ -243,6 +245,7 @@ export const AdminDashboard: React.FC = () => {
     if (item.id === 'cert-images') return hasPermission('certificates') || hasPermission('trainings');
     if (item.id === 'trainers') return hasPermission('trainings') || hasPermission('applications') || hasPermission('lms:instructors');
     if (item.id === 'updates') return hasPermission('news') || hasPermission('settings');
+    if (item.id === 'newsletter') return hasPermission('news') || hasPermission('contacts') || hasPermission('settings') || hasPermission('dashboard');
     return hasPermission(item.perm);
   });
 
@@ -317,6 +320,7 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'academy' && <AdminAcademySection />}
         {activeTab === 'lms' && <AdminLmsDashboard />}
         {activeTab === 'news' && <AdminNewsTab />}
+        {activeTab === 'newsletter' && <AdminNewsletterSection />}
         {activeTab === 'updates' && <AdminUpdatesWhatsappTab />}
         {activeTab === 'events' && <AdminEventsTab />}
         {activeTab === 'trainings' && <AdminTrainingsProjectsTab mode="trainings" />}

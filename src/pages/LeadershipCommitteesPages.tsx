@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
-import { applyItemSeoMeta } from '../components/LiveUpdatesWidget';
+import { applyItemSeoMeta } from '../lib/shareUtils';
 import { OFFICIAL_SITE_ORIGIN, trackPageView } from '../lib/analytics';
 import type { Committee, CommitteeMember, EventItem, LeadershipItem, NewsItem } from '../types';
 

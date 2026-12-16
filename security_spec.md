@@ -7,8 +7,8 @@
 4. **Immutable Audit Trail**: `cloud_audit` allows `create` only for `isAdmin()` with `syncedAt == request.time`, and forbids both `update` and `delete`.
 5. **Anti-Update-Gap & Strict Keys**: Every `create` validates exact `keys().hasAll(...)` and `keys().hasOnly(...)`; every `update` validates `isValid[Entity](incoming())`, `affectedKeys().hasOnly(...)`, and `updatedAt == request.time`.
 6. **ID Poisoning & Denial-of-Wallet Guard**: Every document path parameter `{docId}` / `{memberKey}` / `{cardKey}` / `{appKey}` / `{auditKey}` / `{submissionKey}` / `{lookupKey}` must satisfy `isValidId(id)` (`^[a-zA-Z0-9_\\-]+$`, length `<= 128`), and every string field enforces explicit `.size() <= MAX`.
-7. **Email Spoofing Guard**: Bootstrapped admin email (`generationdigitalsafe@gmail.com`) is accepted ONLY when `request.auth.token.email_verified == true`.
-8. **Write-Once Public Intake & Non-PII Verification Mirror**: `public_join_inbox` allows `create` only with strict schema validation and `submittedAt == request.time`, forbids `update`/`delete`, and restricts `get`/`list` strictly to `isAdmin()`. `public_cards_index` contains zero PII (no phone/email/nationalId), forbids `list` to non-admins (`allow list: if isAdmin() && ...`), and only allows `isAdmin()` writes.
+7. **Email Spoofing Guard**: Bootstrapped admin emails (`generationdigitalsafe@gmail.com` and `engmoazmahmoudelsharqawy@gmail.com`) are accepted ONLY when `request.auth.token.email_verified == true`.
+8. **Write-Once Public Intake & Non-PII Verification Mirror**: `public_join_inbox` allows `create` only with strict schema validation and `submittedAt == request.time`, forbids `update`/`delete`, and restricts `get`/`list` strictly to `isAdmin()`. `public_cards_index` contains zero PII (no phone/email/nationalId), forbids `list` to non-admins (`allow list: if isAdmin();`), and only allows `isAdmin()` writes.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must All Return PERMISSION_DENIED)
 1. **Unauthenticated Member Read**: `GET /cloud_members/000001` with `auth = null` -> `PERMISSION_DENIED`.

@@ -513,53 +513,58 @@ app.get('/api/public/whatsapp/status', (_req, res) => {
   res.json({ configured: status.configured });
 });
 
-app.post('/api/public/whatsapp/subscribe', (req, res) => {
-  const fullName = String(req.body?.full_name || '').trim();
-  const rawPhone = String(req.body?.phone || '').trim();
-  const consentGiven = req.body?.consent_given === true || req.body?.consent_given === 1;
-  const source = String(req.body?.consent_source || 'website_updates').trim().slice(0, 60);
-
-  if (!consentGiven) {
-    res.status(400).json({ error: 'يرجى تأكيد الموافقة المسبقة على استلام إشعارات المبادرة عبر واتساب' });
-    return;
+app.post('/api/public/newsletter/subscribe', async (req, res) => {
+  try {
+    const { subscribeToNewsletter } = await import('./server/newsletter.ts');
+    const result = await subscribeToNewsletter({
+      email: String(req.body?.email || ''),
+      fullName: String(req.body?.full_name || ''),
+      consentGiven: req.body?.consent_given === true || req.body?.consent_given === 1,
+      consentSource: String(req.body?.consent_source || 'homepage_newsletter')
+    });
+    res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    console.error('Newsletter subscribe error:', err);
+    res.status(500).json({ ok: false, error: 'تعذر إتمام الاشتراك بالبريد الإلكتروني حاليًا.' });
   }
-
-  const normalizedPhone = normalizeWhatsappE164(rawPhone);
-  if (!normalizedPhone || normalizedPhone.length < 10 || normalizedPhone.length > 16) {
-    res.status(400).json({ error: 'يرجى إدخال رقم واتساب صحيح مسبوقًا بكود الدولة أو يبدأ بـ 01' });
-    return;
-  }
-
-  db.prepare(
-    `INSERT INTO whatsapp_subscribers (full_name, phone, consent_given, consent_source, is_active, unsubscribed_at)
-     VALUES (?, ?, 1, ?, 1, '')
-     ON CONFLICT(phone) DO UPDATE SET
-       full_name = CASE WHEN excluded.full_name != '' THEN excluded.full_name ELSE whatsapp_subscribers.full_name END,
-       consent_given = 1,
-       consent_source = excluded.consent_source,
-       is_active = 1,
-       unsubscribed_at = ''`
-  ).run(fullName || 'مشترك بتحديثات المبادرة', normalizedPhone, source);
-
-  const cloudStatus = getWhatsappCloudStatus();
-  res.status(201).json({
-    success: true,
-    phone: normalizedPhone,
-    cloudConfigured: cloudStatus.configured,
-    message: cloudStatus.configured
-      ? 'تم تسجيل رقمك بنجاح في قائمة تحديثات مبادرة جيل رقمي آمن عبر WhatsApp Business Cloud API.'
-      : 'تم حفظ اشتراكك في قاعدة البيانات بنجاح. ملاحظة: الإرسال التلقائي عبر WhatsApp Business Cloud API يتطلب استكمال مفاتيح الربط في الخادم.'
-  });
 });
 
-app.post('/api/public/whatsapp/unsubscribe', (req, res) => {
-  const normalizedPhone = normalizeWhatsappE164(String(req.body?.phone || ''));
-  if (!normalizedPhone) {
-    res.status(400).json({ error: 'رقم الهاتف مطلوب' });
-    return;
+app.get('/api/public/newsletter/unsubscribe', async (req, res) => {
+  try {
+    const { getSubscriberByUnsubscribeToken } = await import('./server/newsletter.ts');
+    const token = String(req.query?.token || '').trim();
+    const sub = getSubscriberByUnsubscribeToken(token);
+    if (!sub) {
+      res.status(404).json({ ok: false, error: 'رابط إلغاء الاشتراك غير صالح أو منتهي.' });
+      return;
+    }
+    res.json({ ok: true, subscriber: sub });
+  } catch (err) {
+    console.error('Newsletter lookup error:', err);
+    res.status(500).json({ ok: false, error: 'تعذر التحقق من رابط إلغاء الاشتراك.' });
   }
-  db.prepare("UPDATE whatsapp_subscribers SET is_active = 0, unsubscribed_at = datetime('now') WHERE phone = ?").run(normalizedPhone);
-  res.json({ success: true, message: 'تم إلغاء اشتراكك من تنبيهات واتساب بنجاح.' });
+});
+
+app.post('/api/public/newsletter/unsubscribe', async (req, res) => {
+  try {
+    const { unsubscribeSubscriberByToken } = await import('./server/newsletter.ts');
+    const result = unsubscribeSubscriberByToken(String(req.body?.token || req.query?.token || ''));
+    res.status(result.statusCode).json(result);
+  } catch (err) {
+    console.error('Newsletter unsubscribe error:', err);
+    res.status(500).json({ ok: false, error: 'تعذر تنفيذ طلب إلغاء الاشتراك.' });
+  }
+});
+
+app.post('/api/public/newsletter/resubscribe', async (req, res) => {
+  try {
+    const { resubscribeSubscriberByToken } = await import('./server/newsletter.ts');
+    const result = resubscribeSubscriberByToken(String(req.body?.token || ''));
+    res.status(result.statusCode).json(result);
+  } catch (err) {
+    console.error('Newsletter resubscribe error:', err);
+    res.status(500).json({ ok: false, error: 'تعذر إعادة تفعيل الاشتراك.' });
+  }
 });
 
 app.get('/api/public/committees', (_req, res) => {
@@ -1762,6 +1767,12 @@ function injectDynamicSeoAndOpenGraph(
       title: `شهاداتي التدريبية | ${siteTitleShort}`,
       desc: defaultDesc,
       breadcrumbLabel: 'شهاداتي التدريبية',
+      noindex: true
+    },
+    '/unsubscribe': {
+      title: `إلغاء الاشتراك من النشرة البريدية | ${siteTitleShort}`,
+      desc: 'إدارة تفضيلات الاشتراك في النشرة البريدية لمبادرة جيل رقمي آمن.',
+      breadcrumbLabel: 'إلغاء الاشتراك',
       noindex: true
     }
   };

@@ -4,8 +4,8 @@ import { FirebaseVaultProvider } from './context/FirebaseVaultContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { FloatingSocialStack } from './components/FloatingSocialStack';
-import { LiveUpdatesWidget } from './components/LiveUpdatesWidget';
 import { LiveSessionBanner } from './components/LiveSessionBanner';
+import { UnsubscribePage } from './pages/UnsubscribePage';
 import { HomePage } from './pages/HomePage';
 import { AboutPage, GoalsPage } from './pages/AboutGoalsPages';
 import { CommitteesPage, LeadershipPage, OrgStructurePage } from './pages/LeadershipCommitteesPages';
@@ -159,6 +159,7 @@ const RouterView: React.FC = () => {
   else if (path === '/member/academy') content = <MemberPortalPage initialTab="academy" />;
   else if (path === '/my-certificates') content = <MemberPortalPage initialTab="certificates" />;
   else if (path === '/login') content = <LoginPage />;
+  else if (path === '/unsubscribe') content = <UnsubscribePage />;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -167,7 +168,6 @@ const RouterView: React.FC = () => {
       <main className="flex-1">{content}</main>
       <Footer />
       <FloatingSocialStack />
-      <LiveUpdatesWidget />
     </div>
   );
 };

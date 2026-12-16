@@ -20,7 +20,7 @@ import { useApp } from '../../context/AppContext';
 import { SafeImage } from '../../components/SafeImage';
 import { CourseCoverVisual } from '../../components/CourseCoverVisual';
 import { CertificateView } from '../../components/CertificateView';
-import { buildWhatsappShareHref } from '../../components/LiveUpdatesWidget';
+import { buildWhatsappShareHref } from '../../lib/shareUtils';
 import { apiFetch } from '../../lib/authFetch';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../../lib/analytics';
 

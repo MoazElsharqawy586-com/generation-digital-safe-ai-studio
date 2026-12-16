@@ -25,7 +25,7 @@ import {
   buildFacebookShareHref,
   buildShareUrl,
   buildWhatsappShareHref
-} from '../components/LiveUpdatesWidget';
+} from '../lib/shareUtils';
 import { normalizeExternalUrl } from '../lib/url';
 import { apiFetch } from '../lib/authFetch';
 import type { PartnerItem } from '../types';
@@ -1187,10 +1187,18 @@ export const PartnersPage: React.FC<{ partnerId?: number }> = ({ partnerId }) =>
 
         <div className={focusedPartner ? 'max-w-xl mx-auto' : 'grid grid-cols-1 md:grid-cols-3 gap-6'}>
           {displayedPartners.map((p) => {
-            const siteUrl = p.website_url && p.website_url !== '/' && p.website_url !== '#'
-              ? /^https?:\/\//i.test(p.website_url.trim())
+            const rawPartnerSite =
+              p.website_url && p.website_url.trim() !== '' && p.website_url.trim() !== '/' && p.website_url.trim() !== '#'
                 ? p.website_url.trim()
-                : `https://${p.website_url.trim()}`
+                : /حكاية وطن|الاتحاد النوعي|hikayat/i.test(`${p.name_ar} ${p.name_en}`)
+                  ? settings.umbrella_website_url || 'https://hekayetwatan.net'
+                  : /التضامن|solidarity/i.test(`${p.name_ar} ${p.name_en}`)
+                    ? settings.ministry_website_url || 'https://www.moss.gov.eg'
+                    : '';
+            const siteUrl = rawPartnerSite && rawPartnerSite !== '/' && rawPartnerSite !== '#'
+              ? /^https?:\/\//i.test(rawPartnerSite)
+                ? rawPartnerSite
+                : `https://${rawPartnerSite}`
               : '';
             const sharePath = `/partners/${p.id}`;
             return (
@@ -1239,7 +1247,7 @@ export const PartnersPage: React.FC<{ partnerId?: number }> = ({ partnerId }) =>
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => trackEvent('outbound_click', { label: `partner:${p.name_ar}`, url: siteUrl })}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors"
+                      className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors"
                     >
                       <span>{t('زيارة الموقع الرسمي', 'Official Website')}</span>
                       <ExternalLink className="w-3.5 h-3.5" />

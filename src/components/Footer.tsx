@@ -154,6 +154,7 @@ export const Footer: React.FC = () => {
                 ['/trainings', t('البرامج التدريبية المتخصصة', 'Training Programs')],
                 ['/join', t('نموذج الانضمام والتطوع', 'Membership & Volunteering')],
                 ['/trainers/join', t('انضم إلى فريق المدربين المعتمدين', 'Certified Trainers Registration')],
+                ['/#newsletter-subscribe', t('اشترك في النشرة البريدية', 'Subscribe to Newsletter')],
                 ['/verify', t('التحقق من الكارنيه والشهادات', 'Verify Card & Certificate')],
                 ['/verify-certificate', t('التحقق من الشهادات التدريبية', 'Verify Training Certificate')],
                 ['/library', t('المكتبة الرقمية والأدلة', 'Digital Library')]
@@ -164,7 +165,19 @@ export const Footer: React.FC = () => {
                     onClick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                         e.preventDefault();
-                        navigate(path);
+                        if (path === '/#newsletter-subscribe') {
+                          const target = document.getElementById('newsletter-subscribe');
+                          if (target) {
+                            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          } else {
+                            navigate('/');
+                            window.setTimeout(() => {
+                              document.getElementById('newsletter-subscribe')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            }, 250);
+                          }
+                        } else {
+                          navigate(path);
+                        }
                       }
                     }}
                     className="hover:text-cyan-300 transition-colors"

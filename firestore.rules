@@ -29,15 +29,17 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isEmailVerified() && (
-        request.auth.token.email == 'generationdigitalsafe@gmail.com'
+      return isEmailVerified() && request.auth.token.email is string && (
+        request.auth.token.email.lower() == 'generationdigitalsafe@gmail.com' ||
+        request.auth.token.email.lower() == 'engmoazmahmoudelsharqawy@gmail.com'
       );
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
         isEmailVerified() &&
-        request.auth.token.email != 'moazmahmoud586@gmail.com' &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() != 'moazmahmoud586@gmail.com' &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -394,7 +396,7 @@ service cloud.firestore {
       allow get: if isValidId(adminUid) && (
         (isEmailVerified() && request.auth.uid == adminUid) || isAdmin()
       );
-      allow list: if isAdmin() && resource.data.uid is string;
+      allow list: if isAdmin();
       allow create: if isValidId(adminUid)
         && isBootstrappedAdmin()
         && isValidAdminRecord(incoming(), adminUid)
@@ -431,7 +433,7 @@ service cloud.firestore {
 
     match /cloud_committees/{committeeKey} {
       allow get: if isValidId(committeeKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.committeeId is number;
+      allow list: if isAdmin();
       allow create: if isValidId(committeeKey)
         && isAdmin()
         && isValidCloudCommittee(incoming());
@@ -447,7 +449,7 @@ service cloud.firestore {
 
     match /cloud_members/{memberKey} {
       allow get: if isValidId(memberKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.memberNumber is string;
+      allow list: if isAdmin();
       allow create: if isValidId(memberKey)
         && isAdmin()
         && isValidCloudMember(incoming())
@@ -472,7 +474,7 @@ service cloud.firestore {
 
     match /cloud_cards/{cardKey} {
       allow get: if isValidId(cardKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.cardNumber is string;
+      allow list: if isAdmin();
       allow create: if isValidId(cardKey)
         && isAdmin()
         && isValidCloudCard(incoming())
@@ -491,7 +493,7 @@ service cloud.firestore {
 
     match /cloud_applications/{appKey} {
       allow get: if isValidId(appKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.applicationNumber is string;
+      allow list: if isAdmin();
       allow create: if isValidId(appKey)
         && isAdmin()
         && isValidCloudApplication(incoming())
@@ -519,7 +521,7 @@ service cloud.firestore {
 
     match /cloud_audit/{auditKey} {
       allow get: if isValidId(auditKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.auditId is number;
+      allow list: if isAdmin();
       allow create: if isValidId(auditKey)
         && isAdmin()
         && isValidCloudAudit(incoming());
@@ -529,7 +531,7 @@ service cloud.firestore {
     // Write-once public join submission intake queue (admins read/promote; zero public read/update/delete)
     match /public_join_inbox/{submissionKey} {
       allow get: if isValidId(submissionKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.applicationNumber is string;
+      allow list: if isAdmin();
       allow create: if isValidId(submissionKey)
         && isValidPublicJoinSubmission(incoming())
         && incoming().applicationNumber == submissionKey;
@@ -539,7 +541,7 @@ service cloud.firestore {
     // Non-PII public card verification mirror (single-doc get only; zero list enumeration; admin writes only)
     match /public_cards_index/{lookupKey} {
       allow get: if isValidId(lookupKey);
-      allow list: if isAdmin() && resource.data.cardNumber is string;
+      allow list: if isAdmin();
       allow create: if isValidId(lookupKey)
         && isAdmin()
         && isValidPublicCardIndex(incoming());
@@ -558,7 +560,7 @@ service cloud.firestore {
     // Admin-only full CMS section snapshots for permanent bidirectional external <-> preview sync
     match /cloud_site_content/{sectionKey} {
       allow get: if isValidId(sectionKey) && isAllowedSiteSection(sectionKey) && isAdmin();
-      allow list: if isAdmin() && resource.data.sectionKey is string;
+      allow list: if isAdmin();
       allow create: if isValidId(sectionKey)
         && isAllowedSiteSection(sectionKey)
         && isAdmin()

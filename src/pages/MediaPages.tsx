@@ -9,7 +9,8 @@ import {
   buildTelegramShareHref,
   buildWhatsappShareHref,
   resolveGalleryItemImage
-} from '../components/LiveUpdatesWidget';
+} from '../lib/shareUtils';
+import { NewsletterSubscribeSection } from '../components/NewsletterSubscribeSection';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
 import type { AlbumItem, EventItem, GalleryItem, LibraryItem, NewsItem, SiteUpdateItem } from '../types';
 
@@ -1114,6 +1115,10 @@ export const NewsAndEventsPage: React.FC = () => {
             )}
           </div>
         )}
+
+        <div className="pt-4">
+          <NewsletterSubscribeSection compact consentSource="media_center_newsletter" />
+        </div>
       </div>
 
       {selectedEvent && (

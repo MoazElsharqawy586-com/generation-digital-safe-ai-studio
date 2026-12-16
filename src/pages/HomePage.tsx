@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
-  Bell,
   BookOpen,
   Building2,
   Calendar,
@@ -19,9 +18,9 @@ import {
   Handshake,
   Layers,
   Lock,
+  Mail,
   MapPin,
   Megaphone,
-  MessageCircle,
   Palette,
   PenTool,
   Presentation,
@@ -34,11 +33,12 @@ import {
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
 import { PartnerMarquee } from '../components/PartnerMarquee';
+import { NewsletterSubscribeSection } from '../components/NewsletterSubscribeSection';
 import {
   buildFacebookShareHref,
   buildWhatsappShareHref,
   getUpdateSharePath
-} from '../components/LiveUpdatesWidget';
+} from '../lib/shareUtils';
 import { normalizeExternalUrl } from '../lib/url';
 import { trackEvent } from '../lib/analytics';
 import type { EventItem, GalleryItem, NewsItem, ProjectItem, SiteUpdateItem, TrainingItem } from '../types';
@@ -87,10 +87,6 @@ export const HomePage: React.FC = () => {
     updates: SiteUpdateItem[];
   }>({ news: [], events: [], trainings: [], projects: [], gallery: [], updates: [] });
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
-  const [waModalOpen, setWaModalOpen] = useState(false);
-  const [waForm, setWaForm] = useState({ full_name: '', phone: '', consent_given: false });
-  const [waResult, setWaResult] = useState<{ ok?: boolean; msg?: string } | null>(null);
-  const [waSubmitting, setWaSubmitting] = useState(false);
 
   useEffect(() => {
     fetch('/api/public/home')
@@ -107,35 +103,6 @@ export const HomePage: React.FC = () => {
       )
       .catch(() => {});
   }, [liveVersion]);
-
-  const handleWhatsappSubscribe = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setWaSubmitting(true);
-    setWaResult(null);
-    try {
-      const res = await fetch('/api/public/whatsapp/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          full_name: waForm.full_name,
-          phone: waForm.phone,
-          consent_given: waForm.consent_given,
-          consent_source: 'homepage_updates_section'
-        })
-      });
-      const d = await res.json();
-      if (!res.ok) {
-        setWaResult({ ok: false, msg: d.error || t('تعذر إتمام الاشتراك', 'Subscription failed') });
-      } else {
-        setWaResult({ ok: true, msg: d.message });
-        setWaForm({ full_name: '', phone: '', consent_given: false });
-      }
-    } catch {
-      setWaResult({ ok: false, msg: t('تعذر الاتصال بالخادم', 'Network error') });
-    } finally {
-      setWaSubmitting(false);
-    }
-  };
 
   const ArrowIcon = lang === 'ar' ? ArrowLeft : ArrowRight;
 
@@ -232,14 +199,23 @@ export const HomePage: React.FC = () => {
                   <p className="text-xs font-semibold tracking-wide text-amber-300">
                     {t(`${siteNameAr} · ${siteNameEn}`, siteNameEn)}
                   </p>
-                  <p className="text-xs sm:text-sm text-sky-300 leading-snug">
-                    {t(
-                      settings.umbrella_text_ar ||
-                        'تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — إشهار رقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي',
-                      settings.umbrella_text_en ||
-                        'Under Hikayat Watan Community Development Union — Reg. No. 1279/2025, Ministry of Social Solidarity'
-                    )}
-                  </p>
+                  <a
+                    href={normalizeExternalUrl(settings.umbrella_website_url) || 'https://hekayetwatan.net'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => trackEvent('outbound_click', { label: 'hero_umbrella_federation' })}
+                    className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-sky-300 hover:text-sky-200 hover:underline leading-snug"
+                  >
+                    <span>
+                      {t(
+                        settings.umbrella_text_ar ||
+                          'تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — إشهار رقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي',
+                        settings.umbrella_text_en ||
+                          'Under Hikayat Watan Community Development Union — Reg. No. 1279/2025, Ministry of Social Solidarity'
+                      )}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  </a>
                 </div>
               </div>
 
@@ -366,26 +342,21 @@ export const HomePage: React.FC = () => {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold text-blue-700 mb-1 inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>{t('متابعة حية وفورية لأنشطة المبادرة', 'Real-Time Initiative Feed')}</span>
+                <p className="text-xs font-semibold text-blue-700 mb-1">
+                  {t('متابعة حية وفورية لأنشطة المبادرة', 'Real-Time Initiative Feed')}
                 </p>
                 <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
                   {t('آخر تحديثات المبادرة', 'Latest Initiative Updates')}
                 </h2>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWaModalOpen((v) => !v);
-                    setWaResult(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-colors"
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href="#newsletter-subscribe"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white rounded-xl transition-colors"
                 >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>{t('اشترك في تنبيهات واتساب', 'WhatsApp Alerts')}</span>
-                </button>
+                  <Mail className="w-4 h-4 shrink-0" />
+                  <span>{t('اشترك في النشرة البريدية', 'Subscribe to Newsletter')}</span>
+                </a>
                 <a
                   href="/news-and-events"
                   onClick={(e) => {
@@ -401,85 +372,6 @@ export const HomePage: React.FC = () => {
                 </a>
               </div>
             </div>
-
-            {waModalOpen && (
-              <div id="whatsapp-alerts" className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-5 sm:p-6 space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-950 font-display flex items-center gap-2">
-                      <Bell className="w-4 h-4 text-emerald-700" />
-                      <span>{t('الاشتراك في تنبيهات واتساب الرسمية لمبادرة جيل رقمي آمن', 'Subscribe to Official WhatsApp Updates')}</span>
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-1">
-                      {t(
-                        'يصلك تنبيه فوري عند نشر خبر أو فعالية أو دورة تدريبية أو إعلان رسمي جديد بعد موافقتك.',
-                        'Receive immediate official notifications whenever new news, events, or training courses are published.'
-                      )}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setWaModalOpen(false)}
-                    className="p-1 text-slate-500 hover:text-slate-900"
-                    aria-label={t('إغلاق', 'Close')}
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {waResult && (
-                  <div
-                    className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
-                      waResult.ok
-                        ? 'bg-white border-emerald-300 text-emerald-800'
-                        : 'bg-rose-50 border-rose-200 text-rose-800'
-                    }`}
-                  >
-                    {waResult.ok && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />}
-                    <span>{waResult.msg}</span>
-                  </div>
-                )}
-
-                <form onSubmit={handleWhatsappSubscribe} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start text-xs">
-                  <input
-                    placeholder={t('الاسم (اختياري)', 'Name (optional)')}
-                    value={waForm.full_name}
-                    onChange={(e) => setWaForm({ ...waForm, full_name: e.target.value })}
-                    className="md:col-span-3 px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl"
-                  />
-                  <input
-                    required
-                    dir="ltr"
-                    placeholder="01XXXXXXXXX / +201XXXXXXXXX"
-                    value={waForm.phone}
-                    onChange={(e) => setWaForm({ ...waForm, phone: e.target.value })}
-                    className="md:col-span-3 px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl font-mono-num"
-                  />
-                  <label className="md:col-span-4 flex items-start gap-2 bg-white border border-slate-200 rounded-xl p-2.5 cursor-pointer text-[11px] text-slate-700">
-                    <input
-                      type="checkbox"
-                      required
-                      checked={waForm.consent_given}
-                      onChange={(e) => setWaForm({ ...waForm, consent_given: e.target.checked })}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      {t(
-                        'أوافق على تلقي التحديثات الرسمية عبر واتساب مع إمكانية الإلغاء في أي وقت.',
-                        'I opt in to receive official WhatsApp updates.'
-                      )}
-                    </span>
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={waSubmitting}
-                    className="md:col-span-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors"
-                  >
-                    {waSubmitting ? t('جارٍ الحفظ...', 'Saving...') : t('تأكيد الاشتراك', 'Subscribe')}
-                  </button>
-                </form>
-              </div>
-            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {homeData.updates.slice(0, 6).map((item) => {
@@ -1208,6 +1100,8 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
       )}
+
+      <NewsletterSubscribeSection consentSource="homepage_newsletter" />
 
       {/* 11. Join & Official Social Channels CTA */}
       <section className="bg-slate-950 text-white py-16" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>

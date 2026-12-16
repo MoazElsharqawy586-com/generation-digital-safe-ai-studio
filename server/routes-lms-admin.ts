@@ -298,7 +298,9 @@ lmsAdminRouter.post('/admin/courses', requireAuth, requireLmsAdmin, (req: Authed
     summaryEn: createdCourse.description_en || '',
     imageUrl: createdCourse.cover_image || '',
     targetUrl: `/courses/${courseId}`,
-    isPublished: Number(createdCourse.is_published ?? 1) === 1 && Number(createdCourse.is_archived ?? 0) === 0
+    isPublished: Number(createdCourse.is_published ?? 1) === 1 && Number(createdCourse.is_archived ?? 0) === 0,
+    notifySubscribers: Number(createdCourse.is_published ?? 1) === 1 && Number(createdCourse.is_archived ?? 0) === 0,
+    triggeredBy: req.user?.email || 'auto_lms_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');
@@ -396,7 +398,12 @@ lmsAdminRouter.patch('/admin/courses/:id', requireAuth, requireLmsAdminOrInstruc
     summaryEn: updatedCourse.description_en || '',
     imageUrl: updatedCourse.cover_image || '',
     targetUrl: `/courses/${id}`,
-    isPublished: Number(updatedCourse.is_published ?? 1) === 1 && Number(updatedCourse.is_archived ?? 0) === 0
+    isPublished: Number(updatedCourse.is_published ?? 1) === 1 && Number(updatedCourse.is_archived ?? 0) === 0,
+    notifySubscribers:
+      (Number(existing.is_published ?? 0) === 0 || Number(existing.is_archived ?? 0) === 1) &&
+      Number(updatedCourse.is_published ?? 1) === 1 &&
+      Number(updatedCourse.is_archived ?? 0) === 0,
+    triggeredBy: req.user?.email || 'auto_lms_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');

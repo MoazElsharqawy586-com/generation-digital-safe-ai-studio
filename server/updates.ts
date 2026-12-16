@@ -1,5 +1,6 @@
 import { db } from './db.ts';
 import { broadcastLiveSync } from './liveSync.ts';
+import { triggerAutoNewsletterOnFirstPublish } from './newsletter.ts';
 
 export type SiteUpdateType =
   | 'news'
@@ -36,6 +37,8 @@ export function publishSiteUpdate(params: {
   targetUrl?: string;
   isPublished?: boolean;
   publishedAt?: string;
+  notifySubscribers?: boolean;
+  triggeredBy?: string;
 }): any {
   const titleAr = String(params.titleAr || '').trim();
   if (!titleAr) return null;
@@ -46,6 +49,11 @@ export function publishSiteUpdate(params: {
   const summaryAr = String(params.summaryAr || '').replace(/\s+/g, ' ').trim().slice(0, 260);
   const summaryEn = String(params.summaryEn || '').replace(/\s+/g, ' ').trim().slice(0, 260);
   const targetUrl = String(params.targetUrl || '/').trim() || '/';
+  const imageUrl = String(params.imageUrl || '').trim();
+
+  const existingBefore = db
+    .prepare('SELECT id, is_published FROM site_updates WHERE source_key = ? LIMIT 1')
+    .get(params.sourceKey) as { id: number; is_published: number } | undefined;
 
   db.prepare(
     `INSERT INTO site_updates (
@@ -72,13 +80,32 @@ export function publishSiteUpdate(params: {
     String(params.titleEn || '').trim(),
     summaryAr,
     summaryEn,
-    String(params.imageUrl || '').trim(),
+    imageUrl,
     targetUrl,
     published,
     publishedAt
   );
 
   broadcastLiveSync('updates');
+
+  // Auto-dispatch email newsletter ONLY on first publish (never on subsequent edits)
+  const isFirstPublishTransition = !existingBefore || Number(existingBefore.is_published) === 0;
+  if (params.notifySubscribers === true && published === 1 && isFirstPublishTransition) {
+    void triggerAutoNewsletterOnFirstPublish({
+      contentKey: params.sourceKey,
+      contentType: params.updateType,
+      badgeAr,
+      titleAr,
+      summaryAr,
+      imageUrl,
+      targetUrl,
+      isPublished: true,
+      triggeredBy: params.triggeredBy || 'auto_publish'
+    }).catch((err) => {
+      console.error('Auto newsletter dispatch error:', err);
+    });
+  }
+
   return db.prepare('SELECT * FROM site_updates WHERE source_key = ?').get(params.sourceKey);
 }
 

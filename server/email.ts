@@ -1,5 +1,11 @@
 import nodemailer from 'nodemailer';
 import { db } from './db.ts';
+import {
+  OFFICIAL_SENDER_EMAIL,
+  OFFICIAL_SENDER_NAME,
+  detectEmailTransportStatus,
+  type EmailTransportMode
+} from './newsletterLogic.ts';
 
 function escHtml(input: unknown): string {
   return String(input ?? '')
@@ -17,20 +23,20 @@ export interface EmailSendOptions {
   text: string;
   category?: string;
   relatedRef?: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
 }
 
 export interface EmailSendResult {
   sent: boolean;
   deliveryStatus: 'sent' | 'logged_unconfigured' | 'failed';
+  provider: EmailTransportMode;
+  messageId?: string;
   errorMessage?: string;
 }
 
 export function isSmtpConfigured(): boolean {
-  return Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-  );
+  return detectEmailTransportStatus().configured;
 }
 
 export function getOfficialAdminAlertEmail(): string {
@@ -43,7 +49,7 @@ export function getOfficialAdminAlertEmail(): string {
   } catch {
     // ignore fallback
   }
-  return 'generationdigitalsafe@gmail.com';
+  return OFFICIAL_SENDER_EMAIL;
 }
 
 function recordEmailLog(opts: {
@@ -77,13 +83,23 @@ function recordEmailLog(opts: {
 export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<EmailSendResult> {
   const recipient = String(opts.to || '').trim().toLowerCase();
   if (!recipient || !recipient.includes('@')) {
-    return { sent: false, deliveryStatus: 'failed', errorMessage: 'Invalid recipient email' };
+    return {
+      sent: false,
+      deliveryStatus: 'failed',
+      provider: 'unconfigured',
+      errorMessage: 'Invalid recipient email'
+    };
   }
 
   const category = opts.category || 'general';
   const relatedRef = opts.relatedRef || '';
+  const transportStatus = detectEmailTransportStatus();
+  const fromAddress = transportStatus.formattedFrom;
+  const replyTo = opts.replyTo?.trim() || OFFICIAL_SENDER_EMAIL;
 
-  if (!isSmtpConfigured()) {
+  if (!transportStatus.configured) {
+    const unconfiguredMsg =
+      'إعدادات خادم البريد (SMTP / Gmail API OAuth2 / GMAIL_APP_PASSWORD / RESEND_API_KEY / BREVO_API_KEY) غير مهيأة في متغيرات البيئة على الخادم.';
     recordEmailLog({
       recipientEmail: recipient,
       subject: opts.subject,
@@ -91,42 +107,117 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
       category,
       relatedRef,
       deliveryStatus: 'logged_unconfigured',
-      errorMessage: 'SMTP environment variables not configured yet'
+      errorMessage: unconfiguredMsg
     });
     return {
       sent: false,
-      deliveryStatus: 'logged_unconfigured'
+      deliveryStatus: 'logged_unconfigured',
+      provider: 'unconfigured',
+      errorMessage: unconfiguredMsg
     };
   }
 
   try {
-    const port = Number(process.env.SMTP_PORT || 587);
-    const secure =
-      process.env.SMTP_SECURE === 'true' ||
-      process.env.SMTP_SECURE === '1' ||
-      port === 465;
+    let messageId = '';
 
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST!.trim(),
-      port,
-      secure,
-      auth: {
-        user: process.env.SMTP_USER!.trim(),
-        pass: process.env.SMTP_PASS!.trim()
+    if (transportStatus.mode === 'gmail_oauth2') {
+      const transporter = nodemailer.createTransport({
+        service: 'gmail',
+        auth: {
+          type: 'OAuth2',
+          user: process.env.SMTP_USER?.trim() || OFFICIAL_SENDER_EMAIL,
+          clientId: process.env.GMAIL_CLIENT_ID!.trim(),
+          clientSecret: process.env.GMAIL_CLIENT_SECRET!.trim(),
+          refreshToken: process.env.GMAIL_REFRESH_TOKEN!.trim()
+        }
+      });
+      const info = await transporter.sendMail({
+        from: fromAddress,
+        replyTo,
+        to: recipient,
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+        headers: opts.headers
+      });
+      messageId = String(info?.messageId || '');
+    } else if (transportStatus.mode === 'smtp' || transportStatus.mode === 'gmail_smtp') {
+      const host =
+        transportStatus.mode === 'gmail_smtp' ? 'smtp.gmail.com' : process.env.SMTP_HOST!.trim();
+      const port = Number(process.env.SMTP_PORT || (transportStatus.mode === 'gmail_smtp' ? 465 : 587));
+      const secure =
+        transportStatus.mode === 'gmail_smtp' ||
+        process.env.SMTP_SECURE === 'true' ||
+        process.env.SMTP_SECURE === '1' ||
+        port === 465;
+      const user = process.env.SMTP_USER?.trim() || OFFICIAL_SENDER_EMAIL;
+      const pass =
+        transportStatus.mode === 'gmail_smtp'
+          ? process.env.GMAIL_APP_PASSWORD!.trim()
+          : process.env.SMTP_PASS!.trim();
+
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure,
+        auth: { user, pass }
+      });
+
+      const info = await transporter.sendMail({
+        from: fromAddress,
+        replyTo,
+        to: recipient,
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+        headers: opts.headers
+      });
+      messageId = String(info?.messageId || '');
+    } else if (transportStatus.mode === 'resend') {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          reply_to: replyTo,
+          to: [recipient],
+          subject: opts.subject,
+          html: opts.html,
+          text: opts.text,
+          headers: opts.headers
+        })
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || `Resend HTTP ${res.status}`);
       }
-    });
-
-    const fromAddress =
-      process.env.SMTP_FROM?.trim() ||
-      `"مبادرة جيل رقمي آمن" <${process.env.SMTP_USER!.trim()}>`;
-
-    await transporter.sendMail({
-      from: fromAddress,
-      to: recipient,
-      subject: opts.subject,
-      text: opts.text,
-      html: opts.html
-    });
+      messageId = String(data?.id || '');
+    } else if (transportStatus.mode === 'brevo') {
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': process.env.BREVO_API_KEY!.trim(),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          sender: { name: OFFICIAL_SENDER_NAME, email: OFFICIAL_SENDER_EMAIL },
+          replyTo: { name: OFFICIAL_SENDER_NAME, email: replyTo },
+          to: [{ email: recipient }],
+          subject: opts.subject,
+          htmlContent: opts.html,
+          textContent: opts.text,
+          headers: opts.headers
+        })
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || `Brevo HTTP ${res.status}`);
+      }
+      messageId = String(data?.messageId || '');
+    }
 
     recordEmailLog({
       recipientEmail: recipient,
@@ -136,10 +227,15 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
       relatedRef,
       deliveryStatus: 'sent'
     });
-    return { sent: true, deliveryStatus: 'sent' };
+    return {
+      sent: true,
+      deliveryStatus: 'sent',
+      provider: transportStatus.mode,
+      messageId
+    };
   } catch (err: any) {
-    const errMsg = err?.message || 'SMTP send error';
-    console.error('SMTP email dispatch error:', errMsg);
+    const errMsg = err?.message || 'Email dispatch error';
+    console.error('Email dispatch error:', errMsg);
     recordEmailLog({
       recipientEmail: recipient,
       subject: opts.subject,
@@ -149,7 +245,12 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
       deliveryStatus: 'failed',
       errorMessage: errMsg
     });
-    return { sent: false, deliveryStatus: 'failed', errorMessage: errMsg };
+    return {
+      sent: false,
+      deliveryStatus: 'failed',
+      provider: transportStatus.mode,
+      errorMessage: errMsg
+    };
   }
 }
 

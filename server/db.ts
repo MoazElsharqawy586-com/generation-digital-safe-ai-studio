@@ -677,6 +677,64 @@ export function initDatabase() {
       error_message TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      consent_given INTEGER NOT NULL DEFAULT 1,
+      consent_source TEXT NOT NULL DEFAULT 'homepage_newsletter',
+      unsubscribe_token TEXT NOT NULL UNIQUE,
+      subscribed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      unsubscribed_at TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS newsletter_campaigns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      content_key TEXT NOT NULL UNIQUE,
+      content_type TEXT NOT NULL DEFAULT 'news',
+      title_ar TEXT NOT NULL,
+      summary_ar TEXT NOT NULL DEFAULT '',
+      image_url TEXT NOT NULL DEFAULT '',
+      target_path TEXT NOT NULL DEFAULT '/',
+      target_url TEXT NOT NULL DEFAULT '',
+      total_subscribers INTEGER NOT NULL DEFAULT 0,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      transport_provider TEXT NOT NULL DEFAULT '',
+      error_summary TEXT NOT NULL DEFAULT '',
+      triggered_by TEXT NOT NULL DEFAULT 'auto_publish',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      completed_at TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS newsletter_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      campaign_id INTEGER NOT NULL,
+      subscriber_id INTEGER,
+      subscriber_email TEXT NOT NULL,
+      content_key TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      provider TEXT NOT NULL DEFAULT '',
+      provider_message_id TEXT NOT NULL DEFAULT '',
+      error_message TEXT NOT NULL DEFAULT '',
+      attempts INTEGER NOT NULL DEFAULT 1,
+      sent_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(content_key, subscriber_email),
+      FOREIGN KEY (campaign_id) REFERENCES newsletter_campaigns(id) ON DELETE CASCADE,
+      FOREIGN KEY (subscriber_id) REFERENCES newsletter_subscribers(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_newsletter_subscribers_status ON newsletter_subscribers(status);
+    CREATE INDEX IF NOT EXISTS idx_newsletter_deliveries_status ON newsletter_deliveries(status);
+    CREATE INDEX IF NOT EXISTS idx_newsletter_deliveries_campaign ON newsletter_deliveries(campaign_id);
   `);
 
   ensureSchemaMigrations();
@@ -1004,12 +1062,12 @@ function migrateLogosAndDefaults() {
   }
 
   // One-time migration: ensure Hikayat Watan umbrella URL & partner website point to https://hekayetwatan.net
-  const hekayetUrlFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_hekayetwatan_website_v2'").get();
+  const hekayetUrlFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_hekayetwatan_website_v3'").get();
   if (!hekayetUrlFlag) {
     db.prepare(
       `UPDATE settings SET value = 'https://hekayetwatan.net'
        WHERE key = 'umbrella_website_url'
-         AND (value IS NULL OR trim(value) = '' OR trim(value) = '/')`
+         AND (value IS NULL OR trim(value) IN ('', '/', '#'))`
     ).run();
     db.prepare(
       `INSERT OR IGNORE INTO settings (key, value) VALUES ('umbrella_website_url', 'https://hekayetwatan.net')`
@@ -1017,9 +1075,10 @@ function migrateLogosAndDefaults() {
     db.prepare(
       `UPDATE partners SET website_url = 'https://hekayetwatan.net'
        WHERE (name_ar LIKE '%حكاية وطن%' OR lower(name_en) LIKE '%hikayat%' OR (partner_type = 'umbrella' AND name_ar LIKE '%الاتحاد النوعي%'))
-         AND (website_url IS NULL OR trim(website_url) = '' OR trim(website_url) = '/')`
+         AND (website_url IS NULL OR trim(website_url) IN ('', '/', '#'))`
     ).run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_hekayetwatan_website_v2', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_hekayetwatan_website_v3', '1')").run();
   }
 
   // One-time migration: ensure existing site_updates point to specific item routes so sharing resolves item-level og:image

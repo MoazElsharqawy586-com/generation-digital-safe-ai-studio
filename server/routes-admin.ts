@@ -22,6 +22,20 @@ import { broadcastLiveSync } from './liveSync.ts';
 import { createAdminNotification, publishSiteUpdate, removeSiteUpdateBySource, type SiteUpdateType } from './updates.ts';
 import { dispatchUpdateToWhatsappSubscribers, getWhatsappCloudStatus } from './whatsapp.ts';
 import {
+  getAdminNewsletterOverview,
+  retryFailedNewsletterDeliveries
+} from './newsletter.ts';
+import { sendTransactionalEmail } from './email.ts';
+import {
+  OFFICIAL_SENDER_EMAIL,
+  OFFICIAL_SENDER_NAME,
+  buildNewsletterConfirmationEmail,
+  isValidEmailAddress,
+  normalizeSubscriberEmail,
+  resolveSafePublicOrigin
+} from './newsletterLogic.ts';
+import { resolveStaticBaseUrl } from './seo.ts';
+import {
   getSyncStatus,
   mergeSiteContentSections,
   pullExternalPublicContent,
@@ -1396,7 +1410,9 @@ router.post('/committees', requirePermission('committees'), (req: AuthedRequest,
     summaryEn: createdCommittee.description_en || '',
     imageUrl: createdCommittee.logo_url || '',
     targetUrl: `/committees/${encodeURIComponent(createdCommittee.slug)}`,
-    isPublished: Number(createdCommittee.is_active ?? 1) === 1
+    isPublished: Number(createdCommittee.is_active ?? 1) === 1,
+    notifySubscribers: Number(createdCommittee.is_active ?? 1) === 1,
+    triggeredBy: req.user?.email || 'auto_committee_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('committees');
@@ -1441,7 +1457,9 @@ router.patch('/committees/:id', requirePermission('committees'), (req: AuthedReq
     summaryEn: updatedCommittee.description_en || '',
     imageUrl: updatedCommittee.logo_url || '',
     targetUrl: `/committees/${encodeURIComponent(updatedCommittee.slug)}`,
-    isPublished: Number(updatedCommittee.is_active ?? 1) === 1
+    isPublished: Number(updatedCommittee.is_active ?? 1) === 1,
+    notifySubscribers: Number(existing.is_active ?? 0) === 0 && Number(updatedCommittee.is_active ?? 0) === 1,
+    triggeredBy: req.user?.email || 'auto_committee_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('committees');
@@ -1564,7 +1582,8 @@ router.post('/news', requirePermission('news'), (req: AuthedRequest, res: Respon
     imageUrl: createdNews.share_image_url || createdNews.cover_image || '',
     targetUrl: `/news/${encodeURIComponent(createdNews.slug)}`,
     isPublished: createdNews.status === 'published',
-    publishedAt: createdNews.published_at || new Date().toISOString()
+    notifySubscribers: createdNews.status === 'published',
+    triggeredBy: req.user?.email || 'auto_news_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('news');
@@ -1624,7 +1643,9 @@ router.patch('/news/:id', requirePermission('news'), (req: AuthedRequest, res: R
     imageUrl: updatedNews.share_image_url || updatedNews.cover_image || '',
     targetUrl: `/news/${encodeURIComponent(updatedNews.slug)}`,
     isPublished: updatedNews.status === 'published',
-    publishedAt: updatedNews.published_at || new Date().toISOString()
+    publishedAt: updatedNews.published_at || new Date().toISOString(),
+    notifySubscribers: existing.status !== 'published' && updatedNews.status === 'published',
+    triggeredBy: req.user?.email || 'auto_news_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('news');
@@ -1693,7 +1714,9 @@ router.post('/events', requirePermission('events'), (req: AuthedRequest, res: Re
     summaryEn: createdEvent.description_en || '',
     imageUrl: createdEvent.share_image_url || createdEvent.cover_image || '',
     targetUrl: `/events/${createdEvent.id}`,
-    isPublished: createdEvent.status !== 'cancelled'
+    isPublished: createdEvent.status !== 'cancelled',
+    notifySubscribers: createdEvent.status !== 'cancelled',
+    triggeredBy: req.user?.email || 'auto_event_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('events');
@@ -1752,7 +1775,9 @@ router.patch('/events/:id', requirePermission('events'), (req: AuthedRequest, re
     summaryEn: updatedEvent.description_en || '',
     imageUrl: updatedEvent.share_image_url || updatedEvent.cover_image || '',
     targetUrl: `/events/${id}`,
-    isPublished: updatedEvent.status !== 'cancelled'
+    isPublished: updatedEvent.status !== 'cancelled',
+    notifySubscribers: existing.status === 'cancelled' && updatedEvent.status !== 'cancelled',
+    triggeredBy: req.user?.email || 'auto_event_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('events');
@@ -1824,7 +1849,9 @@ router.post('/trainings', requirePermission('trainings'), (req: AuthedRequest, r
     summaryEn: createdTr.description_en || '',
     imageUrl: createdTr.cover_image || '',
     targetUrl: `/courses/${createdTr.id}`,
-    isPublished: true
+    isPublished: true,
+    notifySubscribers: true,
+    triggeredBy: req.user?.email || 'auto_training_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');
@@ -1889,7 +1916,12 @@ router.patch('/trainings/:id', requirePermission('trainings'), (req: AuthedReque
     summaryEn: updatedTr.description_en || '',
     imageUrl: updatedTr.cover_image || '',
     targetUrl: `/courses/${id}`,
-    isPublished: Number(updatedTr.is_published ?? 1) === 1 && Number(updatedTr.is_archived ?? 0) === 0
+    isPublished: Number(updatedTr.is_published ?? 1) === 1 && Number(updatedTr.is_archived ?? 0) === 0,
+    notifySubscribers:
+      (Number(existing.is_published ?? 0) === 0 || Number(existing.is_archived ?? 0) === 1) &&
+      Number(updatedTr.is_published ?? 1) === 1 &&
+      Number(updatedTr.is_archived ?? 0) === 0,
+    triggeredBy: req.user?.email || 'auto_training_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('trainings');
@@ -2013,7 +2045,9 @@ router.post('/projects', requirePermission('projects'), (req: AuthedRequest, res
     summaryEn: createdProject.description_en || '',
     imageUrl: createdProject.share_image_url || createdProject.cover_image || '',
     targetUrl: `/projects/${createdProject.id}`,
-    isPublished: true
+    isPublished: createdProject.status !== 'draft' && createdProject.status !== 'archived',
+    notifySubscribers: createdProject.status !== 'draft' && createdProject.status !== 'archived',
+    triggeredBy: req.user?.email || 'auto_project_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('projects');
@@ -2071,7 +2105,12 @@ router.patch('/projects/:id', requirePermission('projects'), (req: AuthedRequest
     summaryEn: updatedProject.description_en || '',
     imageUrl: updatedProject.share_image_url || updatedProject.cover_image || '',
     targetUrl: `/projects/${id}`,
-    isPublished: true
+    isPublished: updatedProject.status !== 'draft' && updatedProject.status !== 'archived',
+    notifySubscribers:
+      (existing.status === 'draft' || existing.status === 'archived') &&
+      updatedProject.status !== 'draft' &&
+      updatedProject.status !== 'archived',
+    triggeredBy: req.user?.email || 'auto_project_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('projects');
@@ -2140,7 +2179,9 @@ router.post('/partners', requirePermission('partners'), (req: AuthedRequest, res
     summaryEn: createdPartner.description_en || '',
     imageUrl: createdPartner.logo_url || '',
     targetUrl: `/partners/${createdPartner.id}`,
-    isPublished: Number(createdPartner.is_visible ?? 1) === 1
+    isPublished: Number(createdPartner.is_visible ?? 1) === 1,
+    notifySubscribers: Number(createdPartner.is_visible ?? 1) === 1,
+    triggeredBy: req.user?.email || 'auto_partner_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('partners');
@@ -2194,7 +2235,9 @@ router.patch('/partners/:id', requirePermission('partners'), (req: AuthedRequest
     summaryEn: updatedPartner.description_en || '',
     imageUrl: updatedPartner.logo_url || '',
     targetUrl: `/partners/${id}`,
-    isPublished: Number(updatedPartner.is_visible ?? 1) === 1
+    isPublished: Number(updatedPartner.is_visible ?? 1) === 1,
+    notifySubscribers: Number(existing.is_visible ?? 0) === 0 && Number(updatedPartner.is_visible ?? 0) === 1,
+    triggeredBy: req.user?.email || 'auto_partner_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('partners');
@@ -3004,7 +3047,9 @@ router.post('/certificates', requirePermission('certificates'), (req: AuthedRequ
         summaryAr: `إصدار شهادات تقدير وتكريم رسمية للمتميزين ضمن فعاليات مبادرة جيل رقمي آمن.`,
         imageUrl: certImageUrl || '',
         targetUrl: '/verify-certificate',
-        isPublished: basePayload.is_published === 1
+        isPublished: basePayload.is_published === 1,
+        notifySubscribers: basePayload.is_published === 1,
+        triggeredBy: req.user?.email || 'auto_honor_bulk'
       });
     }
     logAudit(req, 'create_bulk', 'certificate', created.map((c) => c.certificate_number).join(','), {
@@ -3041,7 +3086,9 @@ router.post('/certificates', requirePermission('certificates'), (req: AuthedRequ
       summaryAr: `توثيق تكريم وشهادة تقدير رسمية في مبادرة جيل رقمي آمن (${created.certificate_number}).`,
       imageUrl: certImageUrl || '',
       targetUrl: '/verify-certificate',
-      isPublished: basePayload.is_published === 1
+      isPublished: basePayload.is_published === 1,
+      notifySubscribers: basePayload.is_published === 1,
+      triggeredBy: req.user?.email || 'auto_honor_create'
     });
   }
   logAudit(req, 'create', 'certificate', created.id, { certNumber: created.certificate_number, recipient_name: recipientName });
@@ -3294,7 +3341,9 @@ router.post('/library', requirePermission('library'), (req: AuthedRequest, res: 
     summaryEn: createdLib.description_en || '',
     imageUrl: createdLib.cover_image || '',
     targetUrl: `/library/${createdLib.id}`,
-    isPublished: Number(createdLib.is_published ?? 1) === 1
+    isPublished: Number(createdLib.is_published ?? 1) === 1,
+    notifySubscribers: Number(createdLib.is_published ?? 1) === 1,
+    triggeredBy: req.user?.email || 'auto_library_create'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('library');
@@ -3336,7 +3385,9 @@ router.patch('/library/:id', requirePermission('library'), (req: AuthedRequest, 
     summaryEn: updatedLib.description_en || '',
     imageUrl: updatedLib.cover_image || '',
     targetUrl: `/library/${id}`,
-    isPublished: Number(updatedLib.is_published ?? 1) === 1
+    isPublished: Number(updatedLib.is_published ?? 1) === 1,
+    notifySubscribers: Number(existing.is_published ?? 0) === 0 && Number(updatedLib.is_published ?? 0) === 1,
+    triggeredBy: req.user?.email || 'auto_library_publish'
   });
   syncPublicSeoFiles();
   broadcastLiveSync('library');
@@ -3404,7 +3455,9 @@ router.put('/settings', requirePermission('settings'), (req: AuthedRequest, res:
       titleAr: 'فتح باب التطوع والانضمام إلى لجان مبادرة جيل رقمي آمن',
       summaryAr: 'يمكنكم الآن التقديم الإلكتروني للانضمام إلى اللجان التخصصية وفرق العمل عبر بوابة العضوية والتطوع.',
       targetUrl: '/join',
-      isPublished: true
+      isPublished: true,
+      notifySubscribers: true,
+      triggeredBy: req.user?.email || 'auto_volunteering_open'
     });
   }
 
@@ -3724,7 +3777,9 @@ router.post('/updates', requireAnyPermission(['news', 'settings']), async (req: 
     summaryEn: String(b.summary_en || ''),
     imageUrl: String(b.image_url || ''),
     targetUrl: String(b.target_url || '/news-and-events'),
-    isPublished: b.is_published !== false
+    isPublished: b.is_published !== false,
+    notifySubscribers: b.is_published !== false,
+    triggeredBy: req.user?.email || 'manual_announcement'
   });
 
   let whatsappDispatch: any = null;
@@ -3803,6 +3858,84 @@ router.post('/updates/:id/send-whatsapp', requireAnyPermission(['news', 'setting
   });
   logAudit(req, 'whatsapp_dispatch', 'site_update', updateId, result);
   res.json(result);
+});
+
+// ==================== EMAIL NEWSLETTER SYSTEM ====================
+router.get('/newsletter/overview', requireAnyPermission(['news', 'contacts', 'settings', 'dashboard']), (_req: AuthedRequest, res: Response) => {
+  res.json(getAdminNewsletterOverview());
+});
+
+router.patch('/newsletter/subscribers/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM newsletter_subscribers WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'المشترك غير موجود' });
+    return;
+  }
+  const nextStatus = req.body?.status === 'disabled' ? 'disabled' : req.body?.status === 'unsubscribed' ? 'unsubscribed' : 'active';
+  db.prepare(
+    `UPDATE newsletter_subscribers
+     SET status = ?,
+         unsubscribed_at = CASE WHEN ? = 'active' THEN '' ELSE datetime('now') END,
+         updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(nextStatus, nextStatus, id);
+  logAudit(req, 'update_newsletter_subscriber', 'newsletter_subscriber', id, { status: nextStatus, email: existing.email });
+  res.json(db.prepare('SELECT id, email, full_name, status, consent_source, subscribed_at, unsubscribed_at, updated_at FROM newsletter_subscribers WHERE id = ?').get(id));
+});
+
+router.delete('/newsletter/subscribers/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT email FROM newsletter_subscribers WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'المشترك غير موجود' });
+    return;
+  }
+  db.prepare('DELETE FROM newsletter_subscribers WHERE id = ?').run(id);
+  logAudit(req, 'delete_newsletter_subscriber', 'newsletter_subscriber', id, { email: existing.email });
+  res.json({ success: true });
+});
+
+router.post('/newsletter/retry-failed', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const campaignId = req.body?.campaign_id ? Number(req.body.campaign_id) : undefined;
+  const deliveryId = req.body?.delivery_id ? Number(req.body.delivery_id) : undefined;
+  const result = await retryFailedNewsletterDeliveries({ campaignId, deliveryId });
+  logAudit(req, 'retry_failed_newsletter', 'newsletter', campaignId || deliveryId || 'all', result);
+  res.json(result);
+});
+
+router.post('/newsletter/test-dispatch', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const rawEmail = req.body?.recipient_email || req.user?.email || OFFICIAL_SENDER_EMAIL;
+  const targetEmail = normalizeSubscriberEmail(rawEmail);
+  if (!isValidEmailAddress(targetEmail)) {
+    res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح للاختبار' });
+    return;
+  }
+  const siteOrigin = resolveSafePublicOrigin(resolveStaticBaseUrl());
+  const doc = buildNewsletterConfirmationEmail({
+    recipientEmail: targetEmail,
+    fullName: req.user?.name || OFFICIAL_SENDER_NAME,
+    siteOrigin,
+    unsubscribeToken: 'admin-test-preview'
+  });
+  const outcome = await sendTransactionalEmail({
+    to: targetEmail,
+    subject: `[اختبار الإرسال] ${doc.subject}`,
+    html: doc.html,
+    text: doc.text,
+    category: 'newsletter_test',
+    relatedRef: 'admin_test',
+    replyTo: OFFICIAL_SENDER_EMAIL
+  });
+  logAudit(req, 'test_newsletter_email', 'newsletter', targetEmail, { sent: outcome.sent, provider: outcome.provider });
+  res.json({
+    ok: outcome.sent,
+    provider: outcome.provider,
+    deliveryStatus: outcome.deliveryStatus,
+    message: outcome.sent
+      ? `تم إرسال رسالة الاختبار بنجاح إلى ${targetEmail} عبر (${outcome.provider}) من ${OFFICIAL_SENDER_EMAIL} ✓`
+      : outcome.errorMessage || 'تعذر إرسال رسالة الاختبار؛ تحقق من إعدادات البريد في الخادم.'
+  });
 });
 
 // ==================== AUDIT LOGS ====================
