@@ -1185,7 +1185,7 @@ export function startExternalLiveSyncBridge(): () => void {
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() || '';
         for (const frame of frames) {
-          if (/^event:\s*sync\b/m.test(frame)) {
+          if (/^event:\s*(?:sync|change)\b/m.test(frame)) {
             schedulePull();
           }
         }

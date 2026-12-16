@@ -22,10 +22,19 @@ import orgRouter from './server/routes-org.ts';
 import lmsAdminRouter from './server/routes-lms-admin.ts';
 import lmsStudentRouter from './server/routes-lms-student.ts';
 import academyRouter from './server/routes-academy.ts';
+import { publicTrainersRouter, adminTrainersRouter } from './server/routes-trainers.ts';
 import { attachAcademyWebSocketServer } from './server/academy-ws.ts';
 import { addLiveClient, broadcastLiveSync } from './server/liveSync.ts';
+import { startExternalLiveSyncBridge } from './server/externalSync.ts';
 import { createAdminNotification } from './server/updates.ts';
 import { getWhatsappCloudStatus, normalizeWhatsappE164 } from './server/whatsapp.ts';
+import { requireAuth as requireFirebaseAuth, type AuthRequest as FirebaseAuthRequest } from './src/middleware/auth.ts';
+import {
+  createEntryForFirebaseUid,
+  deleteEntryForFirebaseUid,
+  getEntriesForFirebaseUid,
+  getOrCreateUser,
+} from './src/db/users.ts';
 import {
   buildRobotsTxt,
   buildSitemapIndexXml,
@@ -56,6 +65,11 @@ app.use(cookieParser());
 
 app.get(['/health', '/api/health'], (_req, res) => {
   res.status(200).json({ ok: true });
+});
+
+// Never expose private trainer applicant documents through public /uploads static route
+app.use('/uploads/private_trainers', (_req, res) => {
+  res.status(403).json({ error: 'غير مصرح بالوصول العام إلى مستندات المدربين' });
 });
 
 // Serve uploaded assets permanently from disk + persistent DB blob fallback
@@ -278,6 +292,104 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: fresh });
 });
 
+app.post('/api/auth/firebase-sync', requireFirebaseAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = String(req.user!.email || '').trim().toLowerCase();
+    const displayName = typeof req.user!.name === 'string' ? req.user!.name.trim() : '';
+    if (!email) {
+      res.status(400).json({ error: 'حساب Google لا يحتوي على بريد إلكتروني موثق' });
+      return;
+    }
+
+    const cloudUser = await getOrCreateUser(uid, email, displayName || null);
+
+    let localUser = db.prepare('SELECT * FROM users WHERE lower(email) = lower(?)').get(email) as any;
+    if (localUser && localUser.status !== 'active') {
+      res.status(403).json({ error: 'هذا الحساب موقوف حاليًا' });
+      return;
+    }
+
+    let localUserId: number;
+    if (localUser) {
+      localUserId = Number(localUser.id);
+    } else {
+      const randomPassHash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
+      const info = db
+        .prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')")
+        .run(displayName || email.split('@')[0], email, randomPassHash);
+      localUserId = Number(info.lastInsertRowid);
+      db.prepare('UPDATE members SET user_id = ? WHERE lower(email) = lower(?) AND user_id IS NULL').run(localUserId, email);
+    }
+
+    const session = getFreshUserSession(localUserId);
+    if (!session) {
+      res.status(500).json({ error: 'تعذر تحميل الجلسة' });
+      return;
+    }
+    const token = signSession(session);
+    res.cookie(SESSION_COOKIE_NAME, token, getCookieOptions(req));
+    res.json({ cloudUser, user: session, token });
+  } catch (error: unknown) {
+    console.error('Failed to sync Firebase user:', error);
+    const message = error instanceof Error ? error.message : 'Failed to sync user';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.get(['/api/entries', '/api/cloud/entries'], requireFirebaseAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const displayName = typeof req.user!.name === 'string' ? req.user!.name : null;
+    await getOrCreateUser(uid, email, displayName);
+    const rows = await getEntriesForFirebaseUid(uid);
+    res.json({ entries: rows });
+  } catch (error: unknown) {
+    console.error('Failed to fetch entries:', error);
+    const message = error instanceof Error ? error.message : 'Failed to fetch entries';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post(['/api/entries', '/api/cloud/entries'], requireFirebaseAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const displayName = typeof req.user!.name === 'string' ? req.user!.name : null;
+    const content = String(req.body?.content || '').trim();
+    const title = req.body?.title ? String(req.body.title).trim() : null;
+    const date = String(req.body?.date || new Date().toISOString().slice(0, 10)).trim();
+    if (!content) {
+      res.status(400).json({ error: 'المحتوى مطلوب' });
+      return;
+    }
+    const entry = await createEntryForFirebaseUid(uid, email, { title, content, date, displayName });
+    res.status(201).json({ entry });
+  } catch (error: unknown) {
+    console.error('Failed to create entry:', error);
+    const message = error instanceof Error ? error.message : 'Failed to create entry';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.delete(['/api/entries/:id', '/api/cloud/entries/:id'], requireFirebaseAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      res.status(400).json({ error: 'معرف السجل غير صالح' });
+      return;
+    }
+    const deleted = await deleteEntryForFirebaseUid(uid, id);
+    res.json({ success: deleted });
+  } catch (error: unknown) {
+    console.error('Failed to delete entry:', error);
+    const message = error instanceof Error ? error.message : 'Failed to delete entry';
+    res.status(500).json({ error: message });
+  }
+});
+
 // ==================== PUBLIC API ROUTES (NO PII LEAKAGE) ====================
 
 // Live Sync SSE Stream
@@ -336,7 +448,9 @@ app.get('/api/public/bootstrap', (_req, res) => {
     projectsCount: (db.prepare('SELECT COUNT(*) as c FROM projects').get() as { c: number }).c,
     partnersCount: (db.prepare('SELECT COUNT(*) as c FROM partners WHERE is_visible = 1').get() as { c: number }).c,
     certificatesCount: (db.prepare("SELECT COUNT(*) as c FROM certificates WHERE status = 'valid'").get() as { c: number }).c,
-    certifiedTrainersCount: (db.prepare("SELECT COUNT(*) as c FROM members WHERE status = 'active' AND (is_certified_trainer = 1 OR trainer_request_status = 'approved')").get() as { c: number }).c,
+    certifiedTrainersCount:
+      (db.prepare("SELECT COUNT(*) as c FROM members WHERE status = 'active' AND (is_certified_trainer = 1 OR trainer_request_status = 'approved')").get() as { c: number }).c +
+      (db.prepare("SELECT COUNT(*) as c FROM trainer_profiles WHERE status = 'approved'").get() as { c: number }).c,
     traineesCount
   };
 
@@ -382,6 +496,16 @@ app.get('/api/public/updates', (req, res) => {
         .prepare('SELECT * FROM site_updates WHERE is_published = 1 ORDER BY published_at DESC, id DESC LIMIT ?')
         .all(limit);
   res.json({ items });
+});
+
+app.get('/api/public/updates/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const item = db.prepare('SELECT * FROM site_updates WHERE id = ? AND is_published = 1').get(id);
+  if (!item) {
+    res.status(404).json({ error: 'التحديث غير موجود' });
+    return;
+  }
+  res.json(item);
 });
 
 app.get('/api/public/whatsapp/status', (_req, res) => {
@@ -834,20 +958,13 @@ app.post('/api/public/applications', async (req, res) => {
       }
     }
 
-    // Enforce special condition for Training Committee (certified trainer + certificate verification)
+    // Regular /join form handles members & volunteers; trainer accreditation is handled independently at /trainers/join
     const isTrainingCommittee = Boolean(committeeRow && (committeeRow.slug === 'training-education' || committeeRow.requires_trainer_cert === 1));
     const trainerCertificateUrl = String(b.trainer_certificate_url || '').trim();
     const certIssuer = String(b.cert_issuer || '').trim();
     const certNumber = String(b.cert_number || '').trim();
     const trainingSpec = String(b.training_specialization || '').trim();
-    const isCertifiedTrainer = isTrainingCommittee || Boolean(b.is_certified_trainer) ? 1 : 0;
-
-    if (isTrainingCommittee && !trainerCertificateUrl && !certIssuer) {
-      res.status(400).json({
-        error: 'للانضمام إلى لجنة التدريب، يُشترط أن تكون مدربًا معتمدًا وإرفاق شهادة الاعتماد أو بيانات الجهة المانحة للمراجعة.'
-      });
-      return;
-    }
+    const isCertifiedTrainer = Boolean(b.is_certified_trainer) ? 1 : 0;
 
     const password = String(b.password || '');
     if (password && password.length < 8) {
@@ -1325,7 +1442,9 @@ app.get('/api/member/certificates/:id', requireAuth, async (req: AuthedRequest, 
   res.json({ ...cert, verifyUrl, qrDataUrl });
 });
 
-// ==================== ADMIN & LMS ROUTES ====================
+// ==================== PUBLIC & ADMIN TRAINERS + ADMIN & LMS ROUTES ====================
+app.use('/api/public/trainers', publicTrainersRouter);
+app.use('/api/admin/trainers', adminTrainersRouter);
 app.use('/api/admin', orgRouter);
 app.use('/api/admin', adminRoutes);
 app.use('/api/lms', lmsStudentRouter);
@@ -1432,7 +1551,28 @@ function injectDynamicSeoAndOpenGraph(
     '/assistants': '/leadership',
     '/training': '/courses'
   };
-  const canonicalPath = canonicalAliases[cleanPath] || cleanPath;
+  const baseCanonicalPath = canonicalAliases[cleanPath] || cleanPath;
+  const pickNumericQueryId = (val: unknown): number => {
+    const n = Number(Array.isArray(val) ? val[0] : val);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  let canonicalPath = baseCanonicalPath;
+  if (baseCanonicalPath === '/projects') {
+    const qId = pickNumericQueryId(req.query?.project ?? req.query?.id);
+    if (qId) canonicalPath = `/projects/${qId}`;
+  } else if (baseCanonicalPath === '/gallery') {
+    const qId = pickNumericQueryId(req.query?.item ?? req.query?.id);
+    if (qId) canonicalPath = `/gallery/${qId}`;
+  } else if (baseCanonicalPath === '/partners') {
+    const qId = pickNumericQueryId(req.query?.partner ?? req.query?.id);
+    if (qId) canonicalPath = `/partners/${qId}`;
+  } else if (baseCanonicalPath === '/library') {
+    const qId = pickNumericQueryId(req.query?.item ?? req.query?.id);
+    if (qId) canonicalPath = `/library/${qId}`;
+  } else if (baseCanonicalPath === '/updates') {
+    const qId = pickNumericQueryId(req.query?.id ?? req.query?.u);
+    if (qId) canonicalPath = `/updates/${qId}`;
+  }
 
   const siteName = 'جيل رقمي آمن | SAFE DIGITAL GENERATION';
   const websiteShortName = 'جيل رقمي آمن';
@@ -1532,6 +1672,11 @@ function injectDynamicSeoAndOpenGraph(
       title: `انضم إلى المبادرة (العضوية والتطوع) | ${siteTitleShort}`,
       desc: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واختر لجنتك التخصصية وتابع حالة طلبك واعتماد عضويتك إلكترونيًا.',
       breadcrumbLabel: 'انضم إلى المبادرة'
+    },
+    '/trainers/join': {
+      title: `استمارة التسجيل للانضمام إلى فريق المدربين المعتمدين | ${siteTitleShort}`,
+      desc: 'تفتح مبادرة جيل رقمي آمن باب التسجيل للمتخصصين والخبراء وأصحاب الكفاءات الراغبين في الانضمام إلى فريق المدربين المعتمدين في التكنولوجيا والأمن الرقمي والذكاء الاصطناعي والبرمجة.',
+      breadcrumbLabel: 'التسجيل في فريق المدربين المعتمدين'
     },
     '/partners': {
       title: `الشركاء والمظلة الرسمية | ${siteTitleShort}`,
@@ -1681,6 +1826,11 @@ function injectDynamicSeoAndOpenGraph(
       contactType: 'customer support',
       availableLanguage: ['Arabic', 'English']
     },
+    parentOrganization: {
+      '@type': 'Organization',
+      name: 'الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن)',
+      url: String(settings.umbrella_website_url || '').trim() || 'https://hekayetwatan.net'
+    },
     sameAs
   };
 
@@ -1705,6 +1855,81 @@ function injectDynamicSeoAndOpenGraph(
     }
   }
 
+  function isVideoOnlyUrl(url: string | undefined | null): boolean {
+    const u = String(url || '').trim().toLowerCase();
+    if (!u) return false;
+    return /(youtube\.com|youtu\.be|vimeo\.com|\.(mp4|webm|mov|m4v)(\?|$))/i.test(u);
+  }
+
+  function extractYoutubeThumb(url: string | undefined | null): string {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    const match = raw.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+    return match ? `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg` : '';
+  }
+
+  function extractFirstGalleryImage(raw: string | undefined | null): string {
+    if (!raw) return '';
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return '';
+      for (const entry of parsed) {
+        const url = typeof entry === 'string' ? entry.trim() : entry && typeof entry === 'object' && entry.url ? String(entry.url).trim() : '';
+        if (url && !isVideoOnlyUrl(url)) return url;
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+
+  function resolveGalleryShareImage(g: any): string {
+    const thumb = String(g?.thumbnail_url || '').trim();
+    const rawUrl = String(g?.url || '').trim();
+    if (thumb && !isVideoOnlyUrl(thumb)) return thumb;
+    const yt = extractYoutubeThumb(rawUrl) || extractYoutubeThumb(thumb);
+    if (yt) return yt;
+    if (rawUrl && !isVideoOnlyUrl(rawUrl)) return rawUrl;
+    return '';
+  }
+
+  function resolveUpdateSourceImage(upd: any): string {
+    const direct = String(upd?.image_url || '').trim();
+    if (direct && !isVideoOnlyUrl(direct)) return direct;
+    const [kind, rawId] = String(upd?.source_key || '').split(':');
+    const itemId = Number(rawId);
+    if (!Number.isFinite(itemId) || itemId <= 0) return '';
+    if (kind === 'news') {
+      const r = db.prepare('SELECT share_image_url, cover_image, gallery_json, logo_url FROM news WHERE id = ?').get(itemId) as any;
+      return r ? r.share_image_url || r.cover_image || extractFirstGalleryImage(r.gallery_json) || r.logo_url || '' : '';
+    }
+    if (kind === 'event') {
+      const r = db.prepare('SELECT share_image_url, cover_image, gallery_json, logo_url FROM events WHERE id = ?').get(itemId) as any;
+      return r ? r.share_image_url || r.cover_image || extractFirstGalleryImage(r.gallery_json) || r.logo_url || '' : '';
+    }
+    if (kind === 'training') {
+      const r = db.prepare('SELECT cover_image FROM trainings WHERE id = ?').get(itemId) as any;
+      return r?.cover_image || '';
+    }
+    if (kind === 'project') {
+      const r = db.prepare('SELECT share_image_url, cover_image, gallery_json, logo_url FROM projects WHERE id = ?').get(itemId) as any;
+      return r ? r.share_image_url || r.cover_image || extractFirstGalleryImage(r.gallery_json) || r.logo_url || '' : '';
+    }
+    if (kind === 'partner') {
+      const r = db.prepare('SELECT logo_url FROM partners WHERE id = ?').get(itemId) as any;
+      return r?.logo_url || '';
+    }
+    if (kind === 'library') {
+      const r = db.prepare('SELECT cover_image FROM digital_library WHERE id = ?').get(itemId) as any;
+      return r?.cover_image || '';
+    }
+    if (kind === 'committee') {
+      const r = db.prepare('SELECT logo_url FROM committees WHERE id = ?').get(itemId) as any;
+      return r?.logo_url || '';
+    }
+    return '';
+  }
+
   // Dynamic News Article Route (/news/:slug)
   const newsMatch = canonicalPath.match(/^\/news\/([^/]+)$/);
   if (newsMatch) {
@@ -1717,7 +1942,13 @@ function injectDynamicSeoAndOpenGraph(
       pageTitle = `${item.title_ar} | ${siteTitleShort}`;
       pageHeading = item.title_ar;
       pageDesc = (item.excerpt_ar || item.content_ar || '').replace(/\s+/g, ' ').trim().slice(0, 160) || defaultDesc;
-      const chosenRawImg = item.share_image_url || item.cover_image || item.logo_url || settings.og_image_url || settings.logo_url;
+      const chosenRawImg =
+        item.share_image_url ||
+        item.cover_image ||
+        extractFirstGalleryImage(item.gallery_json) ||
+        item.logo_url ||
+        settings.og_image_url ||
+        settings.logo_url;
       ogImage = toPublicUrl(chosenRawImg, baseUrl);
       ogImageAlt = item.cover_alt || item.title_ar;
       breadcrumbItems.push({ name: 'الأخبار والبيانات', item: `${baseUrl}/news` });
@@ -1785,7 +2016,10 @@ function injectDynamicSeoAndOpenGraph(
       pageTitle = `${ev.title_ar} | ${siteTitleShort}`;
       pageHeading = ev.title_ar;
       pageDesc = (ev.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
-      ogImage = toPublicUrl(ev.share_image_url || ev.cover_image || ev.logo_url || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImage = toPublicUrl(
+        ev.share_image_url || ev.cover_image || extractFirstGalleryImage(ev.gallery_json) || ev.logo_url || settings.og_image_url || settings.logo_url,
+        baseUrl
+      );
       ogImageAlt = ev.cover_alt || ev.title_ar;
       breadcrumbItems.push({ name: 'الأنشطة والفعاليات', item: `${baseUrl}/events` });
       breadcrumbItems.push({ name: ev.title_ar, item: canonicalUrl });
@@ -1815,8 +2049,8 @@ function injectDynamicSeoAndOpenGraph(
     }
   }
 
-  // Dynamic Course Route (/courses/:id)
-  const courseMatch = canonicalPath.match(/^\/courses\/(\d+)$/);
+  // Dynamic Course / Training Route (/courses/:id or /trainings/:id)
+  const courseMatch = canonicalPath.match(/^\/(?:courses|trainings)\/(\d+)$/);
   if (courseMatch) {
     routeMatched = true;
     const cId = Number(courseMatch[1]);
@@ -1852,6 +2086,146 @@ function injectDynamicSeoAndOpenGraph(
       robotsContent = 'noindex, nofollow';
       httpStatus = 404;
       pageTitle = `الدورة غير موجودة | ${siteTitleShort}`;
+    }
+  }
+
+  // Dynamic Project Route (/projects/:id)
+  const projectMatch = canonicalPath.match(/^\/projects\/(\d+)$/);
+  if (projectMatch) {
+    routeMatched = true;
+    const prId = Number(projectMatch[1]);
+    const pr = db.prepare('SELECT * FROM projects WHERE id = ?').get(prId) as any;
+    if (pr) {
+      ogType = 'article';
+      canonicalUrl = `${baseUrl}/projects/${pr.id}`;
+      pageTitle = `${pr.title_ar} | ${siteTitleShort}`;
+      pageHeading = pr.title_ar;
+      pageDesc = (pr.results_ar || pr.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
+      ogImage = toPublicUrl(
+        pr.share_image_url || pr.cover_image || extractFirstGalleryImage(pr.gallery_json) || pr.logo_url || settings.og_image_url || settings.logo_url,
+        baseUrl
+      );
+      ogImageAlt = pr.cover_alt || pr.title_ar;
+      breadcrumbItems.push({ name: 'المبادرات والمشروعات', item: `${baseUrl}/projects` });
+      breadcrumbItems.push({ name: pr.title_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `المشروع غير موجود | ${siteTitleShort}`;
+    }
+  }
+
+  // Dynamic Gallery Media Route (/gallery/:id)
+  const galleryMatch = canonicalPath.match(/^\/gallery\/(\d+)$/);
+  if (galleryMatch) {
+    routeMatched = true;
+    const gId = Number(galleryMatch[1]);
+    const gRow = db.prepare('SELECT * FROM gallery WHERE id = ?').get(gId) as any;
+    if (gRow) {
+      canonicalUrl = `${baseUrl}/gallery/${gRow.id}`;
+      pageTitle = `${gRow.title_ar} | ${siteTitleShort}`;
+      pageHeading = gRow.title_ar;
+      pageDesc = (gRow.caption_ar || gRow.alt_text || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
+      const chosenGalleryImg = resolveGalleryShareImage(gRow);
+      ogImage = toPublicUrl(chosenGalleryImg || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImageAlt = gRow.alt_text || gRow.title_ar;
+      breadcrumbItems.push({ name: 'معرض الصور والفيديوهات', item: `${baseUrl}/gallery` });
+      breadcrumbItems.push({ name: gRow.title_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `العنصر غير موجود | ${siteTitleShort}`;
+    }
+  }
+
+  // Dynamic Partner Route (/partners/:id)
+  const partnerMatch = canonicalPath.match(/^\/partners\/(\d+)$/);
+  if (partnerMatch) {
+    routeMatched = true;
+    const pId = Number(partnerMatch[1]);
+    const pRow = db.prepare('SELECT * FROM partners WHERE id = ? AND is_visible = 1').get(pId) as any;
+    if (pRow) {
+      canonicalUrl = `${baseUrl}/partners/${pRow.id}`;
+      pageTitle = `${pRow.name_ar} | شركاء ${siteTitleShort}`;
+      pageHeading = pRow.name_ar;
+      pageDesc = (pRow.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
+      ogImage = toPublicUrl(pRow.logo_url || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImageAlt = pRow.name_ar;
+      breadcrumbItems.push({ name: 'الشركاء والداعمون', item: `${baseUrl}/partners` });
+      breadcrumbItems.push({ name: pRow.name_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `الشريك غير موجود | ${siteTitleShort}`;
+    }
+  }
+
+  // Dynamic Digital Library Route (/library/:id)
+  const libraryMatch = canonicalPath.match(/^\/library\/(\d+)$/);
+  if (libraryMatch) {
+    routeMatched = true;
+    const libId = Number(libraryMatch[1]);
+    const libRow = db.prepare('SELECT * FROM digital_library WHERE id = ? AND is_published = 1').get(libId) as any;
+    if (libRow) {
+      ogType = 'article';
+      canonicalUrl = `${baseUrl}/library/${libRow.id}`;
+      pageTitle = `${libRow.title_ar} | المكتبة الرقمية`;
+      pageHeading = libRow.title_ar;
+      pageDesc = (libRow.description_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
+      ogImage = toPublicUrl(libRow.cover_image || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImageAlt = libRow.title_ar;
+      breadcrumbItems.push({ name: 'المكتبة الرقمية', item: `${baseUrl}/library` });
+      breadcrumbItems.push({ name: libRow.title_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `المحتوى غير موجود | ${siteTitleShort}`;
+    }
+  }
+
+  // Dynamic Site Update Route (/updates/:id)
+  const updateMatch = canonicalPath.match(/^\/updates\/(\d+)$/);
+  if (updateMatch) {
+    routeMatched = true;
+    const updId = Number(updateMatch[1]);
+    const upd = db.prepare('SELECT * FROM site_updates WHERE id = ? AND is_published = 1').get(updId) as any;
+    if (upd) {
+      ogType = 'article';
+      canonicalUrl = `${baseUrl}/updates/${upd.id}`;
+      pageTitle = `${upd.title_ar} | ${siteTitleShort}`;
+      pageHeading = upd.title_ar;
+      pageDesc = (upd.summary_ar || defaultDesc).replace(/\s+/g, ' ').trim().slice(0, 160);
+      const updImg = resolveUpdateSourceImage(upd);
+      ogImage = toPublicUrl(updImg || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImageAlt = upd.title_ar;
+      breadcrumbItems.push({ name: 'تحديثات المبادرة', item: `${baseUrl}/news-and-events` });
+      breadcrumbItems.push({ name: upd.title_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `التحديث غير موجود | ${siteTitleShort}`;
+    }
+  }
+
+  // Dynamic Leadership Member Route (/leadership/:id)
+  const leadershipMatch = canonicalPath.match(/^\/leadership\/(\d+)$/);
+  if (leadershipMatch) {
+    routeMatched = true;
+    const ldrId = Number(leadershipMatch[1]);
+    const ldr = db.prepare('SELECT * FROM leadership WHERE id = ? AND is_active = 1').get(ldrId) as any;
+    if (ldr) {
+      canonicalUrl = `${baseUrl}/leadership/${ldr.id}`;
+      pageTitle = `${ldr.name_ar} — ${ldr.role_ar} | ${siteTitleShort}`;
+      pageHeading = ldr.name_ar;
+      pageDesc = (ldr.bio_ar || `${ldr.name_ar} — ${ldr.role_ar}`).replace(/\s+/g, ' ').trim().slice(0, 160);
+      ogImage = toPublicUrl(ldr.avatar_url || settings.og_image_url || settings.logo_url, baseUrl);
+      ogImageAlt = ldr.name_ar;
+      breadcrumbItems.push({ name: 'قيادات المبادرة', item: `${baseUrl}/leadership` });
+      breadcrumbItems.push({ name: ldr.name_ar, item: canonicalUrl });
+    } else {
+      robotsContent = 'noindex, nofollow';
+      httpStatus = 404;
+      pageTitle = `القيادة غير موجودة | ${siteTitleShort}`;
     }
   }
 
@@ -2133,8 +2507,10 @@ async function startServer() {
     console.log(`Safe Digital Generation platform running at http://0.0.0.0:${PORT}`);
   });
   attachAcademyWebSocketServer(server);
+  const stopExternalSyncBridge = startExternalLiveSyncBridge();
 
   const shutdown = () => {
+    stopExternalSyncBridge();
     server.close(() => {
       try {
         db.close();

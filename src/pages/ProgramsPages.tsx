@@ -1,8 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, Clock, ExternalLink, GraduationCap, MapPin, Share2, Users, X } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Copy, ExternalLink, GraduationCap, MapPin, Share2, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
-import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
+import {
+  applyItemSeoMeta,
+  buildFacebookShareHref,
+  buildShareUrl,
+  buildTelegramShareHref,
+  buildWhatsappShareHref
+} from '../components/LiveUpdatesWidget';
 import { apiFetch } from '../lib/authFetch';
 import { normalizeExternalUrl } from '../lib/url';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
@@ -56,7 +62,15 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
             document.title = pageTitle;
             const canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
             if (canonicalEl) canonicalEl.href = canonicalUrl;
-            const rawImg = ev.share_image_url || ev.cover_image || ev.logo_url || settings.og_image_url || settings.logo_url || '';
+            const extraEventImgs = normalizeMediaGallery(ev.gallery_json);
+            const rawImg =
+              ev.share_image_url ||
+              ev.cover_image ||
+              extraEventImgs[0]?.url ||
+              ev.logo_url ||
+              settings.og_image_url ||
+              settings.logo_url ||
+              '';
             const fullImg = rawImg ? (rawImg.startsWith('http') ? rawImg : `${canonicalOrigin}${rawImg.startsWith('/') ? rawImg : `/${rawImg}`}`) : '';
             const updateMeta = (attr: 'name' | 'property', key: string, content: string) => {
               if (!content) return;
@@ -239,6 +253,24 @@ export const EventsPage: React.FC<{ eventId?: number }> = ({ eventId }) => {
                 >
                   <Share2 className="w-4 h-4" />
                   <span>{t('مشاركة عبر واتساب', 'Share on WhatsApp')}</span>
+                </a>
+                <a
+                  href={buildFacebookShareHref(`/events/${singleEvent.id}`, settings.site_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('share', { method: 'facebook', content_type: 'event', item_id: String(singleEvent.id) })}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl"
+                >
+                  Facebook
+                </a>
+                <a
+                  href={buildTelegramShareHref(singleEvent.title_ar, `/events/${singleEvent.id}`, settings.site_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('share', { method: 'telegram', content_type: 'event', item_id: String(singleEvent.id) })}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl"
+                >
+                  Telegram
                 </a>
               </div>
             </div>
@@ -718,9 +750,16 @@ export const TrainingsPage: React.FC = () => {
   );
 };
 
-export const ProjectsPage: React.FC = () => {
-  const { t, liveVersion } = useApp();
+export const ProjectsPage: React.FC<{ projectId?: number }> = ({ projectId }) => {
+  const { t, navigate, settings, liveVersion } = useApp();
   const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const requestedId =
+    projectId ||
+    (typeof window !== 'undefined'
+      ? Number(new URLSearchParams(window.location.search).get('project') || new URLSearchParams(window.location.search).get('id') || 0)
+      : 0);
 
   useEffect(() => {
     fetch('/api/public/projects')
@@ -728,24 +767,71 @@ export const ProjectsPage: React.FC = () => {
       .then((d) => setProjects(Array.isArray(d) ? d : []));
   }, [liveVersion]);
 
+  const focusedProject = requestedId > 0 ? projects.find((x) => x.id === requestedId) || null : null;
+
+  useEffect(() => {
+    if (!focusedProject) return;
+    const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+    const extraImgs = normalizeMediaGallery(focusedProject.gallery_json);
+    const itemImg =
+      focusedProject.share_image_url ||
+      focusedProject.cover_image ||
+      extraImgs[0]?.url ||
+      focusedProject.logo_url ||
+      settings.og_image_url ||
+      settings.logo_url ||
+      '';
+    applyItemSeoMeta({
+      title: `${focusedProject.title_ar} | ${siteTitle}`,
+      description: focusedProject.description_ar || focusedProject.description_en || focusedProject.title_ar,
+      path: `/projects/${focusedProject.id}`,
+      image: itemImg,
+      type: 'article',
+      siteUrl: settings.site_url
+    });
+  }, [focusedProject, settings.site_name_ar, settings.site_url, settings.og_image_url, settings.logo_url]);
+
+  const displayedProjects = focusedProject ? [focusedProject] : projects;
+
   return (
     <div className="bg-slate-50 min-h-screen">
       <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
           <p className="text-xs font-semibold text-cyan-400">{t('المبادرات الميدانية والرقمية', 'Impact Initiatives')}</p>
-          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('المبادرات والمشروعات', 'Initiatives & Projects')}</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold font-display">
+            {focusedProject ? t(focusedProject.title_ar, focusedProject.title_en) : t('المبادرات والمشروعات', 'Initiatives & Projects')}
+          </h1>
         </div>
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
-        {projects.length === 0 ? (
+        {focusedProject && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-blue-200 rounded-xl px-4 py-3 text-sm">
+            <span className="font-semibold text-slate-900">{t('عرض المشروع المحدد', 'Viewing selected project')}</span>
+            <a
+              href="/projects"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/projects');
+                }
+              }}
+              className="text-blue-700 font-bold hover:underline"
+            >
+              {t('← عرض كافة المشروعات', '← View all projects')}
+            </a>
+          </div>
+        )}
+
+        {displayedProjects.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
             <p className="text-base font-semibold text-slate-900">{t('لا توجد مبادرات أو مشروعات منشورة حاليًا', 'No published initiatives or projects right now')}</p>
             <p className="text-sm text-slate-500">{t('سيتم نشر تفاصيل المبادرات والمشروعات المجتمعية هنا عند إضافتها من الإدارة.', 'Details of initiatives and community projects will appear here once published.')}</p>
           </div>
         ) : (
-          projects.map((p) => {
+          displayedProjects.map((p) => {
             const extraImgs = normalizeMediaGallery(p.gallery_json);
+            const sharePath = `/projects/${p.id}`;
             return (
               <div key={p.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
                 <div className="lg:col-span-5 aspect-[4/3] lg:aspect-auto bg-slate-100 relative">
@@ -782,7 +868,20 @@ export const ProjectsPage: React.FC = () => {
                       </>
                     )}
                   </div>
-                  <h2 className="text-2xl font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h2>
+                  <h2 className="text-2xl font-bold text-slate-950 font-display">
+                    <a
+                      href={sharePath}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          navigate(sharePath);
+                        }
+                      }}
+                      className="hover:text-blue-700 transition-colors"
+                    >
+                      {t(p.title_ar, p.title_en)}
+                    </a>
+                  </h2>
                   <p className="text-sm text-slate-700 leading-relaxed">{t(p.description_ar, p.description_en)}</p>
                   {(normalizeExternalUrl(p.location_url) || normalizeExternalUrl(p.external_url)) && (
                     <div className="flex flex-wrap gap-2">
@@ -833,6 +932,41 @@ export const ProjectsPage: React.FC = () => {
                       ))}
                     </div>
                   )}
+                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                    <a
+                      href={buildWhatsappShareHref(p.title_ar, sharePath, settings.site_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'project', item_id: String(p.id) })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>{t('واتساب', 'WhatsApp')}</span>
+                    </a>
+                    <a
+                      href={buildFacebookShareHref(sharePath, settings.site_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => trackEvent('share', { method: 'facebook', content_type: 'project', item_id: String(p.id) })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg"
+                    >
+                      Facebook
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildShareUrl(sharePath, settings.site_url);
+                        navigator.clipboard?.writeText(url);
+                        trackEvent('share', { method: 'copy_link', content_type: 'project', item_id: String(p.id) });
+                        setCopiedId(p.id);
+                        setTimeout(() => setCopiedId(null), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{copiedId === p.id ? t('تم النسخ', 'Copied') : t('نسخ الرابط', 'Copy Link')}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );

@@ -52,7 +52,7 @@ export function broadcastLiveSync(scope = 'all'): void {
   liveRevision += 1;
   if (liveClients.size === 0) return;
   const json = JSON.stringify({ type: 'sync', scope, rev: liveRevision, ts: Date.now() });
-  const payload = `data: ${json}\n\nevent: change\ndata: ${json}\n\n`;
+  const payload = `event: sync\ndata: ${json}\n\nevent: change\ndata: ${json}\n\n`;
   for (const client of Array.from(liveClients)) {
     try {
       client.write(payload);

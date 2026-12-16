@@ -2,9 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Calendar, CheckCircle2, Copy, Download, ExternalLink, Film, Image as ImageIcon, MapPin, Search, Share2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
-import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
+import {
+  applyItemSeoMeta,
+  buildFacebookShareHref,
+  buildShareUrl,
+  buildTelegramShareHref,
+  buildWhatsappShareHref,
+  resolveGalleryItemImage
+} from '../components/LiveUpdatesWidget';
 import { OFFICIAL_SITE_ORIGIN, trackEvent, trackPageView } from '../lib/analytics';
-import type { AlbumItem, EventItem, GalleryItem, LibraryItem, NewsItem } from '../types';
+import type { AlbumItem, EventItem, GalleryItem, LibraryItem, NewsItem, SiteUpdateItem } from '../types';
 
 interface NormalizedGalleryItem {
   url: string;
@@ -58,7 +65,14 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
             const canonicalOrigin = rawSiteUrl && !isInternal ? rawSiteUrl : OFFICIAL_SITE_ORIGIN;
             const canonicalUrl = `${canonicalOrigin}/news/${encodeURIComponent(d.slug)}`;
             document.title = pageTitle;
-            const rawImg = d.share_image_url || d.cover_image || d.logo_url || settings.og_image_url || settings.logo_url || '';
+            const rawImg =
+              d.share_image_url ||
+              d.cover_image ||
+              normalizeGallery(d.gallery_json)[0]?.url ||
+              d.logo_url ||
+              settings.og_image_url ||
+              settings.logo_url ||
+              '';
             const fullImg = rawImg ? (rawImg.startsWith('http') ? rawImg : `${canonicalOrigin}${rawImg.startsWith('/') ? rawImg : `/${rawImg}`}`) : '';
             const updateMeta = (attr: 'name' | 'property', key: string, content: string) => {
               if (!content) return;
@@ -395,22 +409,49 @@ export const NewsPage: React.FC<{ slug?: string }> = ({ slug }) => {
   );
 };
 
-export const GalleryPage: React.FC = () => {
-  const { t } = useApp();
+export const GalleryPage: React.FC<{ itemId?: number }> = ({ itemId }) => {
+  const { t, navigate, settings, liveVersion } = useApp();
   const [albums, setAlbums] = useState<AlbumItem[]>([]);
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [activeAlbum, setActiveAlbum] = useState<number | 'all'>('all');
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all');
   const [lightbox, setLightbox] = useState<GalleryItem | null>(null);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const requestedId =
+    itemId ||
+    (typeof window !== 'undefined'
+      ? Number(new URLSearchParams(window.location.search).get('item') || new URLSearchParams(window.location.search).get('id') || 0)
+      : 0);
 
   useEffect(() => {
     fetch('/api/public/gallery')
       .then((r) => r.json())
       .then((d) => {
+        const nextItems: GalleryItem[] = d.items || [];
         setAlbums(d.albums || []);
-        setItems(d.items || []);
+        setItems(nextItems);
+        if (requestedId > 0) {
+          const found = nextItems.find((x) => x.id === requestedId);
+          if (found) setLightbox(found);
+        }
       });
-  }, []);
+  }, [requestedId, liveVersion]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+    const itemTitle = lightbox.title_ar || lightbox.title_en || siteTitle;
+    const itemImg = resolveGalleryItemImage(lightbox) || settings.og_image_url || settings.logo_url || '';
+    applyItemSeoMeta({
+      title: `${itemTitle} | ${siteTitle}`,
+      description: lightbox.caption_ar || lightbox.alt_text || itemTitle,
+      path: `/gallery/${lightbox.id}`,
+      image: itemImg,
+      type: 'article',
+      siteUrl: settings.site_url
+    });
+  }, [lightbox, settings.site_name_ar, settings.site_url, settings.og_image_url, settings.logo_url]);
 
   const filtered = items.filter((i) => {
     const albumOk = activeAlbum === 'all' || i.album_id === activeAlbum;
@@ -494,12 +535,38 @@ export const GalleryPage: React.FC = () => {
                     {item.media_type === 'video' ? <Film className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
                   </div>
                 </div>
-                <div className="p-4 space-y-1">
+                <div className="p-4 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900 truncate">{t(item.title_ar, item.title_en)}</h3>
                     <span className="text-xs text-slate-400 font-mono-num shrink-0">{item.event_date}</span>
                   </div>
                   {item.caption_ar && <p className="text-xs text-slate-500 line-clamp-2">{item.caption_ar}</p>}
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+                    <a
+                      href={buildWhatsappShareHref(item.title_ar, `/gallery/${item.id}`, settings.site_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'gallery', item_id: String(item.id) })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold"
+                    >
+                      <Share2 className="w-3 h-3" />
+                      <span>{t('واتساب', 'WhatsApp')}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildShareUrl(`/gallery/${item.id}`, settings.site_url);
+                        navigator.clipboard?.writeText(url);
+                        trackEvent('share', { method: 'copy_link', content_type: 'gallery', item_id: String(item.id) });
+                        setCopiedId(item.id);
+                        setTimeout(() => setCopiedId(null), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedId === item.id ? t('تم النسخ', 'Copied') : t('نسخ الرابط', 'Copy Link')}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -508,23 +575,61 @@ export const GalleryPage: React.FC = () => {
       </div>
 
       {lightbox && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4" onClick={() => setLightbox(null)}>
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4"
+          onClick={() => {
+            setLightbox(null);
+            if (requestedId > 0) navigate('/gallery');
+          }}
+        >
           <div className="max-w-4xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800 text-white">
               <div className="min-w-0">
                 <span className="text-sm font-semibold block truncate">{t(lightbox.title_ar, lightbox.title_en)}</span>
                 {lightbox.caption_ar && <span className="text-xs text-slate-400 block truncate">{lightbox.caption_ar}</span>}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <a
-                  href={`https://wa.me/?text=${encodeURIComponent(`${lightbox.title_ar}\n${window.location.href}`)}`}
+                  href={buildWhatsappShareHref(lightbox.title_ar, `/gallery/${lightbox.id}`, settings.site_url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs px-2.5 py-1 bg-emerald-600 rounded-md"
+                  onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'gallery', item_id: String(lightbox.id) })}
+                  className="text-xs px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 rounded-md font-semibold"
                 >
-                  {t('مشاركة', 'Share')}
+                  {t('واتساب', 'WhatsApp')}
                 </a>
-                <button type="button" onClick={() => setLightbox(null)} className="p-1 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+                <a
+                  href={buildFacebookShareHref(`/gallery/${lightbox.id}`, settings.site_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('share', { method: 'facebook', content_type: 'gallery', item_id: String(lightbox.id) })}
+                  className="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 rounded-md font-semibold"
+                >
+                  Facebook
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = buildShareUrl(`/gallery/${lightbox.id}`, settings.site_url);
+                    navigator.clipboard?.writeText(url);
+                    trackEvent('share', { method: 'copy_link', content_type: 'gallery', item_id: String(lightbox.id) });
+                    setCopiedId(lightbox.id);
+                    setTimeout(() => setCopiedId(null), 1800);
+                  }}
+                  className="text-xs px-2.5 py-1 bg-slate-700 hover:bg-slate-600 rounded-md font-semibold"
+                >
+                  {copiedId === lightbox.id ? t('تم النسخ', 'Copied') : t('نسخ الرابط', 'Copy')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLightbox(null);
+                    if (requestedId > 0) navigate('/gallery');
+                  }}
+                  className="p-1 text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
             </div>
             <div className="bg-black flex items-center justify-center max-h-[75vh]">
@@ -547,16 +652,38 @@ export const GalleryPage: React.FC = () => {
   );
 };
 
-export const LibraryPage: React.FC = () => {
-  const { t, liveVersion } = useApp();
+export const LibraryPage: React.FC<{ itemId?: number }> = ({ itemId }) => {
+  const { t, navigate, settings, liveVersion } = useApp();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [cat, setCat] = useState('all');
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const requestedId =
+    itemId ||
+    (typeof window !== 'undefined'
+      ? Number(new URLSearchParams(window.location.search).get('item') || new URLSearchParams(window.location.search).get('id') || 0)
+      : 0);
 
   useEffect(() => {
     fetch('/api/public/library')
       .then((r) => r.json())
       .then((d) => setItems(Array.isArray(d) ? d : []));
   }, [liveVersion]);
+
+  const focusedItem = requestedId > 0 ? items.find((x) => x.id === requestedId) || null : null;
+
+  useEffect(() => {
+    if (!focusedItem) return;
+    const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+    applyItemSeoMeta({
+      title: `${focusedItem.title_ar} | ${siteTitle}`,
+      description: focusedItem.description_ar || focusedItem.description_en || focusedItem.title_ar,
+      path: `/library/${focusedItem.id}`,
+      image: focusedItem.cover_image || settings.og_image_url || settings.logo_url || '',
+      type: 'article',
+      siteUrl: settings.site_url
+    });
+  }, [focusedItem, settings.site_name_ar, settings.site_url, settings.og_image_url, settings.logo_url]);
 
   const cats = [
     ['all', t('الكل', 'All')],
@@ -569,7 +696,7 @@ export const LibraryPage: React.FC = () => {
     ['security_tool', t('أدوات الأمن الرقمي', 'Digital Security Tools')]
   ];
 
-  const filtered = cat === 'all' ? items : items.filter((i) => i.category === cat);
+  const filtered = focusedItem ? [focusedItem] : cat === 'all' ? items : items.filter((i) => i.category === cat);
 
   const handleOpen = async (item: LibraryItem) => {
     await fetch(`/api/public/library/${item.id}/download`, { method: 'POST' });
@@ -583,25 +710,47 @@ export const LibraryPage: React.FC = () => {
       <section className="bg-slate-950 text-white py-14" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
           <p className="text-xs font-semibold text-cyan-400">{t('المعرفة المفتوحة والأدلة التوعوية', 'Open Knowledge Base')}</p>
-          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('المكتبة الرقمية', 'Digital Library')}</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold font-display">
+            {focusedItem ? t(focusedItem.title_ar, focusedItem.title_en) : t('المكتبة الرقمية', 'Digital Library')}
+          </h1>
         </div>
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-        <div className="flex flex-wrap gap-2">
-          {cats.map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setCat(k)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${
-                cat === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
-              }`}
+        {focusedItem && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-blue-200 rounded-xl px-4 py-3 text-sm">
+            <span className="font-semibold text-slate-900">{t('عرض المادة المحددة من المكتبة الرقمية', 'Viewing selected digital library item')}</span>
+            <a
+              href="/library"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  navigate('/library');
+                }
+              }}
+              className="text-blue-700 font-bold hover:underline"
             >
-              {label}
-            </button>
-          ))}
-        </div>
+              {t('← عرض جميع مواد المكتبة', '← View all library resources')}
+            </a>
+          </div>
+        )}
+
+        {!focusedItem && (
+          <div className="flex flex-wrap gap-2">
+            {cats.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setCat(k)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${
+                  cat === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {filtered.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
@@ -609,28 +758,72 @@ export const LibraryPage: React.FC = () => {
             <p className="text-sm text-slate-500">{t('ستتوفر الأدلة التوعوية والمقالات والمواد التدريبية هنا فور نشرها.', 'Awareness guides, articles, and resources will appear here once published.')}</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className={focusedItem ? 'max-w-2xl mx-auto' : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'}>
             {filtered.map((item) => (
-              <div key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-4">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1.5 text-blue-700 font-semibold">
-                      <BookOpen className="w-4 h-4" />
-                      {cats.find(([k]) => k === item.category)?.[1] || item.category}
-                    </span>
-                    <span className="font-mono-num">{item.downloads_count} {t('استخدام', 'uses')}</span>
+              <div key={item.id} className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between">
+                <div>
+                  {item.cover_image && (
+                    <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
+                      <SafeImage src={item.cover_image} alt={item.title_ar} fallbackTitle={item.title_ar} className="w-full h-full object-cover" />
+                    </div>
+                  )}
+                  <div className="p-6 pb-3 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1.5 text-blue-700 font-semibold">
+                        <BookOpen className="w-4 h-4" />
+                        {cats.find(([k]) => k === item.category)?.[1] || item.category}
+                      </span>
+                      <span className="font-mono-num">{item.downloads_count} {t('استخدام', 'uses')}</span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-950 font-display">{t(item.title_ar, item.title_en)}</h2>
+                    <p className="text-sm text-slate-600 leading-relaxed">{t(item.description_ar, item.description_en)}</p>
                   </div>
-                  <h2 className="text-lg font-bold text-slate-950 font-display">{t(item.title_ar, item.title_en)}</h2>
-                  <p className="text-sm text-slate-600 leading-relaxed">{t(item.description_ar, item.description_en)}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleOpen(item)}
-                  className="inline-flex items-center justify-center gap-2 w-full py-2.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl transition-colors"
-                >
-                  {item.file_url ? <Download className="w-4 h-4" /> : <ExternalLink className="w-4 h-4" />}
-                  <span>{item.file_url ? t('تحميل الملف', 'Download File') : t('فتح المورد', 'Open Resource')}</span>
-                </button>
+                <div className="p-6 pt-3 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleOpen(item)}
+                    className="inline-flex items-center justify-center gap-2 w-full py-2.5 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl transition-colors"
+                  >
+                    {item.file_url ? <Download className="w-4 h-4" /> : <ExternalLink className="w-4 h-4" />}
+                    <span>{item.file_url ? t('تحميل الملف', 'Download File') : t('فتح المورد', 'Open Resource')}</span>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={buildWhatsappShareHref(item.title_ar, `/library/${item.id}`, settings.site_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'library', item_id: String(item.id) })}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl transition-colors"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>{t('واتساب', 'WhatsApp')}</span>
+                    </a>
+                    <a
+                      href={buildFacebookShareHref(`/library/${item.id}`, settings.site_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => trackEvent('share', { method: 'facebook', content_type: 'library', item_id: String(item.id) })}
+                      className="inline-flex items-center justify-center px-3 py-2 text-xs font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl transition-colors"
+                    >
+                      Facebook
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildShareUrl(`/library/${item.id}`, settings.site_url);
+                        navigator.clipboard?.writeText(url);
+                        trackEvent('share', { method: 'copy_link', content_type: 'library', item_id: String(item.id) });
+                        setCopiedId(item.id);
+                        setTimeout(() => setCopiedId(null), 1800);
+                      }}
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{copiedId === item.id ? t('تم النسخ', 'Copied') : t('نسخ', 'Copy')}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
@@ -952,6 +1145,162 @@ export const NewsAndEventsPage: React.FC = () => {
           </div>
         </div>
       )}
+    </div>
+  );
+};
+
+export const UpdateDetailPage: React.FC<{ updateId: number }> = ({ updateId }) => {
+  const { t, navigate, settings, liveVersion } = useApp();
+  const [item, setItem] = useState<SiteUpdateItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setLoading(true);
+    fetch(`/api/public/updates/${updateId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: SiteUpdateItem | null) => {
+        setItem(d);
+        if (d) {
+          const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+          applyItemSeoMeta({
+            title: `${d.title_ar} | ${siteTitle}`,
+            description: d.summary_ar || d.summary_en || d.title_ar,
+            path: `/updates/${d.id}`,
+            image: d.image_url || settings.og_image_url || settings.logo_url || '',
+            type: 'article',
+            siteUrl: settings.site_url
+          });
+        }
+      })
+      .finally(() => setLoading(false));
+  }, [updateId, settings.site_name_ar, settings.site_url, settings.og_image_url, settings.logo_url, liveVersion]);
+
+  if (loading) {
+    return <div className="max-w-4xl mx-auto px-4 py-20 text-center text-slate-500">{t('جارٍ التحميل...', 'Loading...')}</div>;
+  }
+
+  if (!item) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
+        <p className="text-slate-600">{t('التحديث غير موجود', 'Update not found')}</p>
+        <a
+          href="/news-and-events"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              navigate('/news-and-events');
+            }
+          }}
+          className="inline-block px-4 py-2 bg-blue-700 text-white rounded-lg text-sm"
+        >
+          {t('العودة إلى المركز الإعلامي', 'Back to Media Center')}
+        </a>
+      </div>
+    );
+  }
+
+  const title = t(item.title_ar, item.title_en);
+  const summary = t(item.summary_ar, item.summary_en);
+  const sharePath = `/updates/${item.id}`;
+  const shareUrl = buildShareUrl(sharePath, settings.site_url);
+
+  return (
+    <div className="bg-slate-50 min-h-screen py-10">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-6">
+        <a
+          href="/"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+              e.preventDefault();
+              navigate('/');
+            }
+          }}
+          className="inline-block text-sm font-medium text-blue-700 hover:underline"
+        >
+          {t('← العودة إلى الصفحة الرئيسية', '← Back to Homepage')}
+        </a>
+
+        <article className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          {item.image_url && (
+            <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
+              <SafeImage src={item.image_url} alt={title} fallbackTitle={title} className="w-full h-full object-cover" />
+            </div>
+          )}
+          <div className="p-6 sm:p-10 space-y-5">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+              <span className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                {item.badge_ar || t('تحديث رسمي', 'Official Update')}
+              </span>
+              <span className="font-mono-num inline-flex items-center gap-1">
+                <Calendar className="w-4 h-4 text-blue-700" />
+                {String(item.published_at || '').slice(0, 10)}
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display leading-snug">{title}</h1>
+            {summary && <p className="text-slate-700 leading-relaxed whitespace-pre-line">{summary}</p>}
+
+            <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center gap-3">
+              {item.target_url && item.target_url !== sharePath && (
+                <a
+                  href={item.target_url}
+                  onClick={(e) => {
+                    if (!item.target_url.startsWith('http') && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      navigate(item.target_url);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl"
+                >
+                  <span>{t('فتح القسم المرتبط', 'Open Related Section')}</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
+              <a
+                href={buildWhatsappShareHref(item.title_ar, sharePath, settings.site_url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackEvent('share', { method: 'whatsapp', content_type: item.update_type, item_id: String(item.id) })}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>{t('واتساب', 'WhatsApp')}</span>
+              </a>
+              <a
+                href={buildFacebookShareHref(sharePath, settings.site_url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackEvent('share', { method: 'facebook', content_type: item.update_type, item_id: String(item.id) })}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl"
+              >
+                Facebook
+              </a>
+              <a
+                href={buildTelegramShareHref(item.title_ar, sharePath, settings.site_url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackEvent('share', { method: 'telegram', content_type: item.update_type, item_id: String(item.id) })}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 rounded-xl"
+              >
+                Telegram
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(shareUrl);
+                  trackEvent('share', { method: 'copy_link', content_type: item.update_type, item_id: String(item.id) });
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1800);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl"
+              >
+                <Copy className="w-4 h-4" />
+                <span>{copied ? t('تم النسخ', 'Copied') : t('نسخ الرابط', 'Copy Link')}</span>
+              </button>
+            </div>
+          </div>
+        </article>
+      </div>
     </div>
   );
 };

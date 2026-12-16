@@ -264,8 +264,8 @@ export const AdminSettingsTab: React.FC = () => {
             <input dir="ltr" placeholder="https://www.moss.gov.eg" value={form.ministry_website_url || ''} onChange={(e) => setForm({ ...form, ministry_website_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono-num" />
           </div>
           <div>
-            <label className="block font-semibold mb-1">رابط الموقع الرسمي لاتحاد حكاية وطن (اختياري)</label>
-            <input dir="ltr" placeholder="https://..." value={form.umbrella_website_url || ''} onChange={(e) => setForm({ ...form, umbrella_website_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono-num" />
+            <label className="block font-semibold mb-1">رابط الموقع الرسمي لاتحاد حكاية وطن</label>
+            <input dir="ltr" placeholder="https://hekayetwatan.net" value={form.umbrella_website_url || ''} onChange={(e) => setForm({ ...form, umbrella_website_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono-num" />
           </div>
           <div><label className="block font-semibold mb-1">رابط Facebook</label><input dir="ltr" value={form.facebook_url || ''} onChange={(e) => setForm({ ...form, facebook_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" /></div>
           <div><label className="block font-semibold mb-1">رابط Instagram</label><input dir="ltr" value={form.instagram_url || ''} onChange={(e) => setForm({ ...form, instagram_url: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg" /></div>

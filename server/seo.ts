@@ -132,6 +132,7 @@ Disallow: /student-portal
 Disallow: /instructor
 Disallow: /academy
 Disallow: /registration-status
+Disallow: /uploads/private_trainers/
 Disallow: /api/admin/
 Disallow: /api/member/
 Disallow: /api/lms/admin/
@@ -185,6 +186,7 @@ export function buildSitemapXml(baseUrl: string): string {
     { path: '/projects', lastmod: projectsLastMod, changefreq: 'weekly', priority: '0.8' },
     { path: '/gallery', lastmod: galleryLastMod, changefreq: 'weekly', priority: '0.7' },
     { path: '/join', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.8' },
+    { path: '/trainers/join', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.9' },
     { path: '/partners', lastmod: partnersLastMod, changefreq: 'monthly', priority: '0.8' },
     { path: '/library', lastmod: libraryLastMod, changefreq: 'weekly', priority: '0.8' },
     { path: '/contact', lastmod: settingsLastMod, changefreq: 'monthly', priority: '0.7' },
@@ -241,6 +243,26 @@ export function buildSitemapXml(baseUrl: string): string {
     pushUrl(`/courses/${cr.id}`, formatDateIso(cr.created_at, today), 'weekly', '0.8');
   }
 
+  const projectRows = db.prepare('SELECT id, created_at FROM projects ORDER BY id DESC').all() as { id: number; created_at: string }[];
+  for (const pr of projectRows) {
+    pushUrl(`/projects/${pr.id}`, formatDateIso(pr.created_at, today), 'weekly', '0.8');
+  }
+
+  const libraryRows = db.prepare('SELECT id, created_at FROM digital_library WHERE is_published = 1 ORDER BY id DESC').all() as { id: number; created_at: string }[];
+  for (const lb of libraryRows) {
+    pushUrl(`/library/${lb.id}`, formatDateIso(lb.created_at, today), 'weekly', '0.8');
+  }
+
+  const partnerRows = db.prepare('SELECT id, created_at FROM partners WHERE is_visible = 1 ORDER BY id DESC').all() as { id: number; created_at: string }[];
+  for (const pt of partnerRows) {
+    pushUrl(`/partners/${pt.id}`, formatDateIso(pt.created_at, today), 'monthly', '0.7');
+  }
+
+  const galleryRows = db.prepare('SELECT id, created_at FROM gallery ORDER BY id DESC LIMIT 100').all() as { id: number; created_at: string }[];
+  for (const gl of galleryRows) {
+    pushUrl(`/gallery/${gl.id}`, formatDateIso(gl.created_at, today), 'monthly', '0.6');
+  }
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urlNodes.join('\n')}
@@ -290,7 +312,12 @@ export function buildSsrFallbackHtml(
     const newsMatch = cleanPath.match(/^\/news\/([^/]+)$/);
     const committeeMatch = cleanPath.match(/^\/committees\/([^/]+)$/);
     const eventMatch = cleanPath.match(/^\/events\/(\d+)$/);
-    const courseMatch = cleanPath.match(/^\/courses\/(\d+)$/);
+    const courseMatch = cleanPath.match(/^\/(?:courses|trainings)\/(\d+)$/);
+    const projectMatch = cleanPath.match(/^\/projects\/(\d+)$/);
+    const galleryMatch = cleanPath.match(/^\/gallery\/(\d+)$/);
+    const partnerMatch = cleanPath.match(/^\/partners\/(\d+)$/);
+    const libraryMatch = cleanPath.match(/^\/library\/(\d+)$/);
+    const updateMatch = cleanPath.match(/^\/updates\/(\d+)$/);
 
     if (newsMatch) {
       let slug = newsMatch[1];
@@ -357,6 +384,64 @@ export function buildSsrFallbackHtml(
             <p class="sdg-ssr-back"><a href="/courses">تصفح جميع الدورات التدريبية</a></p>
           </article>`;
       }
+    } else if (projectMatch) {
+      const pr = db.prepare('SELECT * FROM projects WHERE id = ?').get(Number(projectMatch[1])) as any;
+      if (pr) {
+        bodySections = `
+          <article class="sdg-ssr-panel">
+            ${pr.cover_image ? `<img src="${escHtmlText(pr.cover_image)}" alt="${escHtmlText(pr.title_ar)}" style="max-width:100%;border-radius:12px;margin-bottom:16px" />` : ''}
+            <h2>${escHtmlText(pr.title_ar)}</h2>
+            <p class="sdg-ssr-meta">${escHtmlText(pr.execution_date || '')} ${pr.location ? `· ${escHtmlText(pr.location)}` : ''}</p>
+            <div class="sdg-ssr-prose">${escHtmlText(pr.description_ar || '')}</div>
+            ${pr.results_ar ? `<p class="sdg-ssr-meta">النتائج: ${escHtmlText(pr.results_ar)}</p>` : ''}
+            <p class="sdg-ssr-back"><a href="/projects">جميع المبادرات والمشروعات</a></p>
+          </article>`;
+      }
+    } else if (galleryMatch) {
+      const gRow = db.prepare('SELECT * FROM gallery WHERE id = ?').get(Number(galleryMatch[1])) as any;
+      if (gRow) {
+        const previewImg = gRow.thumbnail_url || gRow.url || '';
+        bodySections = `
+          <article class="sdg-ssr-panel">
+            ${previewImg ? `<img src="${escHtmlText(previewImg)}" alt="${escHtmlText(gRow.alt_text || gRow.title_ar)}" style="max-width:100%;border-radius:12px;margin-bottom:16px" />` : ''}
+            <h2>${escHtmlText(gRow.title_ar)}</h2>
+            ${gRow.caption_ar ? `<div class="sdg-ssr-prose">${escHtmlText(gRow.caption_ar)}</div>` : ''}
+            <p class="sdg-ssr-back"><a href="/gallery">معرض الصور والفيديوهات</a></p>
+          </article>`;
+      }
+    } else if (partnerMatch) {
+      const pRow = db.prepare('SELECT * FROM partners WHERE id = ? AND is_visible = 1').get(Number(partnerMatch[1])) as any;
+      if (pRow) {
+        bodySections = `
+          <article class="sdg-ssr-panel">
+            ${pRow.logo_url ? `<img src="${escHtmlText(pRow.logo_url)}" alt="${escHtmlText(pRow.name_ar)}" style="max-height:120px;border-radius:12px;margin-bottom:16px" />` : ''}
+            <h2>${escHtmlText(pRow.name_ar)}</h2>
+            <div class="sdg-ssr-prose">${escHtmlText(pRow.description_ar || '')}</div>
+            <p class="sdg-ssr-back"><a href="/partners">جميع شركاء النجاح</a></p>
+          </article>`;
+      }
+    } else if (libraryMatch) {
+      const libRow = db.prepare('SELECT * FROM digital_library WHERE id = ? AND is_published = 1').get(Number(libraryMatch[1])) as any;
+      if (libRow) {
+        bodySections = `
+          <article class="sdg-ssr-panel">
+            ${libRow.cover_image ? `<img src="${escHtmlText(libRow.cover_image)}" alt="${escHtmlText(libRow.title_ar)}" style="max-width:100%;border-radius:12px;margin-bottom:16px" />` : ''}
+            <h2>${escHtmlText(libRow.title_ar)}</h2>
+            <div class="sdg-ssr-prose">${escHtmlText(libRow.description_ar || '')}</div>
+            <p class="sdg-ssr-back"><a href="/library">العودة إلى المكتبة الرقمية</a></p>
+          </article>`;
+      }
+    } else if (updateMatch) {
+      const upd = db.prepare('SELECT * FROM site_updates WHERE id = ? AND is_published = 1').get(Number(updateMatch[1])) as any;
+      if (upd) {
+        bodySections = `
+          <article class="sdg-ssr-panel">
+            ${upd.image_url ? `<img src="${escHtmlText(upd.image_url)}" alt="${escHtmlText(upd.title_ar)}" style="max-width:100%;border-radius:12px;margin-bottom:16px" />` : ''}
+            <h2>${escHtmlText(upd.title_ar)}</h2>
+            <div class="sdg-ssr-prose">${escHtmlText(upd.summary_ar || '')}</div>
+            <p class="sdg-ssr-back"><a href="${escHtmlText(upd.target_url || '/news-and-events')}">الانتقال للتفاصيل الكاملة</a></p>
+          </article>`;
+      }
     } else if (cleanPath === '/committees') {
       const rows = db.prepare('SELECT slug, name_ar, description_ar FROM committees WHERE is_active = 1 ORDER BY sort_order ASC').all() as any[];
       bodySections = `<section class="sdg-ssr-section"><h2>اللجان وفرق العمل المتخصصة</h2><div class="sdg-ssr-grid">${rows
@@ -383,13 +468,13 @@ export function buildSsrFallbackHtml(
         .map((e) => renderCard(e.title_ar, `${e.event_date || ''}${e.location ? ` — ${e.location}` : ''}`, `/events/${e.id}`, 'فعالية'))
         .join('')}</div></section>`;
     } else if (cleanPath === '/leadership' || cleanPath === '/org-structure' || cleanPath === '/deputies' || cleanPath === '/assistants') {
-      const rows = db.prepare('SELECT name_ar, role_ar, governorate FROM leadership WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 12').all() as any[];
+      const rows = db.prepare('SELECT id, name_ar, role_ar, governorate FROM leadership WHERE is_active = 1 ORDER BY sort_order ASC LIMIT 12').all() as any[];
       const comRows = db.prepare('SELECT slug, name_ar, head_name FROM committees WHERE is_active = 1 ORDER BY sort_order ASC').all() as any[];
       bodySections = `
         <section class="sdg-ssr-section">
           <h2>القيادة العليا والهيكل الإداري</h2>
           <div class="sdg-ssr-grid">${rows
-            .map((l) => renderCard(l.name_ar, `${l.role_ar}${l.governorate ? ` (${l.governorate})` : ''}`, undefined, 'القيادة'))
+            .map((l) => renderCard(l.name_ar, `${l.role_ar}${l.governorate ? ` (${l.governorate})` : ''}`, `/leadership/${l.id}`, 'القيادة'))
             .join('')}</div>
         </section>
         <section class="sdg-ssr-section">
@@ -406,19 +491,19 @@ export function buildSsrFallbackHtml(
         .map((t) => renderCard(t.title_ar, t.summary_ar || t.description_ar || '', `/courses/${t.id}`, 'برنامج تدريبي'))
         .join('')}</div></section>`;
     } else if (cleanPath === '/projects') {
-      const rows = db.prepare('SELECT title_ar, description_ar FROM projects ORDER BY created_at DESC LIMIT 12').all() as any[];
+      const rows = db.prepare('SELECT id, title_ar, description_ar FROM projects ORDER BY created_at DESC LIMIT 12').all() as any[];
       bodySections = `<section class="sdg-ssr-section"><h2>المشروعات التنموية والرقمية</h2><div class="sdg-ssr-grid">${rows
-        .map((p) => renderCard(p.title_ar, p.description_ar || '', undefined, 'مشروع'))
+        .map((p) => renderCard(p.title_ar, p.description_ar || '', `/projects/${p.id}`, 'مشروع'))
         .join('')}</div></section>`;
     } else if (cleanPath === '/partners') {
-      const rows = db.prepare('SELECT name_ar, description_ar FROM partners WHERE is_visible = 1 ORDER BY marquee_order ASC').all() as any[];
+      const rows = db.prepare('SELECT id, name_ar, description_ar FROM partners WHERE is_visible = 1 ORDER BY marquee_order ASC').all() as any[];
       bodySections = `<section class="sdg-ssr-section"><h2>المظلة الرسمية والشركاء</h2><div class="sdg-ssr-grid">${rows
-        .map((p) => renderCard(p.name_ar, p.description_ar || '', undefined, 'شريك استراتيجي'))
+        .map((p) => renderCard(p.name_ar, p.description_ar || '', `/partners/${p.id}`, 'شريك استراتيجي'))
         .join('')}</div></section>`;
     } else if (cleanPath === '/library') {
-      const rows = db.prepare('SELECT title_ar, description_ar FROM digital_library WHERE is_published = 1 ORDER BY created_at DESC').all() as any[];
+      const rows = db.prepare('SELECT id, title_ar, description_ar FROM digital_library WHERE is_published = 1 ORDER BY created_at DESC').all() as any[];
       bodySections = `<section class="sdg-ssr-section"><h2>الأدلة والمواد التوعوية</h2><div class="sdg-ssr-grid">${rows
-        .map((d) => renderCard(d.title_ar, d.description_ar || '', undefined, 'المكتبة الرقمية'))
+        .map((d) => renderCard(d.title_ar, d.description_ar || '', `/library/${d.id}`, 'المكتبة الرقمية'))
         .join('')}</div></section>`;
     } else if (cleanPath === '/about') {
       bodySections = `

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
+import { applyItemSeoMeta } from '../components/LiveUpdatesWidget';
 import { OFFICIAL_SITE_ORIGIN, trackPageView } from '../lib/analytics';
 import type { Committee, CommitteeMember, EventItem, LeadershipItem, NewsItem } from '../types';
 
@@ -77,8 +78,8 @@ function parseJsonArray(raw?: string): string[] {
 // ============================================================================
 // 1. ORGANIZATIONAL HIERARCHY & LEADERSHIP PAGE (/org-structure & /leadership)
 // ============================================================================
-export const OrgStructurePage: React.FC = () => {
-  const { t, lang, navigate, liveVersion } = useApp();
+export const OrgStructurePage: React.FC<{ leaderId?: number }> = ({ leaderId }) => {
+  const { t, lang, navigate, settings, liveVersion } = useApp();
   const [orgData, setOrgData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -89,6 +90,32 @@ export const OrgStructurePage: React.FC = () => {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [liveVersion]);
+
+  useEffect(() => {
+    if (!leaderId || !orgData) return;
+    const execData = orgData.initiativeLeadership || {};
+    const boardList: LeadershipItem[] = Array.isArray(execData.board) ? execData.board : [];
+    const boardMatch = boardList.find((p) => p.id === leaderId);
+    const execPool: any[] = [
+      ...(Array.isArray(execData.president) ? execData.president : []),
+      ...(Array.isArray(execData.vice_presidents) ? execData.vice_presidents : []),
+      ...(Array.isArray(execData.assistants) ? execData.assistants : [])
+    ];
+    const execMatch = execPool.find((p) => p.id === leaderId);
+    const name = boardMatch ? boardMatch.name_ar : execMatch?.full_name || '';
+    const role = boardMatch ? boardMatch.role_ar : execMatch?.position_title || '';
+    const avatar = boardMatch?.avatar_url || execMatch?.avatar_url || '';
+    if (!name) return;
+    const siteTitle = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
+    applyItemSeoMeta({
+      title: `${name} | ${siteTitle}`,
+      description: role || name,
+      path: `/leadership/${leaderId}`,
+      image: avatar || settings.og_image_url || settings.logo_url || '',
+      type: 'article',
+      siteUrl: settings.site_url
+    });
+  }, [leaderId, orgData, settings.site_name_ar, settings.site_url, settings.og_image_url, settings.logo_url]);
 
   const ArrowIcon = lang === 'ar' ? ArrowLeft : ArrowRight;
   const exec = orgData?.initiativeLeadership || { president: [], vice_presidents: [], assistants: [], board: [] };
@@ -289,7 +316,9 @@ export const OrgStructurePage: React.FC = () => {
   );
 };
 
-export const LeadershipPage: React.FC = () => <OrgStructurePage />;
+export const LeadershipPage: React.FC<{ leaderId?: number }> = ({ leaderId }) => (
+  <OrgStructurePage leaderId={leaderId} />
+);
 
 // ============================================================================
 // 2. COMMITTEES & TEAMS DIRECTORY & DETAIL (/committees & /committees/:slug)

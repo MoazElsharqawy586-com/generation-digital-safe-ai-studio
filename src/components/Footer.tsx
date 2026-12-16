@@ -12,7 +12,7 @@ export const Footer: React.FC = () => {
   const umbrellaLogo = settings.umbrella_logo_url || '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg';
   const ministryLogo = settings.ministry_logo_url || '/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg';
   const ministryWebsite = normalizeExternalUrl(settings.ministry_website_url) || 'https://www.moss.gov.eg';
-  const umbrellaWebsite = normalizeExternalUrl(settings.umbrella_website_url);
+  const umbrellaWebsite = normalizeExternalUrl(settings.umbrella_website_url) || 'https://hekayetwatan.net';
   const email = settings.email || 'generationdigitalsafe@gmail.com';
   const phone = settings.phone || '01277714301';
   const locationUrl = normalizeExternalUrl(settings.location_url ?? 'https://maps.app.goo.gl/7YnZ5SLon7hEydpo8');
@@ -30,13 +30,15 @@ export const Footer: React.FC = () => {
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5 shrink-0">
                 <SafeImage src={logoUrl} alt="مبادرة جيل رقمي آمن" className="w-12 h-12 rounded-xl object-contain bg-white p-1 border border-slate-700" />
-                {umbrellaWebsite ? (
-                  <a href={umbrellaWebsite} target="_blank" rel="noopener noreferrer" title="الموقع الرسمي لاتحاد حكاية وطن" className="hover:opacity-90 transition-opacity">
-                    <SafeImage src={umbrellaLogo} alt="اتحاد حكاية وطن" className="w-10 h-10 rounded-xl object-contain bg-white p-1 border border-slate-700 hover:border-cyan-400" />
-                  </a>
-                ) : (
-                  <SafeImage src={umbrellaLogo} alt="اتحاد حكاية وطن" className="w-10 h-10 rounded-xl object-contain bg-white p-1 border border-slate-700" />
-                )}
+                <a
+                  href={umbrellaWebsite}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={t('الموقع الرسمي لاتحاد حكاية وطن', 'Hikayat Watan Official Website')}
+                  className="hover:opacity-90 transition-opacity"
+                >
+                  <SafeImage src={umbrellaLogo} alt="اتحاد حكاية وطن" className="w-10 h-10 rounded-xl object-contain bg-white p-1 border border-slate-700 hover:border-cyan-400" />
+                </a>
                 <a
                   href={ministryWebsite}
                   target="_blank"
@@ -63,6 +65,15 @@ export const Footer: React.FC = () => {
               )}
             </p>
             <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={umbrellaWebsite}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-cyan-300 border border-cyan-500/40 bg-cyan-950/30 hover:border-cyan-300 hover:text-white rounded-lg transition-colors"
+              >
+                <span>{t('موقع اتحاد حكاية وطن', 'Hikayat Watan Official Site')}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
               <a
                 href={ministryWebsite}
                 target="_blank"
@@ -142,6 +153,7 @@ export const Footer: React.FC = () => {
                 ['/courses', t('أكاديمية التدريب والدورات', 'Training Academy')],
                 ['/trainings', t('البرامج التدريبية المتخصصة', 'Training Programs')],
                 ['/join', t('نموذج الانضمام والتطوع', 'Membership & Volunteering')],
+                ['/trainers/join', t('انضم إلى فريق المدربين المعتمدين', 'Certified Trainers Registration')],
                 ['/verify', t('التحقق من الكارنيه والشهادات', 'Verify Card & Certificate')],
                 ['/verify-certificate', t('التحقق من الشهادات التدريبية', 'Verify Training Certificate')],
                 ['/library', t('المكتبة الرقمية والأدلة', 'Digital Library')]

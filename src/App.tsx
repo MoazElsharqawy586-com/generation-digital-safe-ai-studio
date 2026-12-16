@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { FirebaseVaultProvider } from './context/FirebaseVaultContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { FloatingSocialStack } from './components/FloatingSocialStack';
@@ -9,8 +10,9 @@ import { HomePage } from './pages/HomePage';
 import { AboutPage, GoalsPage } from './pages/AboutGoalsPages';
 import { CommitteesPage, LeadershipPage, OrgStructurePage } from './pages/LeadershipCommitteesPages';
 import { EventsPage, ProjectsPage, TrainingsPage } from './pages/ProgramsPages';
-import { GalleryPage, LibraryPage, NewsAndEventsPage, NewsPage } from './pages/MediaPages';
+import { GalleryPage, LibraryPage, NewsAndEventsPage, NewsPage, UpdateDetailPage } from './pages/MediaPages';
 import { ContactPage, JoinPage, PartnersPage } from './pages/JoinPartnersContactPages';
+import { TrainerJoinPage } from './pages/TrainerJoinPage';
 import { LoginPage, MemberPortalPage, VerifyPage } from './pages/VerifyMemberLoginPages';
 import { AdminDashboard } from './pages/AdminDashboard';
 import {
@@ -121,12 +123,14 @@ const RouterView: React.FC = () => {
   else if (path === '/about') content = <AboutPage />;
   else if (path === '/goals') content = <GoalsPage />;
   else if (path === '/leadership' || path === '/deputies' || path === '/assistants') content = <LeadershipPage />;
+  else if (/^\/leadership\/\d+$/.test(path)) content = <LeadershipPage leaderId={Number(path.replace('/leadership/', ''))} />;
   else if (path === '/org-structure') content = <OrgStructurePage />;
   else if (path === '/committees') content = <CommitteesPage />;
   else if (path.startsWith('/committees/')) content = <CommitteesPage slug={decodeURIComponent(path.replace('/committees/', ''))} />;
   else if (path === '/events') content = <EventsPage />;
   else if (/^\/events\/\d+$/.test(path)) content = <EventsPage eventId={Number(path.replace('/events/', ''))} />;
   else if (path === '/trainings') content = <TrainingsPage />;
+  else if (/^\/trainings\/\d+$/.test(path)) content = <PublicCourseDetailPage courseId={Number(path.replace('/trainings/', ''))} />;
   else if (path === '/courses' || path === '/training') content = <PublicTrainingCatalogPage />;
   else if (/^\/courses\/\d+\/(register|apply)$/.test(path)) {
     const id = Number(path.split('/')[2]);
@@ -139,10 +143,16 @@ const RouterView: React.FC = () => {
   else if (path === '/news-and-events') content = <NewsAndEventsPage />;
   else if (path.startsWith('/news/')) content = <NewsPage slug={decodeURIComponent(path.replace('/news/', ''))} />;
   else if (path === '/projects') content = <ProjectsPage />;
+  else if (/^\/projects\/\d+$/.test(path)) content = <ProjectsPage projectId={Number(path.replace('/projects/', ''))} />;
   else if (path === '/gallery') content = <GalleryPage />;
+  else if (/^\/gallery\/\d+$/.test(path)) content = <GalleryPage itemId={Number(path.replace('/gallery/', ''))} />;
   else if (path === '/join') content = <JoinPage />;
+  else if (path === '/trainers/join') content = <TrainerJoinPage />;
   else if (path === '/partners') content = <PartnersPage />;
+  else if (/^\/partners\/\d+$/.test(path)) content = <PartnersPage partnerId={Number(path.replace('/partners/', ''))} />;
   else if (path === '/library') content = <LibraryPage />;
+  else if (/^\/library\/\d+$/.test(path)) content = <LibraryPage itemId={Number(path.replace('/library/', ''))} />;
+  else if (/^\/updates\/\d+$/.test(path)) content = <UpdateDetailPage updateId={Number(path.replace('/updates/', ''))} />;
   else if (path === '/contact') content = <ContactPage />;
   else if (path === '/verify') content = <VerifyPage />;
   else if (path === '/member') content = <MemberPortalPage initialTab="card" />;
@@ -173,23 +183,25 @@ export default function App() {
 
   return (
     <AppProvider>
-      {mapsQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-      <RouterView />
+      <FirebaseVaultProvider>
+        {mapsQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
+        <RouterView />
+      </FirebaseVaultProvider>
     </AppProvider>
   );
 }

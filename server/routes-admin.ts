@@ -19,8 +19,14 @@ import {
 } from './auth.ts';
 import { syncPublicSeoFiles } from './seo.ts';
 import { broadcastLiveSync } from './liveSync.ts';
-import { publishSiteUpdate, removeSiteUpdateBySource, type SiteUpdateType } from './updates.ts';
+import { createAdminNotification, publishSiteUpdate, removeSiteUpdateBySource, type SiteUpdateType } from './updates.ts';
 import { dispatchUpdateToWhatsappSubscribers, getWhatsappCloudStatus } from './whatsapp.ts';
+import {
+  getSyncStatus,
+  mergeSiteContentSections,
+  pullExternalPublicContent,
+  readAllSiteContentSnapshot
+} from './externalSync.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -1555,7 +1561,7 @@ router.post('/news', requirePermission('news'), (req: AuthedRequest, res: Respon
     titleEn: createdNews.title_en || '',
     summaryAr: createdNews.excerpt_ar || createdNews.content_ar || '',
     summaryEn: createdNews.excerpt_en || '',
-    imageUrl: createdNews.cover_image || '',
+    imageUrl: createdNews.share_image_url || createdNews.cover_image || '',
     targetUrl: `/news/${encodeURIComponent(createdNews.slug)}`,
     isPublished: createdNews.status === 'published',
     publishedAt: createdNews.published_at || new Date().toISOString()
@@ -1615,7 +1621,7 @@ router.patch('/news/:id', requirePermission('news'), (req: AuthedRequest, res: R
     titleEn: updatedNews.title_en || '',
     summaryAr: updatedNews.excerpt_ar || updatedNews.content_ar || '',
     summaryEn: updatedNews.excerpt_en || '',
-    imageUrl: updatedNews.cover_image || '',
+    imageUrl: updatedNews.share_image_url || updatedNews.cover_image || '',
     targetUrl: `/news/${encodeURIComponent(updatedNews.slug)}`,
     isPublished: updatedNews.status === 'published',
     publishedAt: updatedNews.published_at || new Date().toISOString()
@@ -1685,7 +1691,7 @@ router.post('/events', requirePermission('events'), (req: AuthedRequest, res: Re
     titleEn: createdEvent.title_en || '',
     summaryAr: createdEvent.description_ar || '',
     summaryEn: createdEvent.description_en || '',
-    imageUrl: createdEvent.cover_image || '',
+    imageUrl: createdEvent.share_image_url || createdEvent.cover_image || '',
     targetUrl: `/events/${createdEvent.id}`,
     isPublished: createdEvent.status !== 'cancelled'
   });
@@ -1744,7 +1750,7 @@ router.patch('/events/:id', requirePermission('events'), (req: AuthedRequest, re
     titleEn: updatedEvent.title_en || '',
     summaryAr: updatedEvent.description_ar || '',
     summaryEn: updatedEvent.description_en || '',
-    imageUrl: updatedEvent.cover_image || '',
+    imageUrl: updatedEvent.share_image_url || updatedEvent.cover_image || '',
     targetUrl: `/events/${id}`,
     isPublished: updatedEvent.status !== 'cancelled'
   });
@@ -2005,8 +2011,8 @@ router.post('/projects', requirePermission('projects'), (req: AuthedRequest, res
     titleEn: createdProject.title_en || '',
     summaryAr: createdProject.results_ar || createdProject.description_ar || '',
     summaryEn: createdProject.description_en || '',
-    imageUrl: createdProject.cover_image || '',
-    targetUrl: '/projects',
+    imageUrl: createdProject.share_image_url || createdProject.cover_image || '',
+    targetUrl: `/projects/${createdProject.id}`,
     isPublished: true
   });
   syncPublicSeoFiles();
@@ -2063,8 +2069,8 @@ router.patch('/projects/:id', requirePermission('projects'), (req: AuthedRequest
     titleEn: updatedProject.title_en || '',
     summaryAr: updatedProject.results_ar || updatedProject.description_ar || '',
     summaryEn: updatedProject.description_en || '',
-    imageUrl: updatedProject.cover_image || '',
-    targetUrl: '/projects',
+    imageUrl: updatedProject.share_image_url || updatedProject.cover_image || '',
+    targetUrl: `/projects/${id}`,
     isPublished: true
   });
   syncPublicSeoFiles();
@@ -2133,7 +2139,7 @@ router.post('/partners', requirePermission('partners'), (req: AuthedRequest, res
     summaryAr: createdPartner.description_ar || `انضمام ${createdPartner.name_ar} إلى منظومة شركاء النجاح بمبادرة جيل رقمي آمن.`,
     summaryEn: createdPartner.description_en || '',
     imageUrl: createdPartner.logo_url || '',
-    targetUrl: '/partners',
+    targetUrl: `/partners/${createdPartner.id}`,
     isPublished: Number(createdPartner.is_visible ?? 1) === 1
   });
   syncPublicSeoFiles();
@@ -2187,7 +2193,7 @@ router.patch('/partners/:id', requirePermission('partners'), (req: AuthedRequest
     summaryAr: updatedPartner.description_ar || `شراكة مؤسسية مع ${updatedPartner.name_ar}`,
     summaryEn: updatedPartner.description_en || '',
     imageUrl: updatedPartner.logo_url || '',
-    targetUrl: '/partners',
+    targetUrl: `/partners/${id}`,
     isPublished: Number(updatedPartner.is_visible ?? 1) === 1
   });
   syncPublicSeoFiles();
@@ -3287,7 +3293,7 @@ router.post('/library', requirePermission('library'), (req: AuthedRequest, res: 
     summaryAr: createdLib.description_ar || '',
     summaryEn: createdLib.description_en || '',
     imageUrl: createdLib.cover_image || '',
-    targetUrl: '/library',
+    targetUrl: `/library/${createdLib.id}`,
     isPublished: Number(createdLib.is_published ?? 1) === 1
   });
   syncPublicSeoFiles();
@@ -3329,7 +3335,7 @@ router.patch('/library/:id', requirePermission('library'), (req: AuthedRequest, 
     summaryAr: updatedLib.description_ar || '',
     summaryEn: updatedLib.description_en || '',
     imageUrl: updatedLib.cover_image || '',
-    targetUrl: '/library',
+    targetUrl: `/library/${id}`,
     isPublished: Number(updatedLib.is_published ?? 1) === 1
   });
   syncPublicSeoFiles();
@@ -3980,6 +3986,389 @@ router.post('/workspace-snapshot/import', requirePermission('settings'), (req: A
   });
   syncPublicSeoFiles();
   res.json({ success: true, importedTables, restoredFiles });
+});
+
+// ==================== EXTERNAL LIVE SYNC & FIRESTORE CLOUD VAULT RECOVERY ====================
+router.get('/sync/external-status', requireAnyPermission(['dashboard', 'settings']), (_req: AuthedRequest, res: Response) => {
+  res.json(getSyncStatus());
+});
+
+router.post('/sync/pull-external-public', requireAnyPermission(['dashboard', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const mergeUpdates = req.body?.mergeUpdates !== false;
+  const summary = await pullExternalPublicContent(mergeUpdates);
+  const status = getSyncStatus();
+  if (!summary.ok) {
+    res.status(502).json({
+      ...summary,
+      status,
+      message: summary.error || 'تعذر الاتصال بالموقع الخارجي حاليًا'
+    });
+    return;
+  }
+  if (summary.added > 0 || summary.updated > 0) {
+    syncPublicSeoFiles();
+  }
+  res.json({
+    ...summary,
+    status,
+    message:
+      summary.added > 0 || summary.updated > 0
+        ? `تمت مزامنة الموقع الخارجي بنجاح (+${summary.added} جديد، ${summary.updated} محدث) ✓`
+        : 'المعاينة محدثة بالكامل ومتطابقة مع الموقع الخارجي ✓'
+  });
+});
+
+router.get('/recovery/snapshot', requireAnyPermission(['dashboard', 'settings']), (_req: AuthedRequest, res: Response) => {
+  const committees = db.prepare('SELECT * FROM committees ORDER BY sort_order ASC, id ASC LIMIT 500').all();
+  const members = db
+    .prepare(
+      `SELECT m.*, c.name_ar as committee_name
+       FROM members m
+       LEFT JOIN committees c ON c.id = m.committee_id
+       ORDER BY m.id ASC LIMIT 500`
+    )
+    .all();
+  const cards = db
+    .prepare(
+      `SELECT mc.*, m.member_number
+       FROM membership_cards mc
+       LEFT JOIN members m ON m.id = mc.member_id
+       ORDER BY mc.id ASC LIMIT 500`
+    )
+    .all();
+  const applications = db.prepare('SELECT * FROM membership_applications ORDER BY id DESC LIMIT 500').all();
+  const auditLogs = db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 500').all();
+  const siteContent = readAllSiteContentSnapshot();
+
+  res.json({
+    committees,
+    members,
+    cards,
+    applications,
+    auditLogs,
+    siteContent
+  });
+});
+
+router.post('/recovery/hydrate', requireAnyPermission(['dashboard', 'settings', 'applications', 'members']), (req: AuthedRequest, res: Response) => {
+  const body = req.body || {};
+  const mergeUpdates = Boolean(body.mergeUpdates);
+  const incomingCommittees: any[] = Array.isArray(body.committees) ? body.committees : [];
+  const incomingMembers: any[] = Array.isArray(body.members) ? body.members : [];
+  const incomingCards: any[] = Array.isArray(body.cards) ? body.cards : [];
+  const incomingApps: any[] = Array.isArray(body.applications) ? body.applications : [];
+  const incomingInbox: any[] = Array.isArray(body.inboxSubmissions) ? body.inboxSubmissions : [];
+  const incomingSiteContent: Record<string, unknown> =
+    body.siteContent && typeof body.siteContent === 'object' ? body.siteContent : {};
+
+  let restoredCommittees = 0;
+  let restoredMembers = 0;
+  let restoredCards = 0;
+  let restoredApps = 0;
+  let restoredContent = 0;
+  let updatedRecords = 0;
+  const newlyHydratedNotifs: Array<{ appNumber: string; fullName: string; committeeName?: string }> = [];
+
+  const runHydrate = db.transaction(() => {
+    // 1. Committees
+    for (const c of incomingCommittees) {
+      const slug = String(c?.slug || '').trim();
+      const nameAr = String(c?.nameAr ?? c?.name_ar ?? '').trim();
+      if (!slug || !nameAr) continue;
+      const existing = db.prepare('SELECT id FROM committees WHERE slug = ? LIMIT 1').get(slug);
+      if (!existing) {
+        db.prepare(
+          `INSERT INTO committees (slug, name_ar, name_en, sort_order, is_active)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(
+          slug,
+          nameAr,
+          String(c.nameEn ?? c.name_en ?? ''),
+          Number(c.sortOrder ?? c.sort_order ?? 0),
+          c.isActive === false || c.is_active === 0 ? 0 : 1
+        );
+        restoredCommittees++;
+      }
+    }
+
+    // 2. Members (never overwrite founding members 000001-000004)
+    for (const m of incomingMembers) {
+      const memberNumber = String(m?.memberNumber ?? m?.member_number ?? '').trim();
+      const fullName = String(m?.fullName ?? m?.full_name ?? '').trim();
+      if (!memberNumber || !fullName) continue;
+      const existing = db.prepare('SELECT id FROM members WHERE upper(member_number) = upper(?) LIMIT 1').get(memberNumber) as
+        | { id: number }
+        | undefined;
+      let committeeId: number | null = Number(m.committeeId ?? m.committee_id) || null;
+      if (committeeId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(committeeId)) {
+        committeeId = null;
+      }
+      if (!committeeId && (m.committeeName || m.committee_name)) {
+        const comRow = db
+          .prepare('SELECT id FROM committees WHERE name_ar = ? LIMIT 1')
+          .get(String(m.committeeName ?? m.committee_name).trim()) as { id: number } | undefined;
+        if (comRow) committeeId = comRow.id;
+      }
+
+      if (!existing) {
+        db.prepare(
+          `INSERT INTO members (
+            member_number, full_name, full_name_en, avatar_url, governorate, area,
+            phone, whatsapp, email, national_id_number, qualification, university_school,
+            major, graduation_year, committee_id, position_title, status, joined_at, expires_at,
+            is_certified_trainer, training_specialization, trainer_request_status, trainer_review_notes,
+            approved_admin_role, archived_at, archived_by, archive_reason, age
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          memberNumber,
+          fullName,
+          String(m.fullNameEn ?? m.full_name_en ?? ''),
+          String(m.avatarUrl ?? m.avatar_url ?? ''),
+          String(m.governorate ?? ''),
+          String(m.area ?? ''),
+          String(m.phone ?? ''),
+          String(m.whatsapp ?? ''),
+          String(m.email ?? ''),
+          String(m.nationalIdNumber ?? m.national_id_number ?? ''),
+          String(m.qualification ?? ''),
+          String(m.universitySchool ?? m.university_school ?? ''),
+          String(m.major ?? ''),
+          String(m.graduationYear ?? m.graduation_year ?? ''),
+          committeeId,
+          String(m.positionTitle ?? m.position_title ?? 'عضو عامل'),
+          String(m.status ?? 'active'),
+          String(m.joinedAt ?? m.joined_at ?? new Date().toISOString().slice(0, 10)),
+          String(m.expiresAt ?? m.expires_at ?? ''),
+          m.wantsTrainingTeam || m.is_certified_trainer ? 1 : 0,
+          String(m.trainingSpecialization ?? m.training_specialization ?? ''),
+          String(m.trainerRequestStatus ?? m.trainer_request_status ?? 'none'),
+          String(m.trainerReviewNotes ?? m.trainer_review_notes ?? ''),
+          String(m.approvedAdminRole ?? m.approved_admin_role ?? ''),
+          String(m.archivedAt ?? m.archived_at ?? ''),
+          String(m.archivedBy ?? m.archived_by ?? ''),
+          String(m.archiveReason ?? m.archive_reason ?? ''),
+          String(m.age ?? '')
+        );
+        restoredMembers++;
+      } else if (mergeUpdates && !['000001', '000002', '000003', '000004'].includes(memberNumber)) {
+        db.prepare(
+          `UPDATE members
+           SET full_name = ?, full_name_en = ?, governorate = ?, area = ?,
+               phone = COALESCE(NULLIF(?, ''), phone), whatsapp = COALESCE(NULLIF(?, ''), whatsapp),
+               email = COALESCE(NULLIF(?, ''), email), committee_id = COALESCE(?, committee_id),
+               position_title = ?, status = ?, expires_at = ?
+           WHERE id = ?`
+        ).run(
+          fullName,
+          String(m.fullNameEn ?? m.full_name_en ?? ''),
+          String(m.governorate ?? ''),
+          String(m.area ?? ''),
+          String(m.phone ?? ''),
+          String(m.whatsapp ?? ''),
+          String(m.email ?? ''),
+          committeeId,
+          String(m.positionTitle ?? m.position_title ?? 'عضو عامل'),
+          String(m.status ?? 'active'),
+          String(m.expiresAt ?? m.expires_at ?? ''),
+          existing.id
+        );
+        updatedRecords++;
+      }
+    }
+
+    // 3. Cards
+    const defaultDesign = db.prepare('SELECT id FROM card_designs ORDER BY is_default DESC, id ASC LIMIT 1').get() as { id: number } | undefined;
+    for (const card of incomingCards) {
+      const cardNumber = String(card?.cardNumber ?? card?.card_number ?? '').trim();
+      const memberNumber = String(card?.memberNumber ?? card?.member_number ?? '').trim();
+      if (!cardNumber || !memberNumber) continue;
+      const memberRow = db.prepare('SELECT id FROM members WHERE upper(member_number) = upper(?) LIMIT 1').get(memberNumber) as
+        | { id: number }
+        | undefined;
+      if (!memberRow) continue;
+      const existingCard = db
+        .prepare('SELECT id FROM membership_cards WHERE upper(card_number) = upper(?) OR member_id = ? LIMIT 1')
+        .get(cardNumber, memberRow.id) as { id: number } | undefined;
+      let designId = Number(card.designId ?? card.design_id) || defaultDesign?.id || 1;
+      if (!db.prepare('SELECT id FROM card_designs WHERE id = ?').get(designId)) {
+        designId = defaultDesign?.id || 1;
+      }
+
+      if (!existingCard) {
+        db.prepare(
+          `INSERT INTO membership_cards (member_id, card_number, design_id, issue_date, expiry_date, status, qr_token, issued_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          memberRow.id,
+          cardNumber,
+          designId,
+          String(card.issueDate ?? card.issue_date ?? new Date().toISOString().slice(0, 10)),
+          String(card.expiryDate ?? card.expiry_date ?? ''),
+          String(card.status ?? 'active'),
+          String(card.qrToken ?? card.qr_token ?? crypto.randomBytes(12).toString('hex')),
+          String(card.issuedBy ?? card.issued_by ?? 'cloud_vault_sync')
+        );
+        restoredCards++;
+      } else if (mergeUpdates && !['000001', '000002', '000003', '000004'].includes(memberNumber)) {
+        db.prepare('UPDATE membership_cards SET status = ?, expiry_date = ? WHERE id = ?').run(
+          String(card.status ?? 'active'),
+          String(card.expiryDate ?? card.expiry_date ?? ''),
+          existingCard.id
+        );
+        updatedRecords++;
+      }
+    }
+
+    // 4. Applications & Real-Time Public Join Inbox
+    const allAppsToHydrate = [...incomingApps, ...incomingInbox];
+    for (const a of allAppsToHydrate) {
+      const appNumber = String(a?.applicationNumber ?? a?.application_number ?? '').trim();
+      const fullName = String(a?.fullName ?? a?.full_name ?? '').trim();
+      if (!appNumber || !fullName) continue;
+      const existingApp = db
+        .prepare('SELECT id, status FROM membership_applications WHERE upper(application_number) = upper(?) LIMIT 1')
+        .get(appNumber) as { id: number; status: string } | undefined;
+
+      let prefComId: number | null = Number(a.preferredCommitteeId ?? a.preferred_committee_id) || null;
+      if (prefComId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(prefComId)) {
+        prefComId = null;
+      }
+      if (!prefComId && (a.committeeName || a.committee_name)) {
+        const comRow = db
+          .prepare('SELECT id FROM committees WHERE name_ar = ? LIMIT 1')
+          .get(String(a.committeeName ?? a.committee_name).trim()) as { id: number } | undefined;
+        if (comRow) prefComId = comRow.id;
+      }
+      let assignComId: number | null = Number(a.assignedCommitteeId ?? a.assigned_committee_id) || null;
+      if (assignComId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(assignComId)) {
+        assignComId = null;
+      }
+
+      const rawStatus = String(a.status ?? 'new').trim() || 'new';
+      if (!existingApp) {
+        db.prepare(
+          `INSERT INTO membership_applications (
+            application_number, full_name, age, governorate, area, phone, whatsapp, email,
+            national_id_number, qualification, university_school, major, graduation_year,
+            preferred_committee_id, assigned_committee_id, experiences, skills, reason, availability,
+            self_intro, initiative_impression, learning_goals, can_commit,
+            prev_entity_experience, conflict_handling, unique_strength, inquiries,
+            is_certified_trainer, training_specialization, trainer_request_status, trainer_review_notes,
+            desired_admin_role, status, admin_notes, reviewed_by, reviewed_at,
+            is_archived, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          appNumber,
+          fullName,
+          String(a.age ?? ''),
+          String(a.governorate ?? ''),
+          String(a.area ?? ''),
+          String(a.phone ?? ''),
+          String(a.whatsapp ?? ''),
+          String(a.email ?? ''),
+          String(a.nationalIdNumber ?? a.national_id_number ?? ''),
+          String(a.qualification ?? ''),
+          String(a.universitySchool ?? a.university_school ?? ''),
+          String(a.major ?? ''),
+          String(a.graduationYear ?? a.graduation_year ?? ''),
+          prefComId,
+          assignComId,
+          String(a.experiences ?? ''),
+          String(a.skills ?? ''),
+          String(a.reason ?? ''),
+          String(a.availability ?? ''),
+          String(a.aboutYourself ?? a.self_intro ?? ''),
+          String(a.aboutInitiative ?? a.initiative_impression ?? ''),
+          String(a.learningGoals ?? a.learning_goals ?? ''),
+          String(a.commitmentLevel ?? a.can_commit ?? 'نعم'),
+          String(a.previousInitiatives ?? a.prev_entity_experience ?? ''),
+          String(a.conflictHandling ?? a.conflict_handling ?? ''),
+          String(a.distinctiveQualities ?? a.unique_strength ?? ''),
+          String(a.inquiriesNotes ?? a.inquiries ?? ''),
+          a.wantsTrainingTeam || a.is_certified_trainer ? 1 : 0,
+          String(a.trainingSpecialization ?? a.training_specialization ?? ''),
+          String(a.trainerRequestStatus ?? a.trainer_request_status ?? 'none'),
+          String(a.trainerReviewNotes ?? a.trainer_review_notes ?? ''),
+          String(a.requestedAdminRole ?? a.desired_admin_role ?? ''),
+          rawStatus,
+          String(a.adminNotes ?? a.admin_notes ?? ''),
+          String(a.reviewedBy ?? a.reviewed_by ?? ''),
+          String(a.reviewedAt ?? a.reviewed_at ?? ''),
+          a.isArchived || a.is_archived ? 1 : 0,
+          String(a.createdAtStr ?? a.created_at ?? new Date().toISOString().replace('T', ' ').slice(0, 19))
+        );
+        restoredApps++;
+        if (rawStatus === 'new' || rawStatus === 'pending') {
+          newlyHydratedNotifs.push({
+            appNumber,
+            fullName,
+            committeeName: String(a.committeeName ?? a.committee_name ?? '')
+          });
+        }
+      } else if (mergeUpdates && a.status && existingApp.status !== rawStatus) {
+        db.prepare(
+          `UPDATE membership_applications
+           SET status = ?, assigned_committee_id = COALESCE(?, assigned_committee_id),
+               admin_notes = COALESCE(NULLIF(?, ''), admin_notes),
+               reviewed_by = COALESCE(NULLIF(?, ''), reviewed_by),
+               reviewed_at = COALESCE(NULLIF(?, ''), reviewed_at),
+               is_archived = ?
+           WHERE id = ?`
+        ).run(
+          rawStatus,
+          assignComId,
+          String(a.adminNotes ?? a.admin_notes ?? ''),
+          String(a.reviewedBy ?? a.reviewed_by ?? ''),
+          String(a.reviewedAt ?? a.reviewed_at ?? ''),
+          a.isArchived || a.is_archived ? 1 : 0,
+          existingApp.id
+        );
+        updatedRecords++;
+      }
+    }
+
+    // 5. CMS Site Content Sections
+    if (Object.keys(incomingSiteContent).length > 0) {
+      const merged = mergeSiteContentSections(incomingSiteContent, mergeUpdates);
+      restoredContent += merged.added;
+      updatedRecords += merged.updated;
+    }
+  });
+
+  runHydrate();
+
+  for (const item of newlyHydratedNotifs) {
+    createAdminNotification({
+      targetRole: 'membership_manager',
+      titleAr: 'طلب انضمام جديد تمت مزامنته من الموقع الخارجي',
+      messageAr: `تقدم ${item.fullName} بطلب انضمام رقم ${item.appNumber}${item.committeeName ? ` — ${item.committeeName}` : ''}`,
+      refType: 'application',
+      refId: item.appNumber,
+      linkTab: 'applications',
+      linkUrl: '/admin?tab=applications',
+      dedupKey: `application:${item.appNumber}`
+    });
+  }
+
+  const totalChanged = restoredCommittees + restoredMembers + restoredCards + restoredApps + restoredContent + updatedRecords;
+  if (totalChanged > 0) {
+    syncPublicSeoFiles();
+    broadcastLiveSync('all');
+  }
+
+  res.json({
+    ok: true,
+    restoredCommittees,
+    restoredMembers,
+    restoredCards,
+    restoredApps,
+    restoredContent,
+    updatedRecords,
+    message:
+      totalChanged > 0
+        ? `تمت المزامنة السحابية بنجاح (+${restoredApps} طلبات، +${restoredMembers} أعضاء، +${restoredContent} محتوى) ✓`
+        : 'البيانات محدثة ومتطابقة بالكامل مع السحابة ✓'
+  });
 });
 
 export default router;

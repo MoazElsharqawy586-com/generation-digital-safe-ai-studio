@@ -5,26 +5,29 @@ import { ElectronicCardView } from '../components/ElectronicCardView';
 import { CertificateView } from '../components/CertificateView';
 import { MyAcademyTab } from '../components/MyAcademyTab';
 import { apiFetch } from '../lib/authFetch';
+import { authFetch, signInWithGoogle } from '../lib/firebase';
 import { normalizeArabicDigits, parseEgyptianNationalId, type ParsedEgyptianNationalId } from '../lib/egyptianNationalId';
 import { trackEvent } from '../lib/analytics';
 
 export const VerifyPage: React.FC = () => {
   const { t, navigate } = useApp();
-  const [mode, setMode] = useState<'card' | 'cert' | 'nid'>('card');
+  const [mode, setMode] = useState<'card' | 'cert' | 'nid' | 'trainer'>('card');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [cardRes, setCardRes] = useState<any>(null);
   const [certRes, setCertRes] = useState<any>(null);
+  const [trainerRes, setTrainerRes] = useState<any>(null);
   const [nidCivil, setNidCivil] = useState<ParsedEgyptianNationalId | null>(null);
 
-  const runVerify = async (type: 'card' | 'cert' | 'nid', code: string) => {
+  const runVerify = async (type: 'card' | 'cert' | 'nid' | 'trainer', code: string) => {
     const normalized = normalizeArabicDigits(code).trim();
     if (!normalized) return;
     setLoading(true);
     setError('');
     setCardRes(null);
     setCertRes(null);
+    setTrainerRes(null);
     setNidCivil(null);
 
     if (type === 'nid') {
@@ -54,11 +57,17 @@ export const VerifyPage: React.FC = () => {
     }
 
     try {
-      const url = type === 'card' ? `/api/public/verify/card/${encodeURIComponent(normalized)}` : `/api/public/verify/certificate/${encodeURIComponent(normalized)}`;
+      const url =
+        type === 'card'
+          ? `/api/public/verify/card/${encodeURIComponent(normalized)}`
+          : type === 'trainer'
+            ? `/api/public/trainers/verify/${encodeURIComponent(normalized)}`
+            : `/api/public/verify/certificate/${encodeURIComponent(normalized)}`;
       const res = await fetch(url);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'غير موجود');
       if (type === 'card') setCardRes(data);
+      else if (type === 'trainer') setTrainerRes(data);
       else setCertRes(data);
       trackEvent('verify_lookup', { mode: type, found: true });
     } catch (e: any) {
@@ -74,7 +83,12 @@ export const VerifyPage: React.FC = () => {
     const nid = params.get('nid');
     const card = params.get('card') || params.get('token') || params.get('member');
     const cert = params.get('cert');
-    if (nid) {
+    const trainer = params.get('trainer');
+    if (trainer) {
+      setMode('trainer');
+      setQuery(trainer);
+      runVerify('trainer', trainer);
+    } else if (nid) {
       setMode('nid');
       setQuery(nid);
       runVerify('nid', nid);
@@ -146,6 +160,20 @@ export const VerifyPage: React.FC = () => {
               <Award className="w-4 h-4" />
               <span>{t('التحقق من الشهادة الإلكترونية', 'Verify Certificate')}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('trainer');
+                setError('');
+                setNidCivil(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border ${
+                mode === 'trainer' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
+              }`}
+            >
+              <GraduationCap className="w-4 h-4" />
+              <span>{t('التحقق من بطاقة مدرب معتمد', 'Verify Certified Trainer')}</span>
+            </button>
           </div>
 
           <form
@@ -166,7 +194,9 @@ export const VerifyPage: React.FC = () => {
                   ? t('أدخل الرقم القومي المصري المكون من 14 رقمًا لفحصه والتحقق من العضوية', 'Enter 14-digit Egyptian National ID')
                   : mode === 'card'
                     ? t('أدخل رقم العضوية (000001) أو رقم الكارنيه (CARD-...) أو الرقم القومي (14 رقمًا)', 'Enter Member No. (000001), Card No., or National ID')
-                    : t('أدخل رقم الشهادة (CERT-...)', 'Enter Certificate Number')
+                    : mode === 'trainer'
+                      ? t('أدخل رقم المدرب المعتمد (TRN-2026-...) أو رقم البطاقة (TRN-CARD-...)', 'Enter Certified Trainer No. (TRN-2026-...) or Card No.')
+                      : t('أدخل رقم الشهادة (CERT-...)', 'Enter Certificate Number')
               }
               className="flex-1 px-4 py-3 text-sm border border-slate-300 rounded-xl font-mono-num"
             />
@@ -320,6 +350,65 @@ export const VerifyPage: React.FC = () => {
               </span>
             </div>
             <CertificateView cert={certRes.certificate} qrDataUrl={certRes.qrDataUrl} compactActions={!certRes.valid} />
+          </div>
+        )}
+
+        {trainerRes && trainerRes.trainer && (
+          <div className="space-y-5">
+            <div
+              className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm font-semibold ${
+                trainerRes.valid ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                {trainerRes.valid ? <ShieldCheck className="w-5 h-5 shrink-0" /> : <ShieldAlert className="w-5 h-5 shrink-0" />}
+                <p>
+                  {trainerRes.valid
+                    ? t(`مدرب معتمد ساري الصلاحية — ${trainerRes.trainer.full_name}`, `Verified Certified Trainer — ${trainerRes.trainer.full_name}`)
+                    : t(`اعتماد المدرب غير نشط حاليًا — ${trainerRes.trainer.full_name}`, `Trainer accreditation inactive — ${trainerRes.trainer.full_name}`)}
+                </p>
+              </div>
+              <span className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 ${trainerRes.valid ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                {trainerRes.statusLabel}
+              </span>
+            </div>
+
+            <div className="bg-[#0a192f] text-white rounded-2xl p-6 sm:p-8 border border-slate-800 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+              <div className="space-y-3 flex-1">
+                <div className="inline-flex items-center gap-2 text-cyan-400 text-xs font-bold">
+                  <GraduationCap className="w-4 h-4" />
+                  <span>{t('البطاقة الإلكترونية للمدرب المعتمد', 'Certified Trainer Electronic Card')}</span>
+                </div>
+                <h2 className="text-2xl font-bold font-display">{trainerRes.trainer.full_name}</h2>
+                <p className="text-sm text-sky-200 font-semibold">{trainerRes.trainer.main_specialization}</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 text-xs">
+                  <div>
+                    <p className="text-slate-400">{t('رقم المدرب', 'Trainer No.')}</p>
+                    <p className="font-mono-num font-bold text-cyan-300 mt-0.5">{trainerRes.trainer.trainer_number}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">{t('رقم البطاقة', 'Card No.')}</p>
+                    <p className="font-mono-num font-bold mt-0.5">{trainerRes.trainer.card_number}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">{t('المحافظة', 'Governorate')}</p>
+                    <p className="font-semibold mt-0.5">{trainerRes.trainer.governorate}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">{t('سنوات الخبرة', 'Experience')}</p>
+                    <p className="font-mono-num font-semibold mt-0.5">{trainerRes.trainer.years_of_experience} {t('سنوات', 'yrs')}</p>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-300 border-t border-white/10 pt-3">
+                  {t('جهة الاعتماد:', 'Accrediting Body:')} {trainerRes.trainer.accrediting_body}
+                </p>
+              </div>
+              {trainerRes.qrDataUrl && (
+                <div className="bg-white p-2.5 rounded-xl shrink-0">
+                  <img src={trainerRes.qrDataUrl} alt="Trainer QR Verification" className="w-28 h-28" />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -583,6 +672,31 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      await signInWithGoogle();
+      const res = await authFetch('/api/auth/firebase-sync', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || t('فشل تسجيل الدخول بحساب Google', 'Google sign-in failed'));
+      applyAuthSession(data.user || null, data.token || null);
+      if (data.user?.adminRole) {
+        navigate('/admin');
+      } else {
+        navigate('/member');
+      }
+    } catch (e: any) {
+      if (e?.code === 'auth/popup-closed-by-user') {
+        setError(t('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.', 'Sign-in popup was closed before completing.'));
+      } else {
+        setError(e?.message || t('تعذر تسجيل الدخول عبر Google', 'Could not sign in with Google'));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="bg-slate-50 min-h-[80vh] flex items-center justify-center px-4 py-12">
       <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
@@ -656,8 +770,44 @@ export const LoginPage: React.FC = () => {
         </form>
 
         {mode !== 'bootstrap' && (
-          <div className="pt-3 border-t border-slate-100 text-center space-y-1.5">
-            <p className="text-xs text-slate-500">{t('عضو جديد وتريد الانضمام للمبادرة؟', 'New applicant looking to join?')}</p>
+          <div className="space-y-4">
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="shrink-0 mx-3 text-[11px] font-semibold text-slate-400">
+                {t('أو', 'OR')}
+              </span>
+              <div className="flex-grow border-t border-slate-200" />
+            </div>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleGoogleSignIn}
+              className="w-full py-2.5 px-4 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                />
+              </svg>
+              <span>{t('تسجيل الدخول بحساب Google', 'Continue with Google')}</span>
+            </button>
+
+            <div className="pt-2 border-t border-slate-100 text-center space-y-1.5">
+              <p className="text-xs text-slate-500">{t('عضو جديد وتريد الانضمام للمبادرة؟', 'New applicant looking to join?')}</p>
             <button
               type="button"
               onClick={() => navigate('/join')}
@@ -665,6 +815,7 @@ export const LoginPage: React.FC = () => {
             >
               {t('قدّم طلب الانضمام وأنشئ كلمة المرور الآن', 'Submit membership application & create password')}
             </button>
+            </div>
           </div>
         )}
       </div>

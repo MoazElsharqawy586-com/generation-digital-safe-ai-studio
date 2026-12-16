@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { BrandLogo, Committee, JoinQuestion, PartnerItem, SiteStats, UserSession } from '../types';
 import { apiFetch, setStoredAuthToken } from '../lib/authFetch';
+import { logOut } from '../lib/firebase';
 import { OFFICIAL_SITE_ORIGIN, trackPageView } from '../lib/analytics';
 
 export type Lang = 'ar' | 'en';
@@ -256,6 +257,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         descAr: 'قدّم طلب الانضمام والتطوع في مبادرة جيل رقمي آمن واحصل على رقم العضوية والكارنيه الإلكتروني.',
         descEn: 'Apply for membership and volunteering at Safe Digital Generation.'
       },
+      '/trainers/join': {
+        titleAr: 'انضم إلى فريق المدربين المعتمدين | جيل رقمي آمن',
+        titleEn: 'Join Certified Trainers Team | Safe Digital Generation',
+        descAr:
+          'استمارة التقديم والاعتماد الرسمية للانضمام إلى فريق المدربين المعتمدين في مبادرة جيل رقمي آمن في تخصصات التكنولوجيا والذكاء الاصطناعي والأمن السيبراني.',
+        descEn:
+          'Official application and accreditation form for the Certified Trainers Team at Safe Digital Generation.'
+      },
       '/partners': {
         titleAr: 'شركاؤنا والمظلة الرسمية | جيل رقمي آمن',
         titleEn: 'Partners | Safe Digital Generation',
@@ -313,7 +322,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const match = routeMeta[cleanPath];
     const resolvedTitle = match ? (lang === 'ar' ? match.titleAr : match.titleEn) : baseTitle;
     const resolvedDesc = match ? (lang === 'ar' ? match.descAr : match.descEn) : baseDesc;
-    const isDetailRoute = cleanPath.startsWith('/news/') || cleanPath.startsWith('/committees/') || /^\/events\/\d+$/.test(cleanPath);
+    const isDetailRoute =
+      cleanPath.startsWith('/news/') ||
+      cleanPath.startsWith('/committees/') ||
+      /^\/(events|courses|trainings|projects|gallery|partners|library|updates|leadership)\/\d+$/.test(cleanPath);
 
     if (!isDetailRoute) {
       document.title = resolvedTitle;
@@ -374,7 +386,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(async () => {
     try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
+      await Promise.allSettled([apiFetch('/api/auth/logout', { method: 'POST' }), logOut()]);
     } finally {
       setStoredAuthToken(null);
       setUser(null);

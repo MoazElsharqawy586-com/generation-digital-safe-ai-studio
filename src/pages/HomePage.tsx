@@ -34,7 +34,11 @@ import {
 import { useApp } from '../context/AppContext';
 import { SafeImage } from '../components/SafeImage';
 import { PartnerMarquee } from '../components/PartnerMarquee';
-import { buildWhatsappShareHref } from '../components/LiveUpdatesWidget';
+import {
+  buildFacebookShareHref,
+  buildWhatsappShareHref,
+  getUpdateSharePath
+} from '../components/LiveUpdatesWidget';
 import { normalizeExternalUrl } from '../lib/url';
 import { trackEvent } from '../lib/analytics';
 import type { EventItem, GalleryItem, NewsItem, ProjectItem, SiteUpdateItem, TrainingItem } from '../types';
@@ -272,6 +276,19 @@ export const HomePage: React.FC = () => {
                   <ArrowIcon className="w-4 h-4" />
                 </a>
                 <a
+                  href="/trainers/join"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      trackEvent('trainer_join_cta', { placement: 'hero' });
+                      navigate('/trainers/join');
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-amber-200 border border-amber-400/50 hover:border-amber-300 hover:bg-amber-400/10 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <span>{t('انضم إلى فريق المدربين المعتمدين', 'Certified Trainers Team')}</span>
+                </a>
+                <a
                   href="/courses"
                   onClick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
@@ -468,7 +485,8 @@ export const HomePage: React.FC = () => {
               {homeData.updates.slice(0, 6).map((item) => {
                 const title = t(item.title_ar, item.title_en);
                 const summary = t(item.summary_ar, item.summary_en);
-                const waHref = buildWhatsappShareHref(title, item.target_url || '/', settings.site_url);
+                const sharePath = getUpdateSharePath(item);
+                const waHref = buildWhatsappShareHref(title, sharePath, settings.site_url);
                 return (
                   <article
                     key={item.id}
@@ -1116,18 +1134,30 @@ export const HomePage: React.FC = () => {
                           <h3 className="text-base font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h3>
                           <p className="text-sm text-slate-600 mt-2 line-clamp-3">{t(p.description_ar, p.description_en)}</p>
                         </div>
-                        <a
-                          href="/projects"
-                          onClick={(e) => {
-                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                              e.preventDefault();
-                              navigate('/projects');
-                            }
-                          }}
-                          className="text-xs font-semibold text-blue-700 hover:underline self-start"
-                        >
-                          {t('تفاصيل المشروع', 'Project details')}
-                        </a>
+                        <div className="flex items-center justify-between gap-2">
+                          <a
+                            href={`/projects/${p.id}`}
+                            onClick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                                e.preventDefault();
+                                navigate(`/projects/${p.id}`);
+                              }
+                            }}
+                            className="text-xs font-semibold text-blue-700 hover:underline"
+                          >
+                            {t('تفاصيل المشروع', 'Project details')}
+                          </a>
+                          <a
+                            href={buildWhatsappShareHref(p.title_ar, `/projects/${p.id}`, settings.site_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'project', item_id: String(p.id) })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold"
+                          >
+                            <Share2 className="w-3 h-3" />
+                            <span>{t('واتساب', 'WhatsApp')}</span>
+                          </a>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1209,6 +1239,19 @@ export const HomePage: React.FC = () => {
               {t('تقديم طلب الانضمام والتطوع', 'Apply for Membership')}
             </a>
             <a
+              href="/trainers/join"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  trackEvent('trainer_join_cta', { placement: 'footer_banner' });
+                  navigate('/trainers/join');
+                }
+              }}
+              className="px-6 py-3 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors"
+            >
+              {t('انضم إلى فريق المدربين المعتمدين', 'Apply as Certified Trainer')}
+            </a>
+            <a
               href="/verify"
               onClick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
@@ -1258,11 +1301,32 @@ export const HomePage: React.FC = () => {
       {lightboxItem && (
         <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4" onClick={() => setLightboxItem(null)}>
           <div className="max-w-4xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
-              <span className="text-sm font-semibold">{t(lightboxItem.title_ar, lightboxItem.title_en)}</span>
-              <button type="button" onClick={() => setLightboxItem(null)} className="p-1 text-slate-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800 text-white">
+              <span className="text-sm font-semibold truncate">{t(lightboxItem.title_ar, lightboxItem.title_en)}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={buildWhatsappShareHref(lightboxItem.title_ar, `/gallery/${lightboxItem.id}`, settings.site_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'gallery', item_id: String(lightboxItem.id) })}
+                  className="text-xs px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 rounded-md font-semibold inline-flex items-center gap-1"
+                >
+                  <Share2 className="w-3 h-3" />
+                  <span>{t('واتساب', 'WhatsApp')}</span>
+                </a>
+                <a
+                  href={buildFacebookShareHref(`/gallery/${lightboxItem.id}`, settings.site_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('share', { method: 'facebook', content_type: 'gallery', item_id: String(lightboxItem.id) })}
+                  className="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 rounded-md font-semibold"
+                >
+                  Facebook
+                </a>
+                <button type="button" onClick={() => setLightboxItem(null)} className="p-1 text-slate-400 hover:text-white">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
             <div className="max-h-[75vh] overflow-hidden flex items-center justify-center bg-black">
               <SafeImage src={lightboxItem.url} alt={lightboxItem.title_ar} className="max-h-[75vh] w-auto object-contain" />

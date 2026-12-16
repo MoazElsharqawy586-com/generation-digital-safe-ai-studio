@@ -1,0 +1,313 @@
+import nodemailer from 'nodemailer';
+import { db } from './db.ts';
+
+function escHtml(input: unknown): string {
+  return String(input ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export interface EmailSendOptions {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  category?: string;
+  relatedRef?: string;
+}
+
+export interface EmailSendResult {
+  sent: boolean;
+  deliveryStatus: 'sent' | 'logged_unconfigured' | 'failed';
+  errorMessage?: string;
+}
+
+export function isSmtpConfigured(): boolean {
+  return Boolean(
+    process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
+  );
+}
+
+export function getOfficialAdminAlertEmail(): string {
+  if (process.env.ADMIN_ALERT_EMAIL?.trim()) {
+    return process.env.ADMIN_ALERT_EMAIL.trim();
+  }
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'email'").get() as { value?: string } | undefined;
+    if (row?.value?.trim()) return row.value.trim();
+  } catch {
+    // ignore fallback
+  }
+  return 'generationdigitalsafe@gmail.com';
+}
+
+function recordEmailLog(opts: {
+  recipientEmail: string;
+  subject: string;
+  bodyPreview: string;
+  category: string;
+  relatedRef: string;
+  deliveryStatus: string;
+  errorMessage?: string;
+}) {
+  try {
+    db.prepare(
+      `INSERT INTO email_logs (
+        recipient_email, subject, body_preview, category, related_ref, delivery_status, error_message
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      opts.recipientEmail,
+      opts.subject,
+      opts.bodyPreview.slice(0, 600),
+      opts.category,
+      opts.relatedRef,
+      opts.deliveryStatus,
+      opts.errorMessage || ''
+    );
+  } catch (err) {
+    console.error('email_logs write error:', err);
+  }
+}
+
+export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<EmailSendResult> {
+  const recipient = String(opts.to || '').trim().toLowerCase();
+  if (!recipient || !recipient.includes('@')) {
+    return { sent: false, deliveryStatus: 'failed', errorMessage: 'Invalid recipient email' };
+  }
+
+  const category = opts.category || 'general';
+  const relatedRef = opts.relatedRef || '';
+
+  if (!isSmtpConfigured()) {
+    recordEmailLog({
+      recipientEmail: recipient,
+      subject: opts.subject,
+      bodyPreview: opts.text,
+      category,
+      relatedRef,
+      deliveryStatus: 'logged_unconfigured',
+      errorMessage: 'SMTP environment variables not configured yet'
+    });
+    return {
+      sent: false,
+      deliveryStatus: 'logged_unconfigured'
+    };
+  }
+
+  try {
+    const port = Number(process.env.SMTP_PORT || 587);
+    const secure =
+      process.env.SMTP_SECURE === 'true' ||
+      process.env.SMTP_SECURE === '1' ||
+      port === 465;
+
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST!.trim(),
+      port,
+      secure,
+      auth: {
+        user: process.env.SMTP_USER!.trim(),
+        pass: process.env.SMTP_PASS!.trim()
+      }
+    });
+
+    const fromAddress =
+      process.env.SMTP_FROM?.trim() ||
+      `"مبادرة جيل رقمي آمن" <${process.env.SMTP_USER!.trim()}>`;
+
+    await transporter.sendMail({
+      from: fromAddress,
+      to: recipient,
+      subject: opts.subject,
+      text: opts.text,
+      html: opts.html
+    });
+
+    recordEmailLog({
+      recipientEmail: recipient,
+      subject: opts.subject,
+      bodyPreview: opts.text,
+      category,
+      relatedRef,
+      deliveryStatus: 'sent'
+    });
+    return { sent: true, deliveryStatus: 'sent' };
+  } catch (err: any) {
+    const errMsg = err?.message || 'SMTP send error';
+    console.error('SMTP email dispatch error:', errMsg);
+    recordEmailLog({
+      recipientEmail: recipient,
+      subject: opts.subject,
+      bodyPreview: opts.text,
+      category,
+      relatedRef,
+      deliveryStatus: 'failed',
+      errorMessage: errMsg
+    });
+    return { sent: false, deliveryStatus: 'failed', errorMessage: errMsg };
+  }
+}
+
+function wrapRtlEmailHtml(title: string, contentHtml: string): string {
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background:#f8fafc;font-family:'IBM Plex Sans Arabic','Cairo',Arial,sans-serif;color:#0f172a;direction:rtl;">
+  <div style="max-width:620px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+    <div style="background:#0a192f;color:#ffffff;padding:24px 28px;">
+      <p style="margin:0 0 6px;font-size:12px;color:#38bdf8;font-weight:700;">مبادرة جيل رقمي آمن | SAFE DIGITAL GENERATION</p>
+      <h1 style="margin:0;font-size:20px;line-height:1.4;">${escHtml(title)}</h1>
+    </div>
+    <div style="padding:26px 28px;font-size:15px;line-height:1.8;color:#1e293b;">
+      ${contentHtml}
+    </div>
+    <div style="padding:16px 28px;background:#f1f5f9;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+      هذا البريد مرسل تلقائيًا من المنصة الرسمية لمبادرة جيل رقمي آمن — لجنة الاعتماد والتدريب.
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export async function sendTrainerApplicationReceivedEmails(params: {
+  applicantName: string;
+  applicantEmail: string;
+  applicationNumber: string;
+  mainSpecialization: string;
+  governorate: string;
+  phone: string;
+  proposedProgramTitle: string;
+}): Promise<void> {
+  const applicantSubject = `تأكيد استلام طلب الانضمام لفريق المدربين (${params.applicationNumber}) — مبادرة جيل رقمي آمن`;
+  const applicantHtml = wrapRtlEmailHtml(
+    'تم استلام طلب الانضمام لفريق المدربين المعتمدين',
+    `<p>أهلًا أ/ <strong>${escHtml(params.applicantName)}</strong>،</p>
+     <p>تم استلام طلبكم للانضمام إلى فريق المدربين المعتمدين بمبادرة جيل رقمي آمن بنجاح، وحُفظ برقم مرجعي:</p>
+     <p style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px 16px;font-weight:700;color:#0a192f;text-align:center;">
+       ${escHtml(params.applicationNumber)}
+     </p>
+     <p><strong>التخصص التدريبي الرئيسي:</strong> ${escHtml(params.mainSpecialization)}</p>
+     <p><strong>الحالة الحالية:</strong> طلب جديد (بانتظار مراجعة لجنة الاعتماد والتدريب).</p>
+     <p>سيتم فحص المؤهلات والخبرات والمستندات المرفقة، وإشعاركم بالبريد الإلكتروني بكل تحديث يطرأ على حالة الطلب.</p>`
+  );
+  const applicantText = `أهلًا ${params.applicantName}، تم استلام طلبكم للانضمام لفريق المدربين برقم مرجعي ${params.applicationNumber} في تخصص ${params.mainSpecialization}. الحالة الحالية: طلب جديد قيد المراجعة.`;
+
+  await sendTransactionalEmail({
+    to: params.applicantEmail,
+    subject: applicantSubject,
+    html: applicantHtml,
+    text: applicantText,
+    category: 'trainer_application_received',
+    relatedRef: params.applicationNumber
+  });
+
+  const adminEmail = getOfficialAdminAlertEmail();
+  const adminSubject = `طلب مدرب جديد: ${params.applicantName} (${params.applicationNumber})`;
+  const adminHtml = wrapRtlEmailHtml(
+    'تنبيه إداري: طلب انضمام جديد لفريق المدربين',
+    `<p>تقدم مدرب جديد بطلب للانضمام إلى فريق المدربين المعتمدين:</p>
+     <ul style="padding-right:18px;">
+       <li><strong>الاسم:</strong> ${escHtml(params.applicantName)}</li>
+       <li><strong>الرقم المرجعي:</strong> ${escHtml(params.applicationNumber)}</li>
+       <li><strong>التخصص الرئيسي:</strong> ${escHtml(params.mainSpecialization)}</li>
+       <li><strong>المحافظة:</strong> ${escHtml(params.governorate)}</li>
+       <li><strong>الهاتف:</strong> ${escHtml(params.phone)}</li>
+       <li><strong>البريد:</strong> ${escHtml(params.applicantEmail)}</li>
+       <li><strong>البرنامج المقترح:</strong> ${escHtml(params.proposedProgramTitle)}</li>
+     </ul>
+     <p>يرجى الدخول إلى لوحة الإدارة ← قسم «إدارة المدربين» لمراجعة الطلب والمستندات.</p>`
+  );
+  const adminText = `طلب مدرب جديد رقم ${params.applicationNumber}: ${params.applicantName} — التخصص: ${params.mainSpecialization} — المحافظة: ${params.governorate} — الهاتف: ${params.phone}.`;
+
+  await sendTransactionalEmail({
+    to: adminEmail,
+    subject: adminSubject,
+    html: adminHtml,
+    text: adminText,
+    category: 'trainer_admin_alert',
+    relatedRef: params.applicationNumber
+  });
+}
+
+const STATUS_LABELS_AR: Record<string, string> = {
+  new: 'طلب جديد',
+  under_review: 'قيد المراجعة',
+  needs_info: 'مطلوب استكمال بيانات',
+  interview: 'مقابلة أو تقييم فني',
+  preliminary_approval: 'قبول مبدئي',
+  approved: 'معتمد',
+  rejected: 'مرفوض'
+};
+
+export async function sendTrainerStatusUpdateEmail(params: {
+  applicantName: string;
+  applicantEmail: string;
+  applicationNumber: string;
+  newStatus: string;
+  adminNotes?: string;
+  interviewNotes?: string;
+  trainerNumber?: string;
+  cardNumber?: string;
+  accreditingBody?: string;
+}): Promise<EmailSendResult> {
+  const statusLabel = STATUS_LABELS_AR[params.newStatus] || params.newStatus;
+  let subject = `تحديث حالة طلب المدرب (${params.applicationNumber}): ${statusLabel}`;
+  let extraBlock = '';
+
+  if (params.newStatus === 'approved' && params.trainerNumber) {
+    subject = `مبارك! تم اعتمادكم ضمن فريق المدربين المعتمدين (${params.trainerNumber}) — مبادرة جيل رقمي آمن`;
+    extraBlock = `
+      <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:16px;margin:14px 0;">
+        <p style="margin:0 0 8px;font-weight:700;color:#065f46;">بيانات الاعتماد الإلكتروني:</p>
+        <p style="margin:4px 0;"><strong>رقم المدرب المعتمد:</strong> ${escHtml(params.trainerNumber)}</p>
+        ${params.cardNumber ? `<p style="margin:4px 0;"><strong>رقم بطاقة المدرب:</strong> ${escHtml(params.cardNumber)}</p>` : ''}
+        <p style="margin:4px 0;"><strong>جهة الاعتماد:</strong> ${escHtml(params.accreditingBody || 'لجنة الاعتماد والتدريب — مبادرة جيل رقمي آمن')}</p>
+      </div>`;
+  } else if (params.newStatus === 'needs_info') {
+    subject = `مطلوب استكمال بيانات طلب المدرب (${params.applicationNumber}) — مبادرة جيل رقمي آمن`;
+  } else if (params.newStatus === 'interview') {
+    subject = `دعوة لمقابلة وتقييم فني — طلب المدرب (${params.applicationNumber})`;
+  }
+
+  const notesHtml = params.adminNotes?.trim()
+    ? `<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin-top:12px;">
+         <p style="margin:0 0 6px;font-weight:700;">ملاحظات / تعليمات لجنة المراجعة:</p>
+         <p style="margin:0;white-space:pre-line;">${escHtml(params.adminNotes)}</p>
+       </div>`
+    : '';
+
+  const interviewHtml = params.interviewNotes?.trim()
+    ? `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:14px;margin-top:12px;">
+         <p style="margin:0 0 6px;font-weight:700;color:#1e3a8a;">تفاصيل المقابلة / التقييم الفني:</p>
+         <p style="margin:0;white-space:pre-line;">${escHtml(params.interviewNotes)}</p>
+       </div>`
+    : '';
+
+  const html = wrapRtlEmailHtml(
+    `تحديث حالة طلب المدرب — ${statusLabel}`,
+    `<p>أهلًا أ/ <strong>${escHtml(params.applicantName)}</strong>،</p>
+     <p>تم تحديث حالة طلبكم للانضمام إلى فريق المدربين المعتمدين رقم <strong>${escHtml(params.applicationNumber)}</strong> إلى:</p>
+     <p style="font-size:17px;font-weight:800;color:#0a192f;">${escHtml(statusLabel)}</p>
+     ${extraBlock}
+     ${notesHtml}
+     ${interviewHtml}`
+  );
+
+  const text = `أهلًا ${params.applicantName}، تم تحديث حالة طلب المدرب (${params.applicationNumber}) إلى: ${statusLabel}.${
+    params.trainerNumber ? ` رقم المدرب: ${params.trainerNumber}.` : ''
+  }${params.adminNotes ? ` ملاحظات: ${params.adminNotes}` : ''}`;
+
+  return sendTransactionalEmail({
+    to: params.applicantEmail,
+    subject,
+    html,
+    text,
+    category: `trainer_status_${params.newStatus}`,
+    relatedRef: params.applicationNumber
+  });
+}

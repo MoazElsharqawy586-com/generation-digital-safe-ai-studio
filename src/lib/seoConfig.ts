@@ -191,6 +191,19 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelAr: 'انضم إلى المبادرة',
       breadcrumbLabelEn: 'Join Initiative'
     },
+    '/trainers/join': {
+      titleAr: `انضم إلى فريق المدربين المعتمدين | ${siteBrand}`,
+      titleEn: 'Join Certified Trainers Team | Safe Digital Generation',
+      descAr:
+        'استمارة التقديم الرسمية للانضمام إلى فريق المدربين المعتمدين بمبادرة جيل رقمي آمن في التكنولوجيا والذكاء الاصطناعي والأمن السيبراني والمهارات الرقمية.',
+      descEn:
+        'Apply to join the Certified Trainers Team of Safe Digital Generation in cybersecurity, AI, programming, and digital skills.',
+      keywordsAr:
+        'فريق المدربين المعتمدين, مدرب معتمد جيل رقمي آمن, اعتماد مدربين تكنولوجيا, مدرب أمن سيبراني, مدرب ذكاء اصطناعي',
+      schemaType: 'WebPage',
+      breadcrumbLabelAr: 'فريق المدربين المعتمدين',
+      breadcrumbLabelEn: 'Certified Trainers Team'
+    },
     '/partners': {
       titleAr: `الشركاء والمظلة الرسمية | ${siteBrand}`,
       titleEn: 'Partners & Official Umbrella | Safe Digital Generation',

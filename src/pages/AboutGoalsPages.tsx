@@ -7,7 +7,7 @@ import { normalizeExternalUrl } from '../lib/url';
 export const AboutPage: React.FC = () => {
   const { settings, t, navigate, marqueePartners } = useApp();
   const ministryWebsite = normalizeExternalUrl(settings.ministry_website_url) || 'https://www.moss.gov.eg';
-  const umbrellaWebsite = normalizeExternalUrl(settings.umbrella_website_url);
+  const umbrellaWebsite = normalizeExternalUrl(settings.umbrella_website_url) || 'https://hekayetwatan.net';
 
   let values: { title_ar: string; title_en: string; desc_ar: string }[] = [];
   let goals: { title_ar: string; title_en: string }[] = [];
@@ -61,7 +61,16 @@ export const AboutPage: React.FC = () => {
                 <span className="text-slate-400">{t('رقم الإشهار الرسمي:', 'Official Reg. No:')}</span>{' '}
                 <strong className="font-mono-num text-slate-900">1279 / 2025</strong>
               </div>
-              <div>
+              <div className="flex flex-wrap items-center gap-4">
+                <a
+                  href={umbrellaWebsite}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  <span>{t('الموقع الرسمي لاتحاد حكاية وطن', 'Hikayat Watan Official Website')}</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
                 <a
                   href={ministryWebsite}
                   target="_blank"
@@ -76,13 +85,9 @@ export const AboutPage: React.FC = () => {
           </div>
           <div className="lg:col-span-4 flex items-center justify-center gap-4">
             <SafeImage src={settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg'} alt="مبادرة جيل رقمي آمن" className="w-24 h-24 object-contain border border-slate-200 rounded-xl p-1.5 bg-white" />
-            {umbrellaWebsite ? (
-              <a href={umbrellaWebsite} target="_blank" rel="noopener noreferrer" title="اتحاد حكاية وطن">
-                <SafeImage src={settings.umbrella_logo_url || '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg'} alt="حكاية وطن" className="w-24 h-24 object-contain border border-slate-200 hover:border-blue-400 rounded-xl p-1.5 bg-white" />
-              </a>
-            ) : (
-              <SafeImage src={settings.umbrella_logo_url || '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg'} alt="حكاية وطن" className="w-24 h-24 object-contain border border-slate-200 rounded-xl p-1.5 bg-white" />
-            )}
+            <a href={umbrellaWebsite} target="_blank" rel="noopener noreferrer" title={t('الموقع الرسمي لاتحاد حكاية وطن', 'Hikayat Watan Official Website')}>
+              <SafeImage src={settings.umbrella_logo_url || '/assets/aistudio/FB_IMG_1790438684231_64912c2d.jpg'} alt="حكاية وطن" className="w-24 h-24 object-contain border border-slate-200 hover:border-blue-400 rounded-xl p-1.5 bg-white" />
+            </a>
             <a href={ministryWebsite} target="_blank" rel="noopener noreferrer" title={t('الموقع الرسمي لوزارة التضامن الاجتماعي', 'Ministry of Social Solidarity Official Website')}>
               <SafeImage src={settings.ministry_logo_url || '/assets/aistudio/FB_IMG_1792797530698_77e851bd.jpg'} alt="وزارة التضامن الاجتماعي" className="w-24 h-24 object-contain border border-slate-200 hover:border-blue-400 rounded-xl p-1.5 bg-white" />
             </a>

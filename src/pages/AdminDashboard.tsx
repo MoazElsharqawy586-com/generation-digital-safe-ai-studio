@@ -24,6 +24,7 @@ import { useApp } from '../context/AppContext';
 import { apiFetch } from '../lib/authFetch';
 import { AdminOverviewSection } from './admin/AdminOverviewSection';
 import { AdminApplicationsTab, AdminMembersTab } from './admin/AdminMembershipSection';
+import { AdminTrainersSection } from './admin/AdminTrainersSection';
 import { AdminCardDesignerSection } from './admin/AdminCardDesignerSection';
 import {
   AdminCommitteesTab,
@@ -212,6 +213,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, perm: 'dashboard' },
     { id: 'members', label: 'إدارة الأعضاء', icon: Users, perm: 'members' },
     { id: 'applications', label: 'إدارة طلبات الانضمام', icon: UserCheck, perm: 'applications' },
+    { id: 'trainers', label: 'إدارة المدربين', icon: GraduationCap, perm: 'trainings' },
     { id: 'cards', label: 'إدارة الكارنيهات', icon: CreditCard, perm: 'cards' },
     { id: 'certificates', label: 'إدارة الشهادات التدريبية', icon: Award, perm: 'certificates' },
     { id: 'trainings', label: 'إدارة التدريبات', icon: GraduationCap, perm: 'trainings' },
@@ -239,6 +241,7 @@ export const AdminDashboard: React.FC = () => {
     if (item.id === 'committee-workspace') return hasPermission('committees:workspace') || hasPermission('committees');
     if (item.id === 'academy' || item.id === 'lms') return hasPermission('lms') || hasPermission('trainings');
     if (item.id === 'cert-images') return hasPermission('certificates') || hasPermission('trainings');
+    if (item.id === 'trainers') return hasPermission('trainings') || hasPermission('applications') || hasPermission('lms:instructors');
     if (item.id === 'updates') return hasPermission('news') || hasPermission('settings');
     return hasPermission(item.perm);
   });
@@ -304,6 +307,7 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'overview' && <AdminOverviewSection onJump={setActiveTab} />}
         {activeTab === 'logos' && <AdminLogosIdentitySection />}
         {activeTab === 'applications' && <AdminApplicationsTab />}
+        {activeTab === 'trainers' && <AdminTrainersSection />}
         {activeTab === 'members' && <AdminMembersTab />}
         {activeTab === 'cards' && <AdminCardDesignerSection />}
         {activeTab === 'org-hierarchy' && <AdminOrgHierarchyTab />}

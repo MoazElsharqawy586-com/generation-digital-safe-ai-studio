@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, ClipboardCopy, Database, Download, RefreshCw, Upload, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, ClipboardCopy, Cloud, Database, Download, Globe, RefreshCw, Upload, AlertTriangle } from 'lucide-react';
 import { adminRequest } from './adminHelpers';
 import { useApp } from '../../context/AppContext';
+import { useFirebaseVault } from '../../context/FirebaseVaultContext';
 
 interface WorkspaceStatus {
   host: string;
@@ -12,6 +13,20 @@ interface WorkspaceStatus {
 
 export const WorkspaceSyncCard: React.FC<{ onSynced?: () => void }> = ({ onSynced }) => {
   const { refreshBootstrap } = useApp();
+  const {
+    firebaseUser,
+    cloudMeta,
+    syncing,
+    restoring,
+    externalSyncing,
+    autoSyncActive,
+    lastMessage,
+    lastError,
+    connectGoogleVault,
+    disconnectGoogleVault,
+    pullExternalNow,
+    syncBothWaysNow
+  } = useFirebaseVault();
   const [status, setStatus] = useState<WorkspaceStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -167,19 +182,97 @@ export const WorkspaceSyncCard: React.FC<{ onSynced?: () => void }> = ({ onSynce
         </div>
       )}
 
-      {error && (
+      {(error || lastError) && (
         <div className="p-3 bg-red-50 border border-red-200 text-red-900 rounded-xl font-bold flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-          <span>{error}</span>
+          <span>{error || lastError}</span>
         </div>
       )}
 
-      {notice && (
+      {(notice || lastMessage) && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{notice}</span>
+          <span>{notice || lastMessage}</span>
         </div>
       )}
+
+      {/* Live External <-> Preview Sync Bar */}
+      <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-blue-700 shrink-0" />
+            <span className="font-bold text-slate-900">
+              المزامنة الحية التلقائية مع الموقع المنشور (generation-digital-safe.ai.studio)
+            </span>
+          </div>
+          {autoSyncActive && (
+            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold text-[11px]">
+              مزامنة فورية مفعّلة ({firebaseUser?.email})
+            </span>
+          )}
+        </div>
+        <p className="text-slate-600 leading-relaxed">
+          يتم سحب الأخبار والفعاليات والدورات والمحتوى العام تلقائيًا من الموقع المنشور إلى المعاينة أولًا بأول. ولتزامن طلبات الانضمام الفوري والبيانات المتبادلة بين الموقعين، اربط حساب الإدارة السحابي.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {!isDevWorkspace ? null : (
+            <button
+              type="button"
+              disabled={externalSyncing}
+              onClick={async () => {
+                const ok = await pullExternalNow(false, true);
+                if (ok) {
+                  await loadStatus();
+                  onSynced?.();
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg font-semibold disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${externalSyncing ? 'animate-spin' : ''}`} />
+              <span>{externalSyncing ? 'جارٍ سحب المنشورات...' : 'جلب منشورات الموقع الخارجي الآن'}</span>
+            </button>
+          )}
+
+          {!firebaseUser ? (
+            <button
+              type="button"
+              onClick={connectGoogleVault}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>تفعيل مزامنة طلبات الانضمام والمحتوى عبر Google</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={syncing || restoring}
+                onClick={async () => {
+                  await syncBothWaysNow();
+                  await loadStatus();
+                  onSynced?.();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold disabled:opacity-60"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>{syncing || restoring ? 'جارٍ المزامنة الثنائية...' : 'مزامنة شاملة الآن (طلبات الانضمام والمحتوى)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={disconnectGoogleVault}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-lg font-medium"
+              >
+                فصل الاتصال
+              </button>
+            </>
+          )}
+        </div>
+        {cloudMeta && (
+          <p className="text-[11px] text-slate-500 font-mono-num">
+            آخر مزامنة سحابية: {cloudMeta.updatedAtText || 'الآن'} · {cloudMeta.applicationsCount} طلب · {cloudMeta.membersCount} عضو · {cloudMeta.cmsSectionsCount} أقسام محتوى
+          </p>
+        )}
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <button

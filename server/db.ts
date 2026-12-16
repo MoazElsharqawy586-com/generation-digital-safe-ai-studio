@@ -14,7 +14,8 @@ if (!fs.existsSync(DATA_DIR)) {
 if (!fs.existsSync(BACKUPS_DIR)) {
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 }
-for (const sub of ['images', 'logos', 'avatars', 'documents', 'media', 'certificates']) {
+export const PRIVATE_TRAINERS_DIR = path.resolve(UPLOADS_DIR, 'private_trainers');
+for (const sub of ['images', 'logos', 'avatars', 'documents', 'media', 'certificates', 'private_trainers']) {
   const dir = path.join(UPLOADS_DIR, sub);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -569,6 +570,113 @@ export function initDatabase() {
       data_blob BLOB NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS trainer_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_number TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      birth_date TEXT NOT NULL DEFAULT '',
+      national_id_number TEXT NOT NULL DEFAULT '',
+      governorate TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      whatsapp TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      qualification TEXT NOT NULL DEFAULT '',
+      academic_specialization TEXT NOT NULL DEFAULT '',
+      university_institution TEXT NOT NULL DEFAULT '',
+      academic_degree TEXT NOT NULL DEFAULT '',
+      current_job TEXT NOT NULL DEFAULT '',
+      main_specialization TEXT NOT NULL DEFAULT '',
+      additional_specializations_json TEXT NOT NULL DEFAULT '[]',
+      years_of_experience TEXT NOT NULL DEFAULT '',
+      worked_as_trainer_before TEXT NOT NULL DEFAULT 'لا',
+      previous_training_entities TEXT NOT NULL DEFAULT '',
+      target_age_groups TEXT NOT NULL DEFAULT '',
+      trainees_count TEXT NOT NULL DEFAULT '',
+      training_experience_desc TEXT NOT NULL DEFAULT '',
+      has_tot_certificate TEXT NOT NULL DEFAULT 'لا',
+      has_professional_certs TEXT NOT NULL DEFAULT 'لا',
+      cv_file_url TEXT NOT NULL DEFAULT '',
+      qualification_file_url TEXT NOT NULL DEFAULT '',
+      certificates_urls_json TEXT NOT NULL DEFAULT '[]',
+      tot_certificate_url TEXT NOT NULL DEFAULT '',
+      portfolio_url TEXT NOT NULL DEFAULT '',
+      proposed_program_title TEXT NOT NULL DEFAULT '',
+      proposed_program_desc TEXT NOT NULL DEFAULT '',
+      training_objectives TEXT NOT NULL DEFAULT '',
+      proposed_hours TEXT NOT NULL DEFAULT '',
+      program_target_audience TEXT NOT NULL DEFAULT '',
+      delivery_mode TEXT NOT NULL DEFAULT 'هجين',
+      declaration_accuracy INTEGER NOT NULL DEFAULT 0,
+      declaration_review INTEGER NOT NULL DEFAULT 0,
+      declaration_standards INTEGER NOT NULL DEFAULT 0,
+      directory_consent INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'new',
+      admin_notes TEXT NOT NULL DEFAULT '',
+      interview_notes TEXT NOT NULL DEFAULT '',
+      evaluation_score TEXT NOT NULL DEFAULT '',
+      reviewed_by TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT NOT NULL DEFAULT '',
+      trainer_profile_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS trainer_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      application_id INTEGER UNIQUE,
+      trainer_number TEXT NOT NULL UNIQUE,
+      card_number TEXT NOT NULL UNIQUE,
+      qr_token TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      whatsapp TEXT NOT NULL DEFAULT '',
+      governorate TEXT NOT NULL DEFAULT '',
+      qualification TEXT NOT NULL DEFAULT '',
+      academic_degree TEXT NOT NULL DEFAULT '',
+      current_job TEXT NOT NULL DEFAULT '',
+      main_specialization TEXT NOT NULL DEFAULT '',
+      additional_specializations_json TEXT NOT NULL DEFAULT '[]',
+      years_of_experience TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      proposed_program_title TEXT NOT NULL DEFAULT '',
+      accrediting_body TEXT NOT NULL DEFAULT 'لجنة الاعتماد والتدريب — مبادرة جيل رقمي آمن',
+      status TEXT NOT NULL DEFAULT 'approved',
+      directory_consent INTEGER NOT NULL DEFAULT 0,
+      is_listed_in_directory INTEGER NOT NULL DEFAULT 0,
+      approved_by TEXT NOT NULL DEFAULT '',
+      approved_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (application_id) REFERENCES trainer_applications(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS trainer_status_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      trainer_application_id INTEGER NOT NULL,
+      old_status TEXT NOT NULL DEFAULT '',
+      new_status TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      interview_notes TEXT NOT NULL DEFAULT '',
+      evaluation_score TEXT NOT NULL DEFAULT '',
+      actor_email TEXT NOT NULL DEFAULT 'system',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (trainer_application_id) REFERENCES trainer_applications(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recipient_email TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body_preview TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'general',
+      related_ref TEXT NOT NULL DEFAULT '',
+      delivery_status TEXT NOT NULL DEFAULT 'logged_unconfigured',
+      error_message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   ensureSchemaMigrations();
@@ -807,7 +915,7 @@ function migrateLogosAndDefaults() {
   insertIfMissing.run('umbrella_logo_url', OFFICIAL_HEKAYET_LOGO);
   insertIfMissing.run('ministry_logo_url', OFFICIAL_MOSS_LOGO);
   insertIfMissing.run('ministry_website_url', 'https://www.moss.gov.eg');
-  insertIfMissing.run('umbrella_website_url', '');
+  insertIfMissing.run('umbrella_website_url', 'https://hekayetwatan.net');
   insertIfMissing.run('favicon_url', '/icons/logo-192.png');
   insertIfMissing.run('og_image_url', OFFICIAL_SDG_LOGO);
   insertIfMissing.run('home_logo_url', OFFICIAL_SDG_LOGO);
@@ -860,17 +968,17 @@ function migrateLogosAndDefaults() {
 
     const existingPartners = db.prepare('SELECT id, name_ar, name_en, description_ar, description_en, logo_url, created_at FROM partners WHERE is_visible = 1 ORDER BY id DESC LIMIT 6').all() as any[];
     for (const p of existingPartners) {
-      upsertUpdate.run(`partner:${p.id}`, 'partner', 'شراكة جديدة', p.name_ar, p.name_en || '', (p.description_ar || '').slice(0, 220), (p.description_en || '').slice(0, 220), p.logo_url || '', '/partners', p.created_at || new Date().toISOString());
+      upsertUpdate.run(`partner:${p.id}`, 'partner', 'شراكة جديدة', p.name_ar, p.name_en || '', (p.description_ar || '').slice(0, 220), (p.description_en || '').slice(0, 220), p.logo_url || '', `/partners/${p.id}`, p.created_at || new Date().toISOString());
     }
 
-    const existingProjects = db.prepare('SELECT id, title_ar, title_en, description_ar, description_en, cover_image, created_at FROM projects ORDER BY id DESC LIMIT 6').all() as any[];
+    const existingProjects = db.prepare('SELECT id, title_ar, title_en, description_ar, description_en, share_image_url, cover_image, created_at FROM projects ORDER BY id DESC LIMIT 6').all() as any[];
     for (const pr of existingProjects) {
-      upsertUpdate.run(`project:${pr.id}`, 'achievement', 'إنجاز ومشروع', pr.title_ar, pr.title_en || '', (pr.description_ar || '').slice(0, 220), (pr.description_en || '').slice(0, 220), pr.cover_image || '', '/projects', pr.created_at || new Date().toISOString());
+      upsertUpdate.run(`project:${pr.id}`, 'achievement', 'إنجاز ومشروع', pr.title_ar, pr.title_en || '', (pr.description_ar || '').slice(0, 220), (pr.description_en || '').slice(0, 220), pr.share_image_url || pr.cover_image || '', `/projects/${pr.id}`, pr.created_at || new Date().toISOString());
     }
 
     const existingLibrary = db.prepare('SELECT id, title_ar, title_en, description_ar, description_en, cover_image, created_at FROM digital_library WHERE is_published = 1 ORDER BY id DESC LIMIT 6').all() as any[];
     for (const lib of existingLibrary) {
-      upsertUpdate.run(`library:${lib.id}`, 'library', 'المكتبة الرقمية', lib.title_ar, lib.title_en || '', (lib.description_ar || '').slice(0, 220), (lib.description_en || '').slice(0, 220), lib.cover_image || '', '/library', lib.created_at || new Date().toISOString());
+      upsertUpdate.run(`library:${lib.id}`, 'library', 'المكتبة الرقمية', lib.title_ar, lib.title_en || '', (lib.description_ar || '').slice(0, 220), (lib.description_en || '').slice(0, 220), lib.cover_image || '', `/library/${lib.id}`, lib.created_at || new Date().toISOString());
     }
 
     const existingComs = db.prepare('SELECT id, slug, name_ar, name_en, description_ar, description_en, logo_url, created_at FROM committees WHERE is_active = 1 ORDER BY id DESC LIMIT 4').all() as any[];
@@ -893,6 +1001,47 @@ function migrateLogosAndDefaults() {
          AND (website_url IS NULL OR trim(website_url) = '' OR trim(website_url) = '/')`
     ).run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_ministry_website_v1', '1')").run();
+  }
+
+  // One-time migration: ensure Hikayat Watan umbrella URL & partner website point to https://hekayetwatan.net
+  const hekayetUrlFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_hekayetwatan_website_v2'").get();
+  if (!hekayetUrlFlag) {
+    db.prepare(
+      `UPDATE settings SET value = 'https://hekayetwatan.net'
+       WHERE key = 'umbrella_website_url'
+         AND (value IS NULL OR trim(value) = '' OR trim(value) = '/')`
+    ).run();
+    db.prepare(
+      `INSERT OR IGNORE INTO settings (key, value) VALUES ('umbrella_website_url', 'https://hekayetwatan.net')`
+    ).run();
+    db.prepare(
+      `UPDATE partners SET website_url = 'https://hekayetwatan.net'
+       WHERE (name_ar LIKE '%حكاية وطن%' OR lower(name_en) LIKE '%hikayat%' OR (partner_type = 'umbrella' AND name_ar LIKE '%الاتحاد النوعي%'))
+         AND (website_url IS NULL OR trim(website_url) = '' OR trim(website_url) = '/')`
+    ).run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_hekayetwatan_website_v2', '1')").run();
+  }
+
+  // One-time migration: ensure existing site_updates point to specific item routes so sharing resolves item-level og:image
+  const shareTargetFlag = db.prepare("SELECT value FROM settings WHERE key = 'migration_share_target_urls_v1'").get();
+  if (!shareTargetFlag) {
+    const genericUpdates = db
+      .prepare("SELECT id, source_key, target_url FROM site_updates WHERE source_key LIKE 'partner:%' OR source_key LIKE 'project:%' OR source_key LIKE 'library:%'")
+      .all() as { id: number; source_key: string; target_url: string }[];
+    const updStmt = db.prepare('UPDATE site_updates SET target_url = ? WHERE id = ?');
+    for (const row of genericUpdates) {
+      const [kind, rawId] = String(row.source_key || '').split(':');
+      const numId = Number(rawId);
+      if (!Number.isFinite(numId) || numId <= 0) continue;
+      if (kind === 'partner' && (!row.target_url || row.target_url === '/partners' || row.target_url === '/')) {
+        updStmt.run(`/partners/${numId}`, row.id);
+      } else if (kind === 'project' && (!row.target_url || row.target_url === '/projects' || row.target_url === '/')) {
+        updStmt.run(`/projects/${numId}`, row.id);
+      } else if (kind === 'library' && (!row.target_url || row.target_url === '/library' || row.target_url === '/')) {
+        updStmt.run(`/library/${numId}`, row.id);
+      }
+    }
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_share_target_urls_v1', '1')").run();
   }
 
   // One-time migration: remove/hide official stamp from existing card designs per user request
@@ -1498,7 +1647,7 @@ function seedInitialData() {
     umbrella_logo_url: OFFICIAL_HEKAYET_LOGO,
     ministry_logo_url: OFFICIAL_MOSS_LOGO,
     ministry_website_url: 'https://www.moss.gov.eg',
-    umbrella_website_url: '',
+    umbrella_website_url: 'https://hekayetwatan.net',
     site_url: 'https://generation-digital-safe.ai.studio',
     auto_issue_card_on_apply: '1',
     hero_image_url: '/src/assets/images/hero_digital_safety_1795097420204.jpg',
@@ -1682,7 +1831,7 @@ function seedInitialData() {
     'المظلة الرسمية للمبادرة — المشهر برقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي.',
     'Official umbrella federation — Registered No. 1279 of 2025 at the Ministry of Social Solidarity.',
     OFFICIAL_HEKAYET_LOGO,
-    '',
+    'https://hekayetwatan.net',
     1,
     2,
     1
@@ -1798,6 +1947,28 @@ export function generateNextMemberNumber(): string {
     const formatted = next <= 999999 ? String(next).padStart(6, '0') : String(next);
     const exists = db.prepare('SELECT 1 FROM members WHERE member_number = ?').get(formatted);
     if (!exists) return formatted;
+    next++;
+  }
+}
+
+export function generateNextTrainerNumber(): string {
+  const year = new Date().getFullYear();
+  const rows = db
+    .prepare('SELECT trainer_number FROM trainer_profiles')
+    .all() as { trainer_number: string }[];
+  let maxSeq = 0;
+  for (const r of rows) {
+    const m = String(r.trainer_number || '').match(/(\d+)$/);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+  let next = maxSeq + 1;
+  while (true) {
+    const candidate = `TRN-${year}-${String(next).padStart(4, '0')}`;
+    const exists = db.prepare('SELECT 1 FROM trainer_profiles WHERE trainer_number = ?').get(candidate);
+    if (!exists) return candidate;
     next++;
   }
 }
