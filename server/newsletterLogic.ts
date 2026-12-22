@@ -36,70 +36,80 @@ export function escEmailHtml(input: unknown): string {
 }
 
 export function detectEmailTransportStatus(env: Record<string, string | undefined> = process.env): EmailTransportStatus {
-  const senderEmail = OFFICIAL_SENDER_EMAIL;
-  const senderName = OFFICIAL_SENDER_NAME;
-  const formattedFrom = String(env.SMTP_FROM || '').trim() || `"${senderName}" <${senderEmail}>`;
+  const defaultSenderEmail = OFFICIAL_SENDER_EMAIL;
+  const defaultSenderName = OFFICIAL_SENDER_NAME;
+  const brevoSenderEmail = String(env.BREVO_SENDER_EMAIL || '').trim() || defaultSenderEmail;
+  const brevoSenderName = String(env.BREVO_SENDER_NAME || '').trim() || defaultSenderName;
+  const formattedDefaultFrom = String(env.SMTP_FROM || '').trim() || `"${defaultSenderName}" <${defaultSenderEmail}>`;
   const bulkGuidanceAr =
-    'يدعم البريد الرسمي generationdigitalsafe@gmail.com الإرسال المباشر عبر Gmail SMTP أو Gmail API OAuth2 (بحد أقصى يومي قرابة 500 رسالة في حسابات Gmail العادية). وعند نمو قائمة المشتركين لأكثر من ذلك، يُنصح بربط مزود إرسال بريدي موثوق مثل Brevo أو Resend أو Amazon SES مع التحقق من عنوان المرسل الرسمي generationdigitalsafe@gmail.com لضمان وصول الرسائل دون حظر.';
+    'يدعم البريد الرسمي generationdigitalsafe@gmail.com الإرسال المباشر عبر Brevo API (المفضل للإرسال الجماعي)، أو عبر Gmail SMTP / Gmail API OAuth2. يجب توثيق عنوان المرسل داخل حساب Brevo (Senders) ويمكن تعيين BREVO_SENDER_EMAIL في حال اختلافه مع بقاء Reply-To على generationdigitalsafe@gmail.com.';
 
+  const preferredProvider = String(env.EMAIL_PROVIDER || '').trim().toLowerCase();
   const hasGmailOAuth = Boolean(
     env.GMAIL_CLIENT_ID?.trim() && env.GMAIL_CLIENT_SECRET?.trim() && env.GMAIL_REFRESH_TOKEN?.trim()
   );
-  if (hasGmailOAuth) {
+  const hasSmtp = Boolean(env.SMTP_HOST?.trim() && env.SMTP_USER?.trim() && env.SMTP_PASS?.trim());
+  const hasGmailAppPass = Boolean(env.GMAIL_APP_PASSWORD?.trim());
+  const hasResend = Boolean(env.RESEND_API_KEY?.trim());
+  const hasBrevo = Boolean(env.BREVO_API_KEY?.trim());
+
+  const brevoResult: EmailTransportStatus = {
+    configured: true,
+    mode: 'brevo',
+    senderEmail: brevoSenderEmail,
+    senderName: brevoSenderName,
+    formattedFrom: `"${brevoSenderName}" <${brevoSenderEmail}>`,
+    bulkGuidanceAr
+  };
+
+  if (preferredProvider === 'brevo' && hasBrevo) {
+    return brevoResult;
+  }
+
+  if (hasGmailOAuth && preferredProvider !== 'brevo') {
     return {
       configured: true,
       mode: 'gmail_oauth2',
-      senderEmail,
-      senderName,
-      formattedFrom,
+      senderEmail: defaultSenderEmail,
+      senderName: defaultSenderName,
+      formattedFrom: formattedDefaultFrom,
       bulkGuidanceAr
     };
   }
 
-  const hasSmtp = Boolean(env.SMTP_HOST?.trim() && env.SMTP_USER?.trim() && env.SMTP_PASS?.trim());
-  if (hasSmtp) {
+  if (hasSmtp && preferredProvider !== 'brevo') {
     return {
       configured: true,
       mode: 'smtp',
-      senderEmail,
-      senderName,
-      formattedFrom,
+      senderEmail: defaultSenderEmail,
+      senderName: defaultSenderName,
+      formattedFrom: formattedDefaultFrom,
       bulkGuidanceAr
     };
   }
 
-  const hasGmailAppPass = Boolean(env.GMAIL_APP_PASSWORD?.trim());
-  if (hasGmailAppPass) {
+  if (hasGmailAppPass && preferredProvider !== 'brevo') {
     return {
       configured: true,
       mode: 'gmail_smtp',
-      senderEmail,
-      senderName,
-      formattedFrom,
+      senderEmail: defaultSenderEmail,
+      senderName: defaultSenderName,
+      formattedFrom: formattedDefaultFrom,
       bulkGuidanceAr
     };
   }
 
-  const hasResend = Boolean(env.RESEND_API_KEY?.trim());
+  if (hasBrevo) {
+    return brevoResult;
+  }
+
   if (hasResend) {
     return {
       configured: true,
       mode: 'resend',
-      senderEmail,
-      senderName,
-      formattedFrom,
-      bulkGuidanceAr
-    };
-  }
-
-  const hasBrevo = Boolean(env.BREVO_API_KEY?.trim());
-  if (hasBrevo) {
-    return {
-      configured: true,
-      mode: 'brevo',
-      senderEmail,
-      senderName,
-      formattedFrom,
+      senderEmail: defaultSenderEmail,
+      senderName: defaultSenderName,
+      formattedFrom: formattedDefaultFrom,
       bulkGuidanceAr
     };
   }
@@ -107,9 +117,9 @@ export function detectEmailTransportStatus(env: Record<string, string | undefine
   return {
     configured: false,
     mode: 'unconfigured',
-    senderEmail,
-    senderName,
-    formattedFrom,
+    senderEmail: defaultSenderEmail,
+    senderName: defaultSenderName,
+    formattedFrom: formattedDefaultFrom,
     bulkGuidanceAr
   };
 }

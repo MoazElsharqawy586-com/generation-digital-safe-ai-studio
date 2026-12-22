@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
@@ -10,12 +11,6 @@ import { db, initDatabase, generateSafeCode, generateNextMemberNumber, saveMedia
 import { initLmsDatabase } from './server/lms-db.ts';
 import { initAcademyLiveDatabase } from './server/academy-db.ts';
 import {
-  BATCH_2026_CERTIFICATES,
-  BATCH_2026_META,
-  getBatch2026PdfUrlForCertNumber,
-  seedBatch2026Certificates
-} from './server/batchCertificates2026.ts';
-import {
   type AuthedRequest,
   SESSION_COOKIE_NAME,
   getFreshUserSession,
@@ -23,34 +18,6 @@ import {
   signSession,
   verifySession
 } from './server/auth.ts';
-import {
-  NATIONAL_ID_FORMAT_OK_AR,
-  NATIONAL_ID_GOV_DISCLAIMER_AR,
-  defaultGovernmentIdentityVerifier,
-  detectNationalIdConflicts,
-  maskEgyptianNationalId,
-  normalizeArabicDigits,
-  normalizeAsciiPhone,
-  parseEgyptianNationalId
-} from './server/nationalId.ts';
-import { evaluatePasswordPolicy } from './src/lib/passwordPolicy.ts';
-import { findCertificatesByArabicName } from './src/lib/arabicNormalize.ts';
-import {
-  ALLOWED_DOC_TYPES,
-  MAX_IDENTITY_IMAGE_BYTES,
-  getPrivateDocumentMeta,
-  inspectImageMagicBytes,
-  readPrivateDocumentBuffer,
-  savePrivateDocument,
-  verifyPrivateDocToken,
-  verifyUploadTokenForDoc,
-  type PrivateDocType
-} from './server/privateDocs.ts';
-import {
-  getOfficialSupportEmail,
-  sendMembershipApplicationAdminNotification,
-  sendTransactionalEmail
-} from './server/email.ts';
 import adminRoutes from './server/routes-admin.ts';
 import orgRouter from './server/routes-org.ts';
 import lmsAdminRouter from './server/routes-lms-admin.ts';
@@ -80,15 +47,14 @@ import {
   syncPublicSeoFiles,
   toPublicUrl
 } from './server/seo.ts';
+import { buildPublicRssFeedXml } from './server/rss.ts';
+import { seedGd2026CertificatesOnce } from './server/seedGdCertificates.ts';
+import { rankVerificationMatches } from './server/verifySearchLogic.ts';
 
 initDatabase();
 initLmsDatabase();
 initAcademyLiveDatabase();
-try {
-  seedBatch2026Certificates();
-} catch (err) {
-  console.error('Batch 2026 certificates seed warning:', err);
-}
+seedGd2026CertificatesOnce();
 
 const app = express();
 const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
@@ -165,61 +131,6 @@ app.get('/api/auth/setup-status', (_req, res) => {
   });
 });
 
-// ==================== AUTH RATE LIMITING ====================
-const loginAttemptBuckets = new Map<string, { fails: number; resetAt: number; lockedUntil: number }>();
-const resetAttemptBuckets = new Map<string, { count: number; resetAt: number }>();
-
-function getClientIp(req: express.Request): string {
-  return String(req.headers['x-forwarded-for'] || req.ip || req.socket?.remoteAddress || 'unknown')
-    .split(',')[0]
-    .trim();
-}
-
-function checkLoginLock(key: string): { locked: boolean; retryAfterSec: number } {
-  const now = Date.now();
-  const entry = loginAttemptBuckets.get(key);
-  if (!entry) return { locked: false, retryAfterSec: 0 };
-  if (entry.lockedUntil > now) {
-    return { locked: true, retryAfterSec: Math.ceil((entry.lockedUntil - now) / 1000) };
-  }
-  if (entry.resetAt < now) {
-    loginAttemptBuckets.delete(key);
-  }
-  return { locked: false, retryAfterSec: 0 };
-}
-
-function recordLoginFailure(key: string) {
-  const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
-  const maxFails = 8;
-  let entry = loginAttemptBuckets.get(key);
-  if (!entry || entry.resetAt < now) {
-    entry = { fails: 0, resetAt: now + windowMs, lockedUntil: 0 };
-  }
-  entry.fails += 1;
-  if (entry.fails >= maxFails) {
-    entry.lockedUntil = now + windowMs;
-  }
-  loginAttemptBuckets.set(key, entry);
-  if (loginAttemptBuckets.size > 5000) {
-    for (const [k, v] of loginAttemptBuckets.entries()) {
-      if (v.resetAt < now && v.lockedUntil < now) loginAttemptBuckets.delete(k);
-    }
-  }
-}
-
-function checkResetRateLimit(ip: string, maxRequests = 6, windowMs = 15 * 60 * 1000): boolean {
-  const now = Date.now();
-  const entry = resetAttemptBuckets.get(ip);
-  if (!entry || entry.resetAt < now) {
-    resetAttemptBuckets.set(ip, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (entry.count >= maxRequests) return false;
-  entry.count += 1;
-  return true;
-}
-
 app.post('/api/auth/bootstrap-admin', (req, res) => {
   const existingCount = (db.prepare("SELECT COUNT(*) as c FROM admins WHERE role = 'super_admin'").get() as { c: number }).c;
   if (existingCount > 0) {
@@ -232,9 +143,8 @@ app.post('/api/auth/bootstrap-admin', (req, res) => {
     res.status(403).json({ error: 'يجب استخدام البريد الإداري الرسمي للمبادرة: generationdigitalsafe@gmail.com' });
     return;
   }
-  const pwEval = evaluatePasswordPolicy(String(password || ''), { email: normalizedEmail });
-  if (!pwEval.valid) {
-    res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور لا تستوفي شروط الأمان المطلوبة.' });
+  if (!password || String(password).length < 8) {
+    res.status(400).json({ error: 'كلمة المرور يجب أن تكون 8 أحرف على الأقل' });
     return;
   }
   const hash = bcrypt.hashSync(String(password), 12);
@@ -254,22 +164,10 @@ app.post('/api/auth/bootstrap-admin', (req, res) => {
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body || {};
+  const { email, password } = req.body;
   const normalized = String(email || '').trim().toLowerCase();
-  const ip = getClientIp(req);
-  const limitKey = `${ip}|${normalized}`;
-  const lock = checkLoginLock(limitKey);
-  if (lock.locked) {
-    res.setHeader('Retry-After', String(lock.retryAfterSec));
-    res.status(429).json({
-      error: `تم تجاوز الحد المسموح لمحاولات تسجيل الدخول. يرجى المحاولة مرة أخرى بعد ${Math.ceil(lock.retryAfterSec / 60)} دقيقة.`
-    });
-    return;
-  }
-
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(normalized) as any;
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normalized) as any;
   if (!user || !bcrypt.compareSync(String(password || ''), user.password_hash)) {
-    recordLoginFailure(limitKey);
     res.status(401).json({ error: 'بيانات الدخول غير صحيحة' });
     return;
   }
@@ -277,7 +175,6 @@ app.post('/api/auth/login', (req, res) => {
     res.status(403).json({ error: 'هذا الحساب موقوف حاليًا' });
     return;
   }
-  loginAttemptBuckets.delete(limitKey);
   const session = getFreshUserSession(user.id);
   if (!session) {
     res.status(401).json({ error: 'تعذر تحميل الجلسة' });
@@ -290,22 +187,13 @@ app.post('/api/auth/login', (req, res) => {
 
 // Public registration strictly creates 'member' role — NEVER admin!
 app.post('/api/auth/register', (req, res) => {
-  const { name, email, password, confirm_password } = req.body || {};
-  const normalized = String(email || '').trim().toLowerCase();
-  if (!name || !normalized || !password) {
-    res.status(400).json({ error: 'الاسم والبريد الإلكتروني وكلمة المرور مطلوبة' });
+  const { name, email, password } = req.body;
+  if (!name || !email || !password || String(password).length < 8) {
+    res.status(400).json({ error: 'الاسم والبريد الإلكتروني وكلمة مرور (8 أحرف على الأقل) مطلوبة' });
     return;
   }
-  if (confirm_password !== undefined && String(confirm_password) !== String(password)) {
-    res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
-    return;
-  }
-  const pwEval = evaluatePasswordPolicy(String(password), { email: normalized });
-  if (!pwEval.valid) {
-    res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور لا تستوفي شروط الأمان المطلوبة.' });
-    return;
-  }
-  if (db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(normalized)) {
+  const normalized = String(email).trim().toLowerCase();
+  if (db.prepare('SELECT id FROM users WHERE email = ?').get(normalized)) {
     res.status(400).json({ error: 'البريد الإلكتروني مسجل بالفعل' });
     return;
   }
@@ -329,158 +217,14 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ success: true });
 });
 
-// Secure token-based password reset (hashed token + expiry + neutral anti-enumeration response)
-app.post('/api/auth/forgot-password', async (req, res) => {
-  const ip = getClientIp(req);
-  if (!checkResetRateLimit(ip)) {
-    res.status(429).json({ error: 'تم تجاوز الحد المسموح لطلبات استعادة كلمة المرور. يرجى المحاولة لاحقًا.' });
-    return;
-  }
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const neutralMsg = 'إذا كان البريد الإلكتروني مسجلًا لدينا، سيتم إرسال رابط آمن لإعادة تعيين كلمة المرور خلال لحظات.';
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-    res.json({ success: true, message: neutralMsg });
-    return;
-  }
-
-  try {
-    const user = db.prepare("SELECT id, name, email, status FROM users WHERE lower(email) = ? AND status = 'active'").get(email) as
-      | { id: number; name: string; email: string; status: string }
-      | undefined;
-
-    if (user) {
-      // Invalidate any previous unused tokens for this user
-      db.prepare("UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL").run(user.id);
-
-      const rawToken = crypto.randomBytes(32).toString('base64url');
-      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-
-      db.prepare(
-        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, request_ip)
-         VALUES (?, ?, ?, ?)`
-      ).run(user.id, tokenHash, expiresAt, ip);
-
-      const baseUrl = resolveBaseUrl(req);
-      const resetLink = `${baseUrl}/login?reset_token=${encodeURIComponent(rawToken)}`;
-
-      const supportEmail = getOfficialSupportEmail();
-      const safeName = String(user.name || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-      // Send email if configured (never expose rawToken in API response or audit logs)
-      await sendTransactionalEmail({
-        to: user.email,
-        replyTo: supportEmail,
-        subject: 'إعادة تعيين كلمة المرور — مبادرة جيل رقمي آمن – SAFE DIGITAL GENERATION',
-        category: 'password_reset',
-        relatedRef: `user:${user.id}`,
-        html: `<div dir="rtl" style="font-family:Cairo,Arial,sans-serif;max-width:560px;margin:auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;color:#0B2545">
-          <div style="background:#0B2545;color:#ffffff;padding:18px 24px">
-            <p style="margin:0 0 4px;font-size:12px;color:#5eead4;font-weight:700">مبادرة جيل رقمي آمن – SAFE DIGITAL GENERATION</p>
-            <h2 style="margin:0;font-size:18px">إعادة تعيين كلمة المرور</h2>
-          </div>
-          <div style="padding:24px">
-            <p>مرحبًا ${safeName}،</p>
-            <p>تم استلام طلب لإعادة تعيين كلمة المرور الخاصة بحسابك في مبادرة جيل رقمي آمن.</p>
-            <p style="margin:24px 0"><a href="${resetLink}" style="background:#13A89E;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold">إعادة تعيين كلمة المرور</a></p>
-            <p style="font-size:13px;color:#475569">ينتهي هذا الرابط خلال 30 دقيقة ولا يمكن استخدامه إلا مرة واحدة. إذا لم تطلب ذلك، يمكنك تجاهل هذه الرسالة بأمان.</p>
-            <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0" />
-            <p style="font-size:12px;color:#64748b;margin:0">للدعم والمساعدة الرسمية تواصل معنا عبر: <a href="mailto:${supportEmail}" style="color:#0E877F;font-weight:bold;text-decoration:none">${supportEmail}</a></p>
-          </div>
-        </div>`,
-        text: `مرحبًا ${user.name}، لإعادة تعيين كلمة المرور في مبادرة جيل رقمي آمن افتح الرابط التالي (صالح لمدة 30 دقيقة): ${resetLink}\nللدعم الرسمي: ${supportEmail}`
-      }).catch(() => {});
-
-      db.prepare(
-        `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-         VALUES (?, ?, 'password_reset_requested', 'user', ?, ?, ?)`
-      ).run(user.id, user.email, String(user.id), JSON.stringify({ expires_in_min: 30 }), ip);
-    }
-  } catch (err) {
-    console.error('forgot-password error:', err instanceof Error ? err.message : 'unknown');
-  }
-
-  res.json({ success: true, message: neutralMsg });
-});
-
-app.post('/api/auth/reset-password', (req, res) => {
-  const ip = getClientIp(req);
-  if (!checkResetRateLimit(ip, 10, 15 * 60 * 1000)) {
-    res.status(429).json({ error: 'تم تجاوز الحد المسموح للمحاولات. يرجى المحاولة لاحقًا.' });
-    return;
-  }
-  const rawToken = String(req.body?.token || '').trim();
-  const password = String(req.body?.password || '');
-  const confirmPassword = String(req.body?.confirm_password || '');
-
-  if (!rawToken || rawToken.length < 20) {
-    res.status(400).json({ error: 'رمز إعادة التعيين غير صالح أو منتهي الصلاحية.' });
-    return;
-  }
-  if (confirmPassword !== '' && password !== confirmPassword) {
-    res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
-    return;
-  }
-
-  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-  const row = db
-    .prepare(
-      `SELECT prt.*, u.email, u.status
-       FROM password_reset_tokens prt
-       JOIN users u ON u.id = prt.user_id
-       WHERE prt.token_hash = ?`
-    )
-    .get(tokenHash) as any;
-
-  if (!row || row.used_at || row.status !== 'active' || new Date(row.expires_at).getTime() < Date.now()) {
-    res.status(400).json({ error: 'رابط إعادة تعيين كلمة المرور غير صالح أو منتهي الصلاحية.' });
-    return;
-  }
-
-  const memberRow = db
-    .prepare('SELECT national_id_number, phone FROM members WHERE user_id = ? OR lower(email) = lower(?) LIMIT 1')
-    .get(row.user_id, row.email) as { national_id_number?: string; phone?: string } | undefined;
-
-  const pwEval = evaluatePasswordPolicy(password, {
-    nationalId: memberRow?.national_id_number || '',
-    phone: memberRow?.phone || '',
-    email: row.email
-  });
-  if (!pwEval.valid) {
-    res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور لا تستوفي شروط الأمان المطلوبة.' });
-    return;
-  }
-
-  const hash = bcrypt.hashSync(password, 12);
-  db.transaction(() => {
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, row.user_id);
-    db.prepare("UPDATE members SET password_updated_at = datetime('now') WHERE user_id = ?").run(row.user_id);
-    db.prepare("UPDATE password_reset_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL").run(row.user_id);
-    db.prepare(
-      `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-       VALUES (?, ?, 'password_reset_completed', 'user', ?, '{}', ?)`
-    ).run(row.user_id, row.email, String(row.user_id), ip);
-  })();
-
-  res.json({ success: true, message: 'تم تحديث كلمة المرور بنجاح. يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.' });
-});
-
 // Public member account password activation (verifies email + phone or member_number or application_number)
 app.post('/api/auth/activate-member-account', (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const identifier = String(req.body.identifier || req.body.verify_value || '').trim();
   const password = String(req.body.password || '');
-  const confirmPassword = req.body.confirm_password !== undefined ? String(req.body.confirm_password) : undefined;
 
-  if (!email || !identifier || !password) {
-    res.status(400).json({ error: 'البريد الإلكتروني ورقم الهاتف أو العضوية وكلمة المرور مطلوبة' });
-    return;
-  }
-  if (confirmPassword !== undefined && confirmPassword !== password) {
-    res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
+  if (!email || !identifier || password.length < 8) {
+    res.status(400).json({ error: 'البريد الإلكتروني ورقم الهاتف أو العضوية وكلمة مرور (8 أحرف على الأقل) مطلوبة' });
     return;
   }
 
@@ -510,16 +254,6 @@ app.post('/api/auth/activate-member-account', (req, res) => {
 
   if (!member) {
     res.status(404).json({ error: 'لم يتم العثور على سجل عضوية مطابق للبريد الإلكتروني ورقم الهاتف/العضوية المدخل' });
-    return;
-  }
-
-  const pwEval = evaluatePasswordPolicy(password, {
-    nationalId: member.national_id_number || '',
-    phone: member.phone || '',
-    email
-  });
-  if (!pwEval.valid) {
-    res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور لا تستوفي شروط الأمان المطلوبة.' });
     return;
   }
 
@@ -728,26 +462,6 @@ app.get('/api/public/bootstrap', (_req, res) => {
   res.json({ settings, committees, marqueePartners, brandLogos, joinQuestions, stats });
 });
 
-function deduplicateSiteUpdates(rows: any[]): any[] {
-  const seenIds = new Set<string>();
-  const seenSemantic = new Set<string>();
-  const result: any[] = [];
-  for (const row of rows) {
-    if (!row) continue;
-    const idKey = row.id != null ? String(row.id) : '';
-    if (idKey && seenIds.has(idKey)) continue;
-    const dateKey = String(row.published_at || row.created_at || '').trim().slice(0, 10);
-    const titleKey = String(row.title_ar || '').trim().replace(/\s+/g, ' ').toLowerCase();
-    const typeKey = String(row.update_type || '').trim().toLowerCase();
-    const semanticKey = `${typeKey}|${titleKey}|${dateKey}`;
-    if (titleKey && seenSemantic.has(semanticKey)) continue;
-    if (idKey) seenIds.add(idKey);
-    if (titleKey) seenSemantic.add(semanticKey);
-    result.push(row);
-  }
-  return result;
-}
-
 app.get('/api/public/home', (_req, res) => {
   const news = db
     .prepare("SELECT * FROM news WHERE status = 'published' ORDER BY published_at DESC LIMIT 6")
@@ -770,25 +484,22 @@ app.get('/api/public/home', (_req, res) => {
   const leadership = db
     .prepare('SELECT l.*, c.name_ar as committee_name FROM leadership l LEFT JOIN committees c ON c.id = l.committee_id WHERE l.is_active = 1 ORDER BY l.sort_order ASC LIMIT 6')
     .all();
-  const rawUpdates = db
-    .prepare('SELECT * FROM site_updates WHERE is_published = 1 ORDER BY published_at DESC, id DESC LIMIT 24')
+  const updates = db
+    .prepare('SELECT * FROM site_updates WHERE is_published = 1 ORDER BY published_at DESC, id DESC LIMIT 9')
     .all();
-  const updates = deduplicateSiteUpdates(rawUpdates).slice(0, 9);
   res.json({ news, events, trainings, projects, partners, gallery, leadership, updates });
 });
 
 app.get('/api/public/updates', (req, res) => {
   const limit = Math.max(1, Math.min(30, Number(req.query.limit || 12)));
-  const fetchLimit = Math.min(60, limit * 2);
   const updateType = String(req.query.type || '').trim();
-  const rawItems = updateType && updateType !== 'all'
+  const items = updateType && updateType !== 'all'
     ? db
         .prepare('SELECT * FROM site_updates WHERE is_published = 1 AND update_type = ? ORDER BY published_at DESC, id DESC LIMIT ?')
-        .all(updateType, fetchLimit)
+        .all(updateType, limit)
     : db
         .prepare('SELECT * FROM site_updates WHERE is_published = 1 ORDER BY published_at DESC, id DESC LIMIT ?')
-        .all(fetchLimit);
-  const items = deduplicateSiteUpdates(rawItems).slice(0, limit);
+        .all(limit);
   res.json({ items });
 });
 
@@ -807,16 +518,6 @@ app.get('/api/public/whatsapp/status', (_req, res) => {
   res.json({ configured: status.configured });
 });
 
-app.get('/api/public/newsletter/lists', async (_req, res) => {
-  try {
-    const { getPublicNewsletterLists } = await import('./server/newsletter.ts');
-    res.json(getPublicNewsletterLists());
-  } catch (err) {
-    console.error('Public newsletter lists error:', err);
-    res.status(500).json([]);
-  }
-});
-
 app.post('/api/public/newsletter/subscribe', async (req, res) => {
   try {
     const { subscribeToNewsletter } = await import('./server/newsletter.ts');
@@ -824,8 +525,7 @@ app.post('/api/public/newsletter/subscribe', async (req, res) => {
       email: String(req.body?.email || ''),
       fullName: String(req.body?.full_name || ''),
       consentGiven: req.body?.consent_given === true || req.body?.consent_given === 1,
-      consentSource: String(req.body?.consent_source || 'homepage_newsletter'),
-      listSlugs: req.body?.list_slugs ?? req.body?.lists
+      consentSource: String(req.body?.consent_source || 'homepage_newsletter')
     });
     res.status(result.statusCode).json(result);
   } catch (err: any) {
@@ -853,7 +553,7 @@ app.get('/api/public/newsletter/unsubscribe', async (req, res) => {
 app.post('/api/public/newsletter/unsubscribe', async (req, res) => {
   try {
     const { unsubscribeSubscriberByToken } = await import('./server/newsletter.ts');
-    const result = await unsubscribeSubscriberByToken(String(req.body?.token || req.query?.token || ''));
+    const result = unsubscribeSubscriberByToken(String(req.body?.token || req.query?.token || ''));
     res.status(result.statusCode).json(result);
   } catch (err) {
     console.error('Newsletter unsubscribe error:', err);
@@ -864,65 +564,11 @@ app.post('/api/public/newsletter/unsubscribe', async (req, res) => {
 app.post('/api/public/newsletter/resubscribe', async (req, res) => {
   try {
     const { resubscribeSubscriberByToken } = await import('./server/newsletter.ts');
-    const result = await resubscribeSubscriberByToken(String(req.body?.token || ''));
+    const result = resubscribeSubscriberByToken(String(req.body?.token || ''));
     res.status(result.statusCode).json(result);
   } catch (err) {
     console.error('Newsletter resubscribe error:', err);
     res.status(500).json({ ok: false, error: 'تعذر إعادة تفعيل الاشتراك.' });
-  }
-});
-
-app.post('/api/webhooks/brevo', async (req, res) => {
-  try {
-    const configuredSecret = String(process.env.BREVO_WEBHOOK_TOKEN || '').trim();
-    if (configuredSecret) {
-      const providedRaw =
-        String(req.query?.token || '').trim() ||
-        String(req.headers['x-brevo-webhook-token'] || '').trim() ||
-        String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-      const expectedBuf = Buffer.from(configuredSecret);
-      const providedBuf = Buffer.from(providedRaw);
-      const matched =
-        expectedBuf.length === providedBuf.length &&
-        crypto.timingSafeEqual(expectedBuf, providedBuf);
-      if (!matched) {
-        res.status(401).json({ ok: false, error: 'Unauthorized webhook token' });
-        return;
-      }
-    }
-    const { processBrevoWebhookPayload } = await import('./server/newsletter.ts');
-    const out = processBrevoWebhookPayload(req.body);
-    res.json({ ok: true, ...out });
-  } catch (err) {
-    console.error('Brevo webhook processing error:', err);
-    res.status(500).json({ ok: false });
-  }
-});
-
-app.post('/api/webhooks/resend', async (req, res) => {
-  try {
-    const configuredSecret = String(process.env.RESEND_WEBHOOK_TOKEN || '').trim();
-    if (configuredSecret) {
-      const providedRaw =
-        String(req.query?.token || '').trim() ||
-        String(req.headers['x-resend-webhook-token'] || '').trim() ||
-        String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-      const expectedBuf = Buffer.from(configuredSecret);
-      const providedBuf = Buffer.from(providedRaw);
-      const matched =
-        expectedBuf.length === providedBuf.length &&
-        crypto.timingSafeEqual(expectedBuf, providedBuf);
-      if (!matched) {
-        res.status(401).json({ ok: false, error: 'Unauthorized Resend webhook token' });
-        return;
-      }
-    }
-    const { processResendWebhookPayload } = await import('./server/newsletter.ts');
-    const out = processResendWebhookPayload(req.body);
-    res.json({ ok: true, ...out });
-  } catch (err) {
-    console.error('Resend webhook processing error:', err);
-    res.status(500).json({ ok: false });
   }
 });
 
@@ -1242,186 +888,6 @@ app.post('/api/public/upload-application-file', (req, res) => {
   });
 });
 
-// ==================== PRIVATE ENCRYPTED IDENTITY DOCUMENT UPLOADS & VIEWING ====================
-const identityMemoryUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_IDENTITY_IMAGE_BYTES },
-  fileFilter: (_req, file, cb) => {
-    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp'];
-    if (!allowedMimes.includes(String(file.mimetype || '').toLowerCase())) {
-      cb(new Error('صيغة الملف غير مسموحة. الصيغ المقبولة فقط: JPG، JPEG، PNG، WebP.'));
-      return;
-    }
-    if (ext && !allowedExts.includes(ext)) {
-      cb(new Error('امتداد الملف غير مسموح. الصيغ المقبولة فقط: JPG، JPEG، PNG، WebP.'));
-      return;
-    }
-    cb(null, true);
-  }
-});
-
-const identityUploadBuckets = new Map<string, { count: number; resetAt: number }>();
-function checkIdentityUploadRate(ip: string, maxRequests = 30, windowMs = 10 * 60 * 1000): boolean {
-  const now = Date.now();
-  const entry = identityUploadBuckets.get(ip);
-  if (!entry || entry.resetAt < now) {
-    identityUploadBuckets.set(ip, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (entry.count >= maxRequests) return false;
-  entry.count += 1;
-  return true;
-}
-
-app.post('/api/public/upload-identity-doc', (req, res) => {
-  const ip = getClientIp(req);
-  if (!checkIdentityUploadRate(ip)) {
-    res.status(429).json({ error: 'تم تجاوز الحد المسموح لرفع المستندات. يرجى الانتظار قليلًا.' });
-    return;
-  }
-  identityMemoryUpload.single('file')(req, res, (err) => {
-    if (err) {
-      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-        res.status(413).json({ error: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (5 ميجابايت).' });
-        return;
-      }
-      res.status(400).json({ error: err.message || 'تعذر رفع الصورة. تأكد من أنها JPG أو JPEG أو PNG أو WebP وبحد أقصى 5 ميجابايت.' });
-      return;
-    }
-    if (!req.file || !req.file.buffer) {
-      res.status(400).json({ error: 'لم يتم إرفاق أي صورة.' });
-      return;
-    }
-    const docType = String(req.body?.doc_type || '').trim();
-    if (!ALLOWED_DOC_TYPES.has(docType)) {
-      res.status(400).json({ error: 'نوع المستند غير صالح.' });
-      return;
-    }
-
-    const magic = inspectImageMagicBytes(req.file.buffer);
-    if (!magic.ok || !magic.mimeType || !magic.ext) {
-      res.status(400).json({ error: magic.errorAr || 'محتوى الملف لا يطابق صورة صالحة (JPG / JPEG / PNG / WebP).' });
-      return;
-    }
-
-    try {
-      const saved = savePrivateDocument({
-        buffer: req.file.buffer,
-        docType: docType as PrivateDocType,
-        mimeType: magic.mimeType,
-        ext: magic.ext
-      });
-      res.status(201).json({
-        success: true,
-        docId: saved.docId,
-        docType,
-        mimeType: saved.mimeType,
-        sizeBytes: saved.sizeBytes,
-        uploadToken: saved.uploadToken
-      });
-    } catch (saveErr) {
-      console.error('savePrivateDocument error:', saveErr instanceof Error ? saveErr.message : 'unknown');
-      res.status(500).json({ error: 'تعذر حفظ المستند بشكل آمن ومشفر.' });
-    }
-  });
-});
-
-// Temporary draft preview strictly for the uploader's own unattached document (requires exact uploadToken)
-app.get('/api/public/identity-doc-preview/:docId', (req, res) => {
-  const docId = String(req.params.docId || '').trim();
-  const uploadToken = String(req.query.t || '').trim();
-  if (!docId || !uploadToken) {
-    res.status(401).json({ error: 'غير مصرح' });
-    return;
-  }
-  const meta = getPrivateDocumentMeta(docId);
-  if (!meta || meta.application_id !== null || !verifyUploadTokenForDoc(docId, uploadToken)) {
-    res.status(403).json({ error: 'رابط المعاينة غير صالح أو منتهي الصلاحية' });
-    return;
-  }
-  const loaded = readPrivateDocumentBuffer(docId);
-  if (!loaded) {
-    res.status(404).json({ error: 'المستند غير موجود' });
-    return;
-  }
-  res.setHeader('Content-Type', loaded.meta.mime_type);
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', 'inline');
-  res.send(loaded.buffer);
-});
-
-// Short-lived signed private document endpoint for authorized admins ONLY (applications:review_identity)
-app.get('/api/private-docs/:token', requireAuth, (req: AuthedRequest, res) => {
-  const token = String(req.params.token || '').trim();
-  const verified = verifyPrivateDocToken(token);
-  if (!verified) {
-    res.status(403).json({ error: 'رابط عرض المستند غير صالح أو منتهي الصلاحية.' });
-    return;
-  }
-  if (!req.user || Number(req.user.userId) !== Number(verified.userId)) {
-    res.status(403).json({ error: 'هذا الرابط مخصص لمستخدم آخر.' });
-    return;
-  }
-  const perms = req.user.permissions || [];
-  const allowed =
-    req.user.adminRole === 'super_admin' ||
-    perms.includes('*') ||
-    perms.includes('applications:review_identity');
-  if (!allowed) {
-    res.status(403).json({ error: 'ليس لديك صلاحية الاطلاع على مستندات الهوية الحساسة.' });
-    return;
-  }
-
-  const loaded = readPrivateDocumentBuffer(verified.docId);
-  if (!loaded) {
-    res.status(404).json({ error: 'المستند غير موجود أو تم حذفه.' });
-    return;
-  }
-
-  let appNumber = '';
-  let maskedId = '';
-  if (loaded.meta.application_id) {
-    const appRow = db
-      .prepare('SELECT application_number, national_id_masked FROM membership_applications WHERE id = ?')
-      .get(loaded.meta.application_id) as { application_number?: string; national_id_masked?: string } | undefined;
-    appNumber = appRow?.application_number || '';
-    maskedId = appRow?.national_id_masked || '';
-  }
-
-  // Record every single view of sensitive identity documents in audit_logs (masked ID only)
-  try {
-    db.prepare(
-      `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-       VALUES (?, ?, 'identity_doc_viewed', 'membership_application', ?, ?, ?)`
-    ).run(
-      req.user.userId,
-      req.user.email,
-      String(loaded.meta.application_id || verified.docId),
-      JSON.stringify({
-        doc_id: verified.docId,
-        doc_type: loaded.meta.doc_type,
-        application_number: appNumber,
-        national_id_masked: maskedId
-      }),
-      getClientIp(req)
-    );
-  } catch (err) {
-    console.error('identity_doc_viewed audit error:', err);
-  }
-
-  res.setHeader('Content-Type', loaded.meta.mime_type);
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-  res.setHeader('Content-Disposition', 'inline');
-  res.send(loaded.buffer);
-});
-
 function parseEgyptianNationalIdServer(raw: string): { birthDate: string; gender: 'ذكر' | 'أنثى' } | null {
   const normalized = raw.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
   if (!/^[23]\d{13}$/.test(normalized)) return null;
@@ -1440,333 +906,53 @@ function parseEgyptianNationalIdServer(raw: string): { birthDate: string; gender
   return { birthDate, gender };
 }
 
-// Lightweight in-memory rate limiter for National ID check endpoint (protects against enumeration)
-const checkIdRateBuckets = new Map<string, { count: number; resetAt: number }>();
-function checkRateLimit(ip: string, maxRequests = 30, windowMs = 60_000): boolean {
-  const now = Date.now();
-  const bucket = checkIdRateBuckets.get(ip);
-  if (!bucket || now > bucket.resetAt) {
-    checkIdRateBuckets.set(ip, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (bucket.count >= maxRequests) return false;
-  bucket.count++;
-  return true;
-}
+app.post('/api/public/applications', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const toAsciiDigits = (v: unknown) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
 
-type ApplicantLookupStatus =
-  | 'new'
-  | 'active_member'
-  | 'pending_application'
-  | 'needs_info'
-  | 'rejected'
-  | 'incomplete_account';
+    const fullName = String(b.full_name || '').trim();
+    const normalizedEmail = String(b.email || '').trim().toLowerCase();
+    const normalizedWhatsapp = toAsciiDigits(b.whatsapp || b.phone);
+    const normalizedPhone = toAsciiDigits(b.phone || b.whatsapp);
+    const governorate = String(b.governorate || '').trim();
+    const universitySchool = String(b.university_school || '').trim();
+    const academicYear = String(b.academic_year || '').trim();
+    const age = toAsciiDigits(b.age || '');
 
-interface ApplicantLookupResult {
-  accountStatus: ApplicantLookupStatus;
-  messageAr: string;
-  canProceed: boolean;
-  canComplete: boolean;
-  matchedBy?: 'national_id' | 'email' | 'phone' | null;
-  applicationNumberMasked?: string;
-}
-
-function maskAppCode(code: string): string {
-  const c = String(code || '').trim();
-  if (c.length <= 5) return '***';
-  return `${c.slice(0, 4)}***${c.slice(-2)}`;
-}
-
-function lookupApplicantStatus(params: {
-  nationalId?: string;
-  email?: string;
-  phone?: string;
-  whatsapp?: string;
-  includeExactAppNumber?: boolean;
-}): ApplicantLookupResult {
-  const nid = normalizeArabicDigits(params.nationalId || '').replace(/\D/g, '');
-  const email = String(params.email || '').trim().toLowerCase();
-  const phone = normalizeAsciiPhone(params.phone || '');
-  const whatsapp = normalizeAsciiPhone(params.whatsapp || '');
-
-  // 1) Active existing member
-  if (nid) {
-    const memberByNid = db
-      .prepare("SELECT id FROM members WHERE status != 'archived' AND national_id_number = ? LIMIT 1")
-      .get(nid);
-    if (memberByNid) {
-      return {
-        accountStatus: 'active_member',
-        matchedBy: 'national_id',
-        canProceed: false,
-        canComplete: false,
-        messageAr: 'الرقم القومي مسجل بالفعل لعضو نشط في مبادرة جيل رقمي آمن. يمكنك تسجيل الدخول بحسابك أو التواصل مع الإدارة.'
-      };
+    if (!fullName || !normalizedEmail || !normalizedWhatsapp || !governorate) {
+      res.status(400).json({ error: 'الاسم الرباعي، البريد الإلكتروني، رقم الواتساب، والمحافظة حقول إلزامية' });
+      return;
     }
-  }
-  if (email) {
-    const memberByEmail = db
-      .prepare("SELECT id FROM members WHERE status != 'archived' AND lower(email) = lower(?) LIMIT 1")
-      .get(email);
-    if (memberByEmail) {
-      return {
-        accountStatus: 'active_member',
-        matchedBy: 'email',
-        canProceed: false,
-        canComplete: false,
-        messageAr: 'البريد الإلكتروني مسجل بالفعل لعضو في مبادرة جيل رقمي آمن. يمكنك تسجيل الدخول من صفحة الأعضاء.'
-      };
-    }
-  }
-  if (phone || whatsapp) {
-    const memberByPhone = db
-      .prepare(
-        "SELECT id FROM members WHERE status != 'archived' AND ((phone != '' AND phone IN (?, ?)) OR (whatsapp != '' AND whatsapp IN (?, ?))) LIMIT 1"
-      )
-      .get(phone || '__none__', whatsapp || '__none__', phone || '__none__', whatsapp || '__none__');
-    if (memberByPhone) {
-      return {
-        accountStatus: 'active_member',
-        matchedBy: 'phone',
-        canProceed: false,
-        canComplete: false,
-        messageAr: 'رقم الهاتف أو الواتساب مسجل بالفعل لعضو في المبادرة.'
-      };
-    }
-  }
 
-  // 2) Existing active application (pending / under_review / new / needs_info / accepted)
-  const checkAppQuery = (whereClause: string, args: unknown[], matchedBy: 'national_id' | 'email' | 'phone'): ApplicantLookupResult | null => {
-    const appRow = db
+    const normalizedNationalId = toAsciiDigits(b.national_id_number || '').replace(/\D/g, '');
+    let parsedId: { birthDate: string; gender: 'ذكر' | 'أنثى' } | null = null;
+    if (normalizedNationalId) {
+      parsedId = parseEgyptianNationalIdServer(normalizedNationalId);
+      if (!parsedId) {
+        res.status(400).json({ error: 'الرقم القومي المدخل غير صحيح (يجب أن يكون 14 رقمًا صحيحًا)' });
+        return;
+      }
+    }
+
+    // Prevent duplicate active membership applications (same email OR same phone/whatsapp)
+    const duplicateApp = db
       .prepare(
         `SELECT application_number, status
          FROM membership_applications
          WHERE COALESCE(is_archived, 0) = 0
            AND status != 'rejected'
-           AND (${whereClause})
+           AND (lower(email) = lower(?) OR (phone != '' AND phone = ?) OR (whatsapp != '' AND whatsapp = ?))
          ORDER BY id DESC LIMIT 1`
       )
-      .get(...args) as { application_number: string; status: string } | undefined;
+      .get(normalizedEmail, normalizedPhone, normalizedWhatsapp) as { application_number: string; status: string } | undefined;
 
-    if (!appRow) return null;
-    const codeDisplay = params.includeExactAppNumber ? appRow.application_number : maskAppCode(appRow.application_number);
-    if (appRow.status === 'needs_info') {
-      return {
-        accountStatus: 'needs_info',
-        matchedBy,
-        canProceed: false,
-        canComplete: true,
-        applicationNumberMasked: codeDisplay,
-        messageAr: `يوجد طلب انضمام سابق (${codeDisplay}) بحالة «مطلوب استكمال البيانات». يمكنك استكماله من تبويب «متابعة طلب» باستخدام رقم الطلب ورقم الهاتف.`
-      };
-    }
-    return {
-      accountStatus: 'pending_application',
-      matchedBy,
-      canProceed: false,
-      canComplete: false,
-      applicationNumberMasked: codeDisplay,
-      messageAr:
-        matchedBy === 'national_id'
-          ? `يوجد طلب انضمام مسجل مسبقًا بنفس الرقم القومي (${codeDisplay}) وهو قيد المراجعة حاليًا.`
-          : `يوجد طلب انضمام مسجل مسبقًا بنفس البريد الإلكتروني أو رقم الهاتف (${codeDisplay}). يمكنك متابعة حالة طلبك من تبويب المتابعة.`
-    };
-  };
-
-  if (nid) {
-    const hit = checkAppQuery("national_id_number != '' AND national_id_number = ?", [nid], 'national_id');
-    if (hit) return hit;
-  }
-  if (email) {
-    const hit = checkAppQuery("email != '' AND lower(email) = lower(?)", [email], 'email');
-    if (hit) return hit;
-  }
-  if (phone || whatsapp) {
-    const hit = checkAppQuery(
-      "((phone != '' AND phone IN (?, ?)) OR (whatsapp != '' AND whatsapp IN (?, ?)))",
-      [phone || '__none__', whatsapp || '__none__', phone || '__none__', whatsapp || '__none__'],
-      'phone'
-    );
-    if (hit) return hit;
-  }
-
-  // 3) Previously rejected application (allow re-apply with clear guidance)
-  const rejectedRow = nid
-    ? (db
-        .prepare(
-          `SELECT application_number FROM membership_applications
-           WHERE COALESCE(is_archived, 0) = 0 AND status = 'rejected' AND national_id_number = ?
-           ORDER BY id DESC LIMIT 1`
-        )
-        .get(nid) as { application_number: string } | undefined)
-    : undefined;
-  if (rejectedRow) {
-    return {
-      accountStatus: 'rejected',
-      matchedBy: 'national_id',
-      canProceed: true,
-      canComplete: false,
-      applicationNumberMasked: maskAppCode(rejectedRow.application_number),
-      messageAr: 'يوجد طلب سابق مرفوض لهذا الرقم القومي. يمكنك تقديم طلب انضمام جديد مع تحديث بياناتك وخبراتك.'
-    };
-  }
-
-  // 4) Registered account that has not completed a membership application
-  if (email) {
-    const existingUser = db
-      .prepare('SELECT id FROM users WHERE lower(email) = lower(?) LIMIT 1')
-      .get(email) as { id: number } | undefined;
-    if (existingUser) {
-      return {
-        accountStatus: 'incomplete_account',
-        matchedBy: 'email',
-        canProceed: true,
-        canComplete: false,
-        messageAr: 'يوجد حساب مسجل مسبقًا بهذا البريد الإلكتروني لم يستكمل طلب العضوية بعد. يمكنك إكمال التقديم الآن وسيتم ربط طلبك بالحساب الحالي.'
-      };
-    }
-  }
-
-  // 5) Brand-new applicant
-  return {
-    accountStatus: 'new',
-    matchedBy: null,
-    canProceed: true,
-    canComplete: false,
-    messageAr: 'الرقم القومي غير مسجل مسبقًا ويمكنك متابعة تقديم طلب الانضمام.'
-  };
-}
-
-// Instant format + duplicate check endpoint (never leaks full National ID or other applicants' PII)
-app.post('/api/public/applications/check-id', async (req, res) => {
-  const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
-  if (!checkRateLimit(ip, 30, 60_000)) {
-    res.status(429).json({ error: 'تم تجاوز الحد المسموح لطلبات التحقق مؤقتًا، يرجى الانتظار دقيقة.' });
-    return;
-  }
-  const b = req.body || {};
-  const rawNid = String(b.national_id_number || '');
-  const parsed = parseEgyptianNationalId(rawNid);
-
-  if (!parsed.isValid) {
-    res.status(400).json({
-      valid: false,
-      errorAr: parsed.errorAr || 'الرقم القومي المدخل غير صحيح',
-      accountStatus: null,
-      canProceed: false
-    });
-    return;
-  }
-
-  const conflicts = detectNationalIdConflicts(parsed, {
-    gender: b.gender ? String(b.gender) : undefined,
-    birthDate: b.birth_date ? String(b.birth_date) : undefined
-  });
-
-  const govCheck = await defaultGovernmentIdentityVerifier.verify({
-    nationalId: parsed.clean,
-    birthDateISO: parsed.birthDateISO
-  });
-
-  const lookup = lookupApplicantStatus({
-    nationalId: parsed.clean,
-    email: b.email ? String(b.email) : undefined,
-    phone: b.phone ? String(b.phone) : undefined,
-    whatsapp: b.whatsapp ? String(b.whatsapp) : undefined,
-    includeExactAppNumber: false
-  });
-
-  res.json({
-    valid: true,
-    formatMessageAr: NATIONAL_ID_FORMAT_OK_AR,
-    verificationStatus: govCheck.statusCode,
-    verificationMode: govCheck.mode,
-    governmentVerified: govCheck.verified,
-    disclaimerAr: govCheck.messageAr || NATIONAL_ID_GOV_DISCLAIMER_AR,
-    national_id_masked: maskEgyptianNationalId(parsed.clean),
-    parsed: {
-      birthDateISO: parsed.birthDateISO,
-      birthDateAr: parsed.birthDateAr,
-      gender: parsed.gender,
-      age: parsed.age,
-      governorateCode: parsed.governorateCode,
-      governorate: parsed.governorate
-    },
-    conflicts,
-    ...lookup
-  });
-});
-
-app.post('/api/public/applications', async (req, res) => {
-  try {
-    const b = req.body || {};
-    const toAsciiDigits = (v: unknown) => normalizeArabicDigits(String(v || '')).trim();
-
-    const fullName = String(b.full_name || '').trim();
-    const normalizedEmail = String(b.email || '').trim().toLowerCase();
-    const normalizedWhatsapp = normalizeAsciiPhone(b.whatsapp || b.phone);
-    const normalizedPhone = normalizeAsciiPhone(b.phone || b.whatsapp);
-    const governorate = String(b.governorate || '').trim();
-    const universitySchool = String(b.university_school || '').trim();
-    const academicYear = String(b.academic_year || '').trim();
-    const idempotencyKey = String(b.submission_idempotency_key || req.headers['idempotency-key'] || '').trim().slice(0, 120);
-
-    if (!fullName || !normalizedEmail || !normalizedPhone || !governorate) {
-      res.status(400).json({ error: 'الاسم الكامل، البريد الإلكتروني، رقم الهاتف، والمحافظة حقول إلزامية.' });
-      return;
-    }
-
-    if (fullName.split(/\s+/).filter(Boolean).length < 2) {
-      res.status(400).json({ error: 'يرجى إدخال الاسم بالكامل كما هو في البطاقة.' });
-      return;
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedEmail)) {
-      res.status(400).json({ error: 'صيغة البريد الإلكتروني غير صحيحة.' });
-      return;
-    }
-
-    const privacyConsent = b.privacy_consent === true || b.privacy_consent === 1 || b.privacy_consent === 'true';
-    const dataAccuracyDeclaration =
-      b.data_accuracy_declaration === true || b.data_accuracy_declaration === 1 || b.data_accuracy_declaration === 'true';
-    if (!privacyConsent || !dataAccuracyDeclaration) {
-      res.status(400).json({ error: 'يجب الموافقة على سياسة الخصوصية والإقرار بصحة البيانات قبل إرسال الطلب.' });
-      return;
-    }
-
-    // Validate Egyptian 14-digit National ID (required for all new applications)
-    const parsedId = parseEgyptianNationalId(String(b.national_id_number || ''));
-    if (!parsedId.isValid) {
-      res.status(400).json({ error: parsedId.errorAr || 'الرقم القومي المصري يجب أن يتكون من 14 رقمًا صحيحًا.' });
-      return;
-    }
-
-    // Reject conflicting gender or birth date if explicitly supplied
-    const conflicts = detectNationalIdConflicts(parsedId, {
-      gender: b.gender ? String(b.gender) : undefined,
-      birthDate: b.birth_date ? String(b.birth_date) : undefined
-    });
-    if (conflicts.length > 0) {
-      res.status(400).json({
-        error: conflicts.map((c) => c.messageAr).join(' '),
-        conflicts
+    if (duplicateApp) {
+      res.status(409).json({
+        error: `يوجد طلب انضمام مسجل بالفعل بنفس البريد الإلكتروني أو رقم الهاتف برقم (${duplicateApp.application_number}). يمكنك متابعة حالة طلبك من تبويب المتابعة.`
       });
       return;
     }
-
-    // Future-ready government verification hook (currently format_only — never claims gov verified)
-    const govCheck = await defaultGovernmentIdentityVerifier.verify({
-      nationalId: parsedId.clean,
-      fullName,
-      birthDateISO: parsedId.birthDateISO
-    });
-
-    const normalizedNationalId = parsedId.clean;
-    const maskedNationalId = maskEgyptianNationalId(normalizedNationalId);
-    const resolvedBirthDate = parsedId.birthDateISO;
-    const resolvedGender = parsedId.gender;
-    const resolvedAge = String(parsedId.age ?? toAsciiDigits(b.age || ''));
-    const birthGovernorate = parsedId.governorate;
 
     const prefCommitteeId = b.preferred_committee_id ? Number(b.preferred_committee_id) : null;
     const committeeRow = prefCommitteeId
@@ -1790,100 +976,9 @@ app.post('/api/public/applications', async (req, res) => {
     const trainingSpec = String(b.training_specialization || '').trim();
     const isCertifiedTrainer = Boolean(b.is_certified_trainer) ? 1 : 0;
 
-    const existingUserBeforeTx = db
-      .prepare('SELECT id FROM users WHERE lower(email) = lower(?) LIMIT 1')
-      .get(normalizedEmail) as { id: number } | undefined;
-
     const password = String(b.password || '');
-    const confirmPassword = b.confirm_password !== undefined ? String(b.confirm_password) : '';
-    if (!existingUserBeforeTx) {
-      if (!password) {
-        res.status(400).json({ error: 'إنشاء كلمة مرور قوية إلزامي لإتمام تسجيل الحساب.' });
-        return;
-      }
-      if (confirmPassword !== password) {
-        res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
-        return;
-      }
-      const pwEval = evaluatePasswordPolicy(password, {
-        nationalId: normalizedNationalId,
-        phone: normalizedPhone,
-        email: normalizedEmail
-      });
-      if (!pwEval.valid) {
-        res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور لا تستوفي شروط الأمان المطلوبة.' });
-        return;
-      }
-    } else if (password) {
-      // Only enforce if user voluntarily provided a password field
-      const pwEval = evaluatePasswordPolicy(password, {
-        nationalId: normalizedNationalId,
-        phone: normalizedPhone,
-        email: normalizedEmail
-      });
-      if (!pwEval.valid) {
-        res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور لا تستوفي شروط الأمان المطلوبة.' });
-        return;
-      }
-    }
-
-    // Mandatory encrypted private identity documents (personal photo + ID front + ID back)
-    const personalPhotoDocId = String(b.personal_photo_doc_id || '').trim();
-    const personalPhotoToken = String(b.personal_photo_upload_token || '').trim();
-    const idFrontDocId = String(b.id_front_doc_id || '').trim();
-    const idFrontToken = String(b.id_front_upload_token || '').trim();
-    const idBackDocId = String(b.id_back_doc_id || '').trim();
-    const idBackToken = String(b.id_back_upload_token || '').trim();
-    const photoPublicConsent =
-      b.photo_public_consent === true || b.photo_public_consent === 1 || b.photo_public_consent === 'true' ? 1 : 0;
-
-    if (!personalPhotoDocId || !personalPhotoToken) {
-      res.status(400).json({ error: 'الصورة الشخصية إلزامية لإتمام طلب الانضمام.' });
-      return;
-    }
-    if (!idFrontDocId || !idFrontToken || !idBackDocId || !idBackToken) {
-      res.status(400).json({ error: 'صورتا الوجه الأمامي والوجه الخلفي لبطاقة الرقم القومي إلزاميتان قبل إرسال الطلب.' });
-      return;
-    }
-    if (idFrontDocId === idBackDocId) {
-      res.status(400).json({ error: 'يرجى رفع صورة منفصلة للوجه الأمامي وصورة منفصلة للوجه الخلفي لبطاقة الرقم القومي.' });
-      return;
-    }
-
-    const photoMeta = getPrivateDocumentMeta(personalPhotoDocId);
-    const frontMeta = getPrivateDocumentMeta(idFrontDocId);
-    const backMeta = getPrivateDocumentMeta(idBackDocId);
-    if (
-      !photoMeta ||
-      photoMeta.doc_type !== 'personal_photo' ||
-      photoMeta.application_id !== null ||
-      !verifyUploadTokenForDoc(personalPhotoDocId, personalPhotoToken)
-    ) {
-      res.status(400).json({ error: 'تعذر التحقق من الصورة الشخصية المرفوعة، يرجى إعادة رفعها.' });
-      return;
-    }
-    if (
-      !frontMeta ||
-      frontMeta.doc_type !== 'id_front' ||
-      frontMeta.application_id !== null ||
-      !verifyUploadTokenForDoc(idFrontDocId, idFrontToken)
-    ) {
-      res.status(400).json({ error: 'تعذر التحقق من صورة الوجه الأمامي للبطاقة، يرجى إعادة رفعها.' });
-      return;
-    }
-    if (
-      !backMeta ||
-      backMeta.doc_type !== 'id_back' ||
-      backMeta.application_id !== null ||
-      !verifyUploadTokenForDoc(idBackDocId, idBackToken)
-    ) {
-      res.status(400).json({ error: 'تعذر التحقق من صورة الوجه الخلفي للبطاقة، يرجى إعادة رفعها.' });
-      return;
-    }
-
-    const portfolioUrl = String(b.portfolio_url || '').trim();
-    if (portfolioUrl && !/^https?:\/\/\S+$/i.test(portfolioUrl)) {
-      res.status(400).json({ error: 'رابط معرض الأعمال أو الحساب الشخصي يجب أن يبدأ بـ https:// أو http://.' });
+    if (password && password.length < 8) {
+      res.status(400).json({ error: 'كلمة المرور يجب أن تكون 8 أحرف على الأقل عند إدخالها' });
       return;
     }
 
@@ -1921,287 +1016,126 @@ app.post('/api/public/applications', async (req, res) => {
       }
     }
 
-    // Atomic SQLite IMMEDIATE transaction prevents duplicate race conditions & double-submits
-    type TxOutcome =
-      | { ok: true; id: number | bigint; application_number: string; linkedExistingAccount: boolean; reappliedAfterRejection: boolean }
-      | { ok: false; status: number; error: string; accountStatus: string; canComplete?: boolean; existingCodeMasked?: string };
-
-    const submitTx = db.transaction((): TxOutcome => {
-      // Idempotency guard against rapid double-clicks / retries
-      if (idempotencyKey) {
-        const prevByKey = db
-          .prepare('SELECT application_number, status FROM membership_applications WHERE submission_idempotency_key = ? LIMIT 1')
-          .get(idempotencyKey) as { application_number: string; status: string } | undefined;
-        if (prevByKey) {
-          return {
-            ok: false,
-            status: 409,
-            accountStatus: 'pending_application',
-            existingCodeMasked: prevByKey.application_number,
-            error: `تم استلام هذا الطلب بالفعل برقم (${prevByKey.application_number})، ولا داعي لإرساله مرة أخرى.`
-          };
-        }
-      }
-
-      const lookup = lookupApplicantStatus({
-        nationalId: normalizedNationalId,
-        email: normalizedEmail,
-        phone: normalizedPhone,
-        whatsapp: normalizedWhatsapp,
-        includeExactAppNumber: false
-      });
-
-      if (!lookup.canProceed) {
-        return {
-          ok: false,
-          status: 409,
-          accountStatus: lookup.accountStatus,
-          canComplete: lookup.canComplete,
-          existingCodeMasked: lookup.applicationNumberMasked,
-          error: lookup.messageAr
-        };
-      }
-
-      // Check existing user account (never overwrite existing password/role!)
-      const existingUser = db
-        .prepare('SELECT id FROM users WHERE lower(email) = lower(?) LIMIT 1')
-        .get(normalizedEmail) as { id: number } | undefined;
-      if (password && !existingUser) {
-        const passwordHash = bcrypt.hashSync(password, 12);
-        db.prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')").run(
-          fullName,
-          normalizedEmail,
-          passwordHash
-        );
-      }
-
-      const appNumber = generateSafeCode('APP');
-      const nowIso = new Date().toISOString();
-
-      // STRICT APPROVAL GATE: status ALWAYS starts as 'under_review'; NEVER auto-create a member or grant RBAC
-      const info = db
-        .prepare(
-          `INSERT INTO membership_applications (
-            application_number, full_name, avatar_url, birth_date, gender, age, birth_governorate, marital_status,
-            governorate, area, detailed_address, phone, whatsapp, email,
-            education_status, qualification, university_school, major, academic_year, graduation_year, current_job, employer,
-            experiences, volunteer_activities, community_participations, training_courses, portfolio_url,
-            skills, interests, preferred_committee_id, assigned_committee_id,
-            reason, expected_contribution, availability, cv_url,
-            national_id_number, national_id_masked, id_verification_status,
-            national_id_front_url, national_id_back_url,
-            custom_answers_json, self_intro, join_motivation, initiative_impression, learning_goals,
-            committee_experience, can_commit, weekly_hours, prev_entity_experience, conflict_handling,
-            unique_strength, inquiries, additional_notes, desired_admin_role,
-            trainer_certificate_url, is_certified_trainer, cert_issuer, cert_number, training_specialization,
-            trainer_request_status, privacy_consent, privacy_consent_at, data_accuracy_declaration,
-            personal_photo_doc_id, id_front_doc_id, id_back_doc_id, docs_review_status, photo_public_consent,
-            submission_idempotency_key, status, admin_notes, updated_at
-          ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?,
-            ?, ?, ?, NULL,
-            ?, ?, ?, ?,
-            ?, ?, ?,
-            '', '',
-            ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?,
-            ?, ?, ?, ?,
-            ?, ?, ?, ?, ?,
-            ?, 1, ?, 1,
-            ?, ?, ?, 'unreviewed', ?,
-            ?, 'under_review', '', datetime('now')
-          )`
-        )
-        .run(
-          appNumber,
-          fullName,
-          '',
-          resolvedBirthDate,
-          resolvedGender,
-          resolvedAge,
-          birthGovernorate,
-          String(b.marital_status || ''),
-          governorate,
-          String(b.area || ''),
-          String(b.detailed_address || ''),
-          normalizedPhone,
-          normalizedWhatsapp,
-          normalizedEmail,
-          String(b.education_status || b.qualification || ''),
-          String(b.qualification || ''),
-          universitySchool,
-          String(b.major || ''),
-          academicYear,
-          String(b.graduation_year || ''),
-          String(b.current_job || ''),
-          String(b.employer || ''),
-          String(b.experiences || b.committee_experience || ''),
-          String(b.volunteer_activities || ''),
-          String(b.community_participations || ''),
-          String(b.training_courses || ''),
-          portfolioUrl,
-          String(b.skills || ''),
-          String(b.interests || ''),
-          prefCommitteeId,
-          String(b.reason || b.join_motivation || ''),
-          String(b.expected_contribution || ''),
-          String(b.availability || b.weekly_hours || ''),
-          String(b.cv_url || ''),
-          normalizedNationalId,
-          maskedNationalId,
-          govCheck.statusCode,
-          JSON.stringify(customAnswers),
-          String(b.self_intro || ''),
-          String(b.join_motivation || ''),
-          String(b.initiative_impression || ''),
-          String(b.learning_goals || ''),
-          String(b.committee_experience || ''),
-          String(b.can_commit || 'نعم، ألتزم بالكامل'),
-          String(b.weekly_hours || ''),
-          String(b.prev_entity_experience || ''),
-          String(b.conflict_handling || ''),
-          String(b.unique_strength || ''),
-          String(b.inquiries || ''),
-          String(b.additional_notes || b.inquiries || ''),
-          String(b.desired_admin_role || ''),
-          trainerCertificateUrl,
-          isCertifiedTrainer,
-          certIssuer,
-          certNumber,
-          trainingSpec,
-          isTrainingCommittee || trainerCertificateUrl ? 'pending' : 'none',
-          nowIso,
-          personalPhotoDocId,
-          idFrontDocId,
-          idBackDocId,
-          photoPublicConsent,
-          idempotencyKey
-        );
-
-      // Attach encrypted documents to application & invalidate upload preview tokens
-      const attachDoc = db.prepare("UPDATE private_documents SET application_id = ?, upload_session_token = '' WHERE id = ?");
-      attachDoc.run(info.lastInsertRowid, personalPhotoDocId);
-      attachDoc.run(info.lastInsertRowid, idFrontDocId);
-      attachDoc.run(info.lastInsertRowid, idBackDocId);
-
-      // Audit log with MASKED National ID ONLY (zero plaintext 14-digit ID or raw images in logs)
-      db.prepare(
-        `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-         VALUES (NULL, ?, 'application_submitted', 'membership_application', ?, ?, ?)`
-      ).run(
-        'public_applicant',
-        String(info.lastInsertRowid),
-        JSON.stringify({
-          application_number: appNumber,
-          national_id_masked: maskedNationalId,
-          id_verification_status: govCheck.statusCode,
-          has_encrypted_docs: true,
-          docs_review_status: 'unreviewed',
-          photo_public_consent: Boolean(photoPublicConsent),
-          preferred_committee_id: prefCommitteeId,
-          governorate,
-          linked_existing_account: Boolean(existingUser),
-          reapplied_after_rejection: lookup.accountStatus === 'rejected'
-        }),
-        getClientIp(req)
+    // Create optional member-only account ONLY if password supplied and email not registered (strictly role='member', NEVER admin)
+    if (password && !db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(normalizedEmail)) {
+      const passwordHash = bcrypt.hashSync(password, 12);
+      db.prepare("INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'member', 'active')").run(
+        fullName,
+        normalizedEmail,
+        passwordHash
       );
-
-      return {
-        ok: true,
-        id: info.lastInsertRowid,
-        application_number: appNumber,
-        linkedExistingAccount: Boolean(existingUser),
-        reappliedAfterRejection: lookup.accountStatus === 'rejected'
-      };
-    });
-
-    const outcome = submitTx.immediate();
-
-    if (!outcome.ok) {
-      res.status(outcome.status).json({
-        error: outcome.error,
-        accountStatus: outcome.accountStatus,
-        canComplete: outcome.canComplete || false,
-        existing_code_masked: outcome.existingCodeMasked
-      });
-      return;
     }
+
+    const appNumber = generateSafeCode('APP');
+    const resolvedBirthDate = parsedId?.birthDate || String(b.birth_date || '');
+    const resolvedGender = parsedId?.gender || String(b.gender || '');
+
+    // STRICT APPROVAL GATE: status ALWAYS starts as 'new'; NEVER auto-create a member or grant RBAC on submission
+    const info = db
+      .prepare(
+        `INSERT INTO membership_applications (
+          application_number, full_name, avatar_url, birth_date, gender, age, governorate, area,
+          phone, whatsapp, email, qualification, university_school, major, academic_year, graduation_year,
+          experiences, skills, interests, preferred_committee_id, assigned_committee_id,
+          reason, availability, cv_url, national_id_number, national_id_front_url, national_id_back_url,
+          custom_answers_json, self_intro, join_motivation, initiative_impression, learning_goals,
+          committee_experience, can_commit, weekly_hours, prev_entity_experience, conflict_handling,
+          unique_strength, inquiries, desired_admin_role,
+          trainer_certificate_url, is_certified_trainer, cert_issuer, cert_number, training_specialization,
+          trainer_request_status, status, admin_notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', '')`
+      )
+      .run(
+        appNumber,
+        fullName,
+        String(b.avatar_url || ''),
+        resolvedBirthDate,
+        resolvedGender,
+        age,
+        governorate,
+        String(b.area || ''),
+        normalizedPhone,
+        normalizedWhatsapp,
+        normalizedEmail,
+        String(b.qualification || ''),
+        universitySchool,
+        String(b.major || ''),
+        academicYear,
+        String(b.graduation_year || ''),
+        String(b.experiences || b.committee_experience || ''),
+        String(b.skills || ''),
+        String(b.interests || ''),
+        prefCommitteeId,
+        String(b.reason || b.join_motivation || ''),
+        String(b.availability || b.weekly_hours || ''),
+        String(b.cv_url || ''),
+        normalizedNationalId,
+        String(b.national_id_front_url || ''),
+        String(b.national_id_back_url || ''),
+        JSON.stringify(customAnswers),
+        String(b.self_intro || ''),
+        String(b.join_motivation || ''),
+        String(b.initiative_impression || ''),
+        String(b.learning_goals || ''),
+        String(b.committee_experience || ''),
+        String(b.can_commit || 'نعم'),
+        String(b.weekly_hours || ''),
+        String(b.prev_entity_experience || ''),
+        String(b.conflict_handling || ''),
+        String(b.unique_strength || ''),
+        String(b.inquiries || ''),
+        String(b.desired_admin_role || ''),
+        trainerCertificateUrl,
+        isCertifiedTrainer,
+        certIssuer,
+        certNumber,
+        trainingSpec,
+        isTrainingCommittee || trainerCertificateUrl ? 'pending' : 'none'
+      );
 
     createAdminNotification({
       targetRole: 'membership_manager',
       titleAr: 'طلب عضوية / تطوع جديد للمراجعة',
-      messageAr: `تقدم ${fullName} بطلب انضمام رقم ${outcome.application_number}${committeeRow ? ` — ${committeeRow.name_ar}` : ''} (قيد المراجعة)`,
+      messageAr: `تقدم ${fullName} بطلب انضمام رقم ${appNumber}${committeeRow ? ` — ${committeeRow.name_ar}` : ''} (قيد المراجعة)`,
       refType: 'application',
-      refId: outcome.application_number,
+      refId: appNumber,
       linkTab: 'applications',
       linkUrl: '/admin?tab=applications',
-      dedupKey: `application:${outcome.application_number}`
+      dedupKey: `application:${appNumber}`
     });
-
-    sendMembershipApplicationAdminNotification({
-      applicationNumber: outcome.application_number,
-      applicantName: fullName,
-      applicantEmail: normalizedEmail,
-      governorate,
-      committeeName: committeeRow?.name_ar || '',
-      nationalIdMasked: maskedNationalId,
-      idVerificationStatus: govCheck.statusCode
-    }).catch(() => {});
 
     broadcastLiveSync('applications');
 
     res.status(201).json({
       success: true,
-      id: outcome.id,
-      application_number: outcome.application_number,
-      national_id_masked: maskedNationalId,
-      id_verification_status: govCheck.statusCode,
-      disclaimerAr: NATIONAL_ID_GOV_DISCLAIMER_AR,
-      status: 'under_review',
-      status_label_ar: 'قيد المراجعة',
-      linkedExistingAccount: outcome.linkedExistingAccount,
-      reappliedAfterRejection: outcome.reappliedAfterRejection,
-      message: 'تم استلام طلب الانضمام بنجاح وحفظه بحالة «قيد المراجعة». سيتم التواصل معك فور مراجعة الطلب من إدارة الموارد البشرية.'
+      id: info.lastInsertRowid,
+      application_number: appNumber,
+      status: 'new',
+      message: 'تم استلام طلب الانضمام بنجاح وحفظه بحالة (جديد — قيد المراجعة). سيتم التواصل معك فور مراجعة الطلب من إدارة الموارد البشرية.'
     });
-  } catch (err: any) {
-    if (err && String(err.code || '').startsWith('SQLITE_CONSTRAINT')) {
-      res.status(409).json({
-        error: 'يوجد طلب انضمام أو عضوية مسجلة بالفعل بنفس البيانات الأساسية. يمكنك متابعة حالة طلبك من تبويب المتابعة.',
-        accountStatus: 'pending_application'
-      });
-      return;
-    }
-    console.error('Error in POST /api/public/applications:', err?.message || 'unknown_error');
-    res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الطلب، يرجى المحاولة مرة أخرى.' });
+  } catch (err) {
+    console.error('Error in POST /api/public/applications:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الطلب، يرجى المحاولة مرة أخرى' });
   }
 });
 
-// Safe application status check (requires BOTH application_number and phone — never exposes full National ID or other applicants)
+// Safe application status check (requires BOTH application_number and phone — never exposes other applicants)
 app.get('/api/public/applications/status', (req, res) => {
-  const code = normalizeArabicDigits(String(req.query.code || '')).trim().toUpperCase();
-  const phone = normalizeAsciiPhone(req.query.phone || '');
+  const code = String(req.query.code || '').trim().toUpperCase();
+  const phone = String(req.query.phone || '').trim();
   if (!code || !phone) {
     res.status(400).json({ error: 'أدخل رقم الطلب ورقم الهاتف' });
     return;
   }
   const row = db
     .prepare(
-      `SELECT a.application_number, a.full_name, a.status, a.admin_notes, a.rejection_reason,
-              a.national_id_masked, a.birth_governorate, a.id_verification_status,
-              a.created_at, a.updated_at, a.reviewed_at,
-              a.governorate, a.area, a.detailed_address, a.email, a.whatsapp,
-              a.education_status, a.qualification, a.university_school, a.major, a.current_job, a.employer,
-              a.experiences, a.skills, a.volunteer_activities, a.community_participations, a.training_courses, a.portfolio_url,
-              a.join_motivation, a.expected_contribution, a.interests, a.weekly_hours, a.additional_notes,
+      `SELECT a.application_number, a.full_name, a.status, a.admin_notes, a.created_at, a.reviewed_at,
               c.name_ar as assigned_committee_name
        FROM membership_applications a
        LEFT JOIN committees c ON c.id = COALESCE(a.assigned_committee_id, a.preferred_committee_id)
-       WHERE upper(a.application_number) = ? AND (a.phone = ? OR a.whatsapp = ?)`
+       WHERE upper(a.application_number) = ? AND a.phone = ?`
     )
-    .get(code, phone, phone) as any;
+    .get(code, phone) as any;
 
   if (!row) {
     res.status(404).json({ error: 'لم يتم العثور على طلب مطابق لهذه البيانات' });
@@ -2210,100 +1144,13 @@ app.get('/api/public/applications/status', (req, res) => {
 
   let memberCard: any = null;
   if (row.status === 'accepted') {
-    const member = db.prepare('SELECT id, member_number FROM members WHERE phone = ? OR whatsapp = ?').get(phone, phone) as any;
+    const member = db.prepare('SELECT id, member_number FROM members WHERE phone = ?').get(phone) as any;
     if (member) {
       const card = db.prepare('SELECT card_number FROM membership_cards WHERE member_id = ? ORDER BY id DESC LIMIT 1').get(member.id) as any;
       memberCard = { member_number: member.member_number, card_number: card?.card_number || null };
     }
   }
   res.json({ application: row, memberCard });
-});
-
-// Safe completion endpoint for applications in 'needs_info' status (requires code + phone)
-app.patch('/api/public/applications/complete', (req, res) => {
-  const b = req.body || {};
-  const code = normalizeArabicDigits(String(b.application_number || '')).trim().toUpperCase();
-  const phone = normalizeAsciiPhone(b.phone || '');
-  if (!code || !phone) {
-    res.status(400).json({ error: 'رقم الطلب ورقم الهاتف مطلوبان لاستكمال البيانات.' });
-    return;
-  }
-  const existing = db
-    .prepare('SELECT * FROM membership_applications WHERE upper(application_number) = ? AND (phone = ? OR whatsapp = ?) LIMIT 1')
-    .get(code, phone, phone) as any;
-  if (!existing) {
-    res.status(404).json({ error: 'لم يتم العثور على طلب مطابق لهذه البيانات.' });
-    return;
-  }
-  if (existing.status !== 'needs_info') {
-    res.status(400).json({ error: 'لا يمكن تعديل الطلب حاليًا لأنه ليس في حالة «مطلوب استكمال البيانات».' });
-    return;
-  }
-
-  const portfolioUrl = b.portfolio_url !== undefined ? String(b.portfolio_url || '').trim() : existing.portfolio_url;
-  if (portfolioUrl && !/^https?:\/\/\S+$/i.test(portfolioUrl)) {
-    res.status(400).json({ error: 'رابط معرض الأعمال يجب أن يبدأ بـ https:// أو http://.' });
-    return;
-  }
-
-  db.prepare(
-    `UPDATE membership_applications
-     SET detailed_address = ?, education_status = ?, university_school = ?, major = ?,
-         current_job = ?, employer = ?, experiences = ?, skills = ?,
-         volunteer_activities = ?, community_participations = ?, training_courses = ?, portfolio_url = ?,
-         join_motivation = ?, expected_contribution = ?, weekly_hours = ?, additional_notes = ?,
-         status = 'under_review', updated_at = datetime('now')
-     WHERE id = ?`
-  ).run(
-    b.detailed_address ?? existing.detailed_address ?? '',
-    b.education_status ?? existing.education_status ?? '',
-    b.university_school ?? existing.university_school ?? '',
-    b.major ?? existing.major ?? '',
-    b.current_job ?? existing.current_job ?? '',
-    b.employer ?? existing.employer ?? '',
-    b.experiences ?? existing.experiences ?? '',
-    b.skills ?? existing.skills ?? '',
-    b.volunteer_activities ?? existing.volunteer_activities ?? '',
-    b.community_participations ?? existing.community_participations ?? '',
-    b.training_courses ?? existing.training_courses ?? '',
-    portfolioUrl,
-    b.join_motivation ?? existing.join_motivation ?? '',
-    b.expected_contribution ?? existing.expected_contribution ?? '',
-    b.weekly_hours ?? existing.weekly_hours ?? '',
-    b.additional_notes ?? existing.additional_notes ?? '',
-    existing.id
-  );
-
-  db.prepare(
-    `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-     VALUES (NULL, ?, 'application_completed_by_applicant', 'membership_application', ?, ?, ?)`
-  ).run(
-    'public_applicant',
-    String(existing.id),
-    JSON.stringify({
-      application_number: existing.application_number,
-      national_id_masked: existing.national_id_masked || maskEgyptianNationalId(existing.national_id_number || '')
-    }),
-    String(req.ip || req.socket?.remoteAddress || '')
-  );
-
-  createAdminNotification({
-    targetRole: 'membership_manager',
-    titleAr: 'تم استكمال بيانات طلب عضوية',
-    messageAr: `استكمل المتقدم ${existing.full_name} بيانات الطلب رقم ${existing.application_number} وتمت إعادته للمراجعة.`,
-    refType: 'application',
-    refId: existing.application_number,
-    linkTab: 'applications',
-    linkUrl: '/admin?tab=applications',
-    dedupKey: `application_complete:${existing.application_number}:${Date.now()}`
-  });
-
-  broadcastLiveSync('applications');
-  res.json({
-    success: true,
-    status: 'under_review',
-    message: 'تم إرسال البيانات المستكملة بنجاح وأُعيد الطلب إلى حالة «قيد المراجعة».'
-  });
 });
 
 app.post('/api/public/contact', (req, res) => {
@@ -2358,7 +1205,7 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
   const normalizedCode = rawCode.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
   const paddedNumeric = /^\d+$/.test(normalizedCode) && normalizedCode.length <= 6 ? normalizedCode.padStart(6, '0') : normalizedCode;
 
-  const row = db
+  let row = db
     .prepare(
       `SELECT mc.id, mc.card_number, mc.issue_date, mc.expiry_date, mc.status as card_status, mc.design_id,
               mc.card_version, mc.template_version, mc.suspend_reason,
@@ -2383,6 +1230,43 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
     )
     .get(normalizedCode, normalizedCode, paddedNumeric, normalizedCode, normalizedCode) as any;
 
+  let matchedCards: any[] = [];
+  let matchType: 'exact_code' | 'exact_name' | 'partial_name' = 'exact_code';
+
+  if (!row && !/^\d+$/.test(normalizedCode) && normalizedCode.length >= 2) {
+    const allCards = db
+      .prepare(
+        `SELECT mc.id, mc.card_number, mc.issue_date, mc.expiry_date, mc.status as card_status, mc.design_id,
+                mc.card_version, mc.template_version, mc.suspend_reason,
+                m.full_name, m.full_name_en, m.member_number, m.avatar_url, m.governorate, m.position_title, m.status as member_status,
+                c.name_ar as committee_name, c.name_en as committee_name_en
+         FROM membership_cards mc
+         JOIN members m ON m.id = mc.member_id
+         LEFT JOIN committees c ON c.id = m.committee_id
+         WHERE mc.status != 'archived'
+         ORDER BY mc.id DESC`
+      )
+      .all() as any[];
+
+    const ranked = rankVerificationMatches(allCards, rawCode, (r) => ({
+      name: r.full_name,
+      codes: [r.card_number, r.member_number]
+    }), { minNameLength: 2, limit: 20 });
+
+    if (ranked.length > 0) {
+      row = ranked[0].record;
+      matchType = ranked[0].matchType;
+      matchedCards = ranked.map((r) => ({
+        card_number: r.record.card_number,
+        member_number: r.record.member_number,
+        full_name: r.record.full_name,
+        position_title: r.record.position_title,
+        committee_name: r.record.committee_name,
+        status: r.record.card_status
+      }));
+    }
+  }
+
   if (!row) {
     if (/^[23]\d{13}$/.test(normalizedCode)) {
       const pendingApp = db
@@ -2397,7 +1281,7 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
         return;
       }
     }
-    res.status(404).json({ valid: false, error: 'رقم الكارنيه أو رقم العضوية غير مسجل' });
+    res.status(404).json({ valid: false, error: 'الاسم أو رقم الكارنيه غير مسجل' });
     return;
   }
 
@@ -2425,6 +1309,9 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
     valid,
     statusLabel,
     isLegacy,
+    matchType,
+    matchCount: matchedCards.length || 1,
+    matches: matchedCards,
     card: row,
     design,
     logos,
@@ -2434,111 +1321,71 @@ app.get('/api/public/verify/card/:cardNumber', async (req, res) => {
 });
 
 app.get('/api/public/verify/certificate/:certNumber', async (req, res) => {
-  const code = String(req.params.certNumber || '').trim();
-  if (!code) {
-    res.status(400).json({ valid: false, error: 'أدخل رقم الشهادة أو اسم صاحب الشهادة' });
-    return;
-  }
-
-  const baseSelect = `
-    SELECT cert.certificate_number, cert.recipient_name, cert.course_title, cert.issue_date, cert.trainer_name, cert.template_style,
-           cert.activity_type, cert.hours_count, cert.days_count, cert.start_date, cert.end_date, cert.program_type,
-           cert.official_signer_name, cert.official_signer_title, cert.signature_url, cert.stamp_url,
-           cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
-           cert.primary_color, cert.accent_color, cert.status, cert.status_reason, cert.revocation_reason,
-           COALESCE(cert.is_published, 1) as is_published,
-           COALESCE(NULLIF(cert.certificate_image_url, ''), NULLIF(t.certificate_template_url, ''), t.certificate_image_url, '') as certificate_image_url,
-           COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
-           COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
-           COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
-           COALESCE(NULLIF(cert.organizer_snapshot, ''), t.organizer_ar, 'مبادرة جيل رقمي آمن') as organizer_snapshot
-    FROM certificates cert
-    LEFT JOIN trainings t ON t.id = cert.training_id
-  `;
+  const code = decodeURIComponent(String(req.params.certNumber || '')).trim();
+  const certSelectSql = `SELECT cert.id, cert.certificate_number, cert.recipient_name, cert.course_title, cert.issue_date, cert.trainer_name, cert.template_style,
+              cert.activity_type, cert.hours_count, cert.days_count, cert.start_date, cert.end_date, cert.program_type,
+              cert.official_signer_name, cert.official_signer_title, cert.signature_url, cert.stamp_url,
+              cert.grade_ar, cert.title_ar, cert.subtitle_ar, cert.body_text_ar,
+              cert.primary_color, cert.accent_color, cert.status, cert.status_reason, cert.revocation_reason, cert.qr_token,
+              COALESCE(cert.is_published, 1) as is_published,
+              COALESCE(NULLIF(cert.certificate_image_url, ''), NULLIF(t.certificate_template_url, ''), t.certificate_image_url, '') as certificate_image_url,
+              COALESCE(NULLIF(cert.certificate_image_mime, ''), t.certificate_image_mime, '') as certificate_image_mime,
+              COALESCE(NULLIF(cert.training_title_snapshot, ''), t.title_ar, cert.course_title) as training_title_snapshot,
+              COALESCE(NULLIF(cert.training_date_snapshot, ''), t.start_date, cert.issue_date) as training_date_snapshot,
+              COALESCE(NULLIF(cert.organizer_snapshot, ''), t.organizer_ar, 'مبادرة جيل رقمي آمن') as organizer_snapshot
+       FROM certificates cert
+       LEFT JOIN trainings t ON t.id = cert.training_id`;
 
   let cert = db
-    .prepare(`${baseSelect} WHERE upper(cert.certificate_number) = upper(?) OR lower(cert.qr_token) = lower(?)`)
+    .prepare(`${certSelectSql} WHERE upper(cert.certificate_number) = upper(?) OR lower(cert.qr_token) = lower(?)`)
     .get(code, code) as any;
 
-  if (!cert) {
-    const allCerts = db.prepare(`${baseSelect} ORDER BY cert.certificate_number ASC`).all() as any[];
-    const matched = findCertificatesByArabicName(allCerts, code);
+  let matchedCerts: any[] = [];
+  let matchType: 'exact_code' | 'exact_name' | 'partial_name' = 'exact_code';
 
-    if (matched.length === 1) {
-      cert = matched[0];
-    } else if (matched.length > 1) {
-      const matches = matched.map((c) => {
-        const isValid = c.status === 'valid' && Number(c.is_published ?? 1) === 1;
-        return {
-          certificate_number: c.certificate_number,
-          recipient_name: c.recipient_name,
-          course_title: c.course_title,
-          issue_date: c.issue_date,
-          valid: isValid,
-          statusLabel: isValid ? 'سارية' : c.status === 'revoked' ? 'ملغاة / مسحوبة' : 'موقوفة'
-        };
-      });
-      res.json({ valid: true, multiple: true, query: code, matches });
-      return;
+  if (!cert && code.length >= 2) {
+    const allPublished = db
+      .prepare(`${certSelectSql} WHERE COALESCE(cert.is_published, 1) = 1 ORDER BY cert.id DESC`)
+      .all() as any[];
+
+    const ranked = rankVerificationMatches(allPublished, code, (r) => ({
+      name: r.recipient_name,
+      codes: [r.certificate_number, r.qr_token]
+    }), { minNameLength: 2, limit: 25 });
+
+    if (ranked.length > 0) {
+      cert = ranked[0].record;
+      matchType = ranked[0].matchType;
+      matchedCerts = ranked.map((r) => ({
+        certificate_number: r.record.certificate_number,
+        recipient_name: r.record.recipient_name,
+        course_title: r.record.training_title_snapshot || r.record.course_title,
+        issue_date: r.record.issue_date,
+        valid: r.record.status === 'valid' && Number(r.record.is_published ?? 1) === 1
+      }));
     }
   }
 
   if (!cert) {
-    res.status(404).json({ valid: false, error: 'الشهادة غير موجودة — تأكد من رقم الشهادة أو الاسم الكامل' });
+    res.status(404).json({ valid: false, error: 'لم يتم العثور على شهادة مطابقة للاسم أو الرقم المدخل' });
     return;
   }
+
   const baseUrl = resolveBaseUrl(req);
   const verifyUrl = `${baseUrl}/verify?cert=${encodeURIComponent(cert.certificate_number)}`;
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 200, margin: 1 });
   const isValid = cert.status === 'valid' && Number(cert.is_published ?? 1) === 1;
   const statusLabel = isValid ? 'سارية' : cert.status === 'revoked' ? 'ملغاة / مسحوبة' : 'موقوفة';
-  const pdfUrl = getBatch2026PdfUrlForCertNumber(cert.certificate_number);
-  const resCert = { ...cert, pdf_url: pdfUrl || undefined, verifyUrl };
-  res.json({ valid: isValid, statusLabel, certificate: resCert, qrDataUrl, verifyUrl });
-});
-
-app.get('/api/public/certificates-batch-2026', (_req, res) => {
-  const rows = db
-    .prepare(
-      `SELECT certificate_number, recipient_name, issue_date, course_title, status, verified_count, certificate_image_url
-       FROM certificates
-       WHERE certificate_number LIKE 'GD-2026-%'
-       ORDER BY certificate_number ASC`
-    )
-    .all() as any[];
-
-  const rowMap = new Map(rows.map((r) => [String(r.certificate_number).toUpperCase(), r]));
-  const items = BATCH_2026_CERTIFICATES.map((item) => {
-    const dbRow = rowMap.get(item.certificateNumber.toUpperCase());
-    return {
-      index: item.index,
-      certificateNumber: item.certificateNumber,
-      recipientName: dbRow?.recipient_name || item.recipientName,
-      issueDate: dbRow?.issue_date || BATCH_2026_META.issueDateDisplay,
-      workshopTitle: dbRow?.course_title || BATCH_2026_META.workshopTitleAr,
-      status: dbRow?.status || 'valid',
-      verifiedCount: Number(dbRow?.verified_count || 0),
-      verifyUrl: `/verify-certificate?code=${encodeURIComponent(item.certificateNumber)}`,
-      publicVerifyUrl: item.verifyUrl,
-      pngUrl: item.pngUrl,
-      pdfUrl: item.pdfUrl
-    };
-  });
-
+  const { qr_token: _omitQr, ...safeCert } = cert;
   res.json({
-    meta: {
-      entityAr: BATCH_2026_META.entityAr,
-      initiativeAr: BATCH_2026_META.initiativeAr,
-      titleAr: BATCH_2026_META.titleAr,
-      workshopTitleAr: BATCH_2026_META.workshopTitleAr,
-      issueDateDisplay: BATCH_2026_META.issueDateDisplay,
-      directorateSignerAr: BATCH_2026_META.directorateSignerAr,
-      initiativeHeadAr: BATCH_2026_META.initiativeHeadAr,
-      combinedPdfUrl: BATCH_2026_META.combinedPdfUrl,
-      excelRegistryUrl: BATCH_2026_META.excelRegistryUrl,
-      totalCount: items.length
-    },
-    certificates: items
+    valid: isValid,
+    statusLabel,
+    matchType,
+    matchCount: matchedCerts.length || 1,
+    matches: matchedCerts,
+    certificate: safeCert,
+    qrDataUrl,
+    verifyUrl
   });
 });
 
@@ -2682,131 +1529,6 @@ app.get('/api/member/certificates/:id', requireAuth, async (req: AuthedRequest, 
   res.json({ ...cert, verifyUrl, qrDataUrl });
 });
 
-// Member password change (enforces strong password policy)
-app.post('/api/member/change-password', requireAuth, (req: AuthedRequest, res) => {
-  const currentPassword = String(req.body?.current_password || '');
-  const newPassword = String(req.body?.new_password || '');
-  const confirmPassword = String(req.body?.confirm_password || '');
-
-  if (!currentPassword || !newPassword) {
-    res.status(400).json({ error: 'كلمة المرور الحالية وكلمة المرور الجديدة مطلوبتان.' });
-    return;
-  }
-  if (newPassword !== confirmPassword) {
-    res.status(400).json({ error: 'كلمتا المرور غير متطابقتين.' });
-    return;
-  }
-
-  const user = db.prepare('SELECT id, email, password_hash FROM users WHERE id = ?').get(req.user!.userId) as any;
-  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
-    res.status(401).json({ error: 'كلمة المرور الحالية غير صحيحة.' });
-    return;
-  }
-
-  const member = db
-    .prepare('SELECT id, national_id_number, phone FROM members WHERE user_id = ? OR lower(email) = lower(?) LIMIT 1')
-    .get(req.user!.userId, req.user!.email) as { id?: number; national_id_number?: string; phone?: string } | undefined;
-
-  const pwEval = evaluatePasswordPolicy(newPassword, {
-    nationalId: member?.national_id_number || '',
-    phone: member?.phone || '',
-    email: user.email
-  });
-  if (!pwEval.valid) {
-    res.status(400).json({ error: pwEval.errorsAr[0] || 'كلمة المرور الجديدة لا تستوفي شروط الأمان.' });
-    return;
-  }
-
-  const hash = bcrypt.hashSync(newPassword, 12);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
-  if (member?.id) {
-    db.prepare("UPDATE members SET password_updated_at = datetime('now') WHERE id = ?").run(member.id);
-  }
-  db.prepare(
-    `INSERT INTO audit_logs (admin_user_id, admin_email, action, entity_type, entity_id, details_json, ip_address)
-     VALUES (?, ?, 'member_password_changed', 'user', ?, '{}', ?)`
-  ).run(user.id, user.email, String(user.id), getClientIp(req));
-
-  res.json({ success: true, message: 'تم تغيير كلمة المرور بنجاح.' });
-});
-
-// Member photo change request (requires admin approval before replacing card photo)
-app.post('/api/member/request-avatar-change', requireAuth, (req: AuthedRequest, res) => {
-  identityMemoryUpload.single('file')(req, res, (err) => {
-    if (err) {
-      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-        res.status(413).json({ error: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (5 ميجابايت).' });
-        return;
-      }
-      res.status(400).json({ error: err.message || 'تعذر رفع الصورة.' });
-      return;
-    }
-    if (!req.file || !req.file.buffer) {
-      res.status(400).json({ error: 'لم يتم إرفاق أي صورة.' });
-      return;
-    }
-    const magic = inspectImageMagicBytes(req.file.buffer);
-    if (!magic.ok || !magic.mimeType || !magic.ext) {
-      res.status(400).json({ error: magic.errorAr || 'محتوى الملف لا يطابق صورة صالحة (JPG / JPEG / PNG / WebP).' });
-      return;
-    }
-
-    const member = db
-      .prepare('SELECT id, full_name, member_number FROM members WHERE user_id = ? OR lower(email) = lower(?) LIMIT 1')
-      .get(req.user!.userId, req.user!.email) as { id: number; full_name: string; member_number: string } | undefined;
-    if (!member) {
-      res.status(404).json({ error: 'لم يتم العثور على ملف عضوية مرتبط بهذا الحساب.' });
-      return;
-    }
-
-    const filename = `pending_member_${member.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${magic.ext}`;
-    const avatarDir = path.resolve(process.cwd(), 'uploads', 'avatars');
-    if (!fs.existsSync(avatarDir)) fs.mkdirSync(avatarDir, { recursive: true });
-    const fullPath = path.resolve(avatarDir, filename);
-    if (!fullPath.startsWith(avatarDir + path.sep)) {
-      res.status(400).json({ error: 'مسار غير صالح.' });
-      return;
-    }
-    fs.writeFileSync(fullPath, req.file.buffer);
-    const pendingUrl = `/uploads/avatars/${filename}`;
-    try {
-      saveMediaBlob({
-        publicUrl: pendingUrl,
-        folder: 'avatars',
-        filename,
-        mimeType: magic.mimeType,
-        buffer: req.file.buffer
-      });
-    } catch {
-      // non-blocking
-    }
-
-    db.prepare(
-      `UPDATE members
-       SET pending_avatar_url = ?, avatar_approval_status = 'pending', avatar_review_notes = ''
-       WHERE id = ?`
-    ).run(pendingUrl, member.id);
-
-    createAdminNotification({
-      targetRole: 'membership_manager',
-      titleAr: 'طلب تغيير صورة شخصية لعضو',
-      messageAr: `طلب العضو ${member.full_name} (${member.member_number}) تحديث صورته الشخصية للكارنيه.`,
-      refType: 'member_avatar',
-      refId: member.member_number,
-      linkTab: 'members',
-      linkUrl: '/admin?tab=members',
-      dedupKey: `avatar_req:${member.id}:${Date.now()}`
-    });
-
-    res.json({
-      success: true,
-      pending_avatar_url: pendingUrl,
-      avatar_approval_status: 'pending',
-      message: 'تم إرسال طلب تغيير الصورة الشخصية بنجاح. سيتم اعتمادها وتحديث الكارنيه بعد مراجعة الإدارة.'
-    });
-  });
-});
-
 // ==================== PUBLIC & ADMIN TRAINERS + ADMIN & LMS ROUTES ====================
 app.use('/api/public/trainers', publicTrainersRouter);
 app.use('/api/admin/trainers', adminTrainersRouter);
@@ -2899,6 +1621,22 @@ app.get(['/sitemap_index.xml', '/sitemap-index.xml'], (req, res) => {
   res.status(200).type('application/xml; charset=utf-8').send(buildSitemapIndexXml(baseUrl));
 });
 
+app.get(['/rss.xml', '/feed.xml', '/rss', '/api/public/rss'], (req, res) => {
+  try {
+    const rawLimit = Number(req.query.limit || 50);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 50;
+    const { xml } = buildPublicRssFeedXml(req, limit);
+    res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.status(200).send(xml);
+  } catch (err) {
+    console.error('RSS feed build error:', err);
+    res.status(500).type('text/plain; charset=utf-8').send('Unable to generate RSS feed');
+  }
+});
+
 // ==================== HTML SERVING + DYNAMIC ALL-ROUTE OPEN GRAPH, TWITTER CARDS & SCHEMA.ORG ====================
 function injectDynamicSeoAndOpenGraph(
   html: string,
@@ -2943,10 +1681,10 @@ function injectDynamicSeoAndOpenGraph(
   const websiteShortName = 'جيل رقمي آمن';
   const siteTitleShort = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
   const defaultTitle =
-    settings.seo_title || 'مبادرة جيل رقمي آمن | الأمان الرقمي والذكاء الاصطناعي الآمن';
+    settings.seo_title || 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION';
   const defaultDesc =
     settings.seo_description ||
-    'مبادرة شبابية ومجتمعية لبناء جيل واعٍ رقمياً ومحصن ضد المخاطر السيبرانية، وتوظيف الذكاء الاصطناعي والبرمجة بأمان في مصر.';
+    'المنصة الرسمية لمبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن (1279 لسنة 2025) بوزارة التضامن الاجتماعي للتوعية بالأمن السيبراني والبرمجة والذكاء الاصطناعي.';
 
   const rawFavSetting = String(settings.favicon_url || '').trim();
   const isDefaultFavicon =
@@ -2958,7 +1696,7 @@ function injectDynamicSeoAndOpenGraph(
 
   const faviconUrl = isDefaultFavicon ? '/icons/logo-192.png' : toPublicUrl(rawFavSetting, baseUrl);
   const orgLogoUrl = isDefaultMainLogo ? `${baseUrl}/icons/logo-512.png` : toPublicUrl(rawMainLogoSetting, baseUrl);
-  const defaultShareImage = toPublicUrl(settings.og_image_url || '/og-image.jpg', baseUrl);
+  const defaultShareImage = toPublicUrl(settings.og_image_url || settings.logo_url, baseUrl);
 
   const routeMetaMap: Record<string, { title: string; desc: string; breadcrumbLabel: string; noindex?: boolean }> = {
     '/': {
@@ -3017,51 +1755,6 @@ function injectDynamicSeoAndOpenGraph(
       title: `التحقق من الشهادات التدريبية | ${siteTitleShort}`,
       desc: 'بوابة التحقق الرقمي الفوري من صحة وموثوقية الشهادات التدريبية المعتمدة الصادرة عن مبادرة جيل رقمي آمن.',
       breadcrumbLabel: 'التحقق من الشهادات'
-    },
-    '/safe-ai': {
-      title: `الذكاء الاصطناعي في خدمة الأمان الرقمي | ${siteTitleShort}`,
-      desc: 'قسم الذكاء الاصطناعي الآمن والأخلاقي في مبادرة جيل رقمي آمن: مواجهة التزييف العميق، كشف الاحتيال الإلكتروني، حماية خصوصية البيانات، وثلاثة مسارات تعليمية وتطبيقية للشباب في الجيزة ومصر.',
-      breadcrumbLabel: 'الذكاء الاصطناعي الآمن'
-    },
-    '/ai-safety': {
-      title: `الذكاء الاصطناعي في خدمة الأمان الرقمي | ${siteTitleShort}`,
-      desc: 'قسم الذكاء الاصطناعي الآمن والأخلاقي في مبادرة جيل رقمي آمن: مواجهة التزييف العميق، كشف الاحتيال الإلكتروني، حماية خصوصية البيانات، وثلاثة مسارات تعليمية وتطبيقية للشباب في الجيزة ومصر.',
-      breadcrumbLabel: 'الذكاء الاصطناعي الآمن'
-    },
-    '/achievements': {
-      title: `الشهادات والإنجازات الموثقة | ${siteTitleShort}`,
-      desc: 'سجل الشهادات والإنجازات المعتمدة لمبادرة جيل رقمي آمن بما يشمل جميع شهادات الشكر والتقدير الـ 22 (GD-2026-001 حتى GD-2026-022) مع روابط التحقق الرقمي عبر رمز QR.',
-      breadcrumbLabel: 'الشهادات والإنجازات'
-    },
-    '/certificates': {
-      title: `الشهادات والإنجازات الموثقة | ${siteTitleShort}`,
-      desc: 'سجل الشهادات والإنجازات المعتمدة لمبادرة جيل رقمي آمن بما يشمل جميع شهادات الشكر والتقدير الـ 22 (GD-2026-001 حتى GD-2026-022) مع روابط التحقق الرقمي عبر رمز QR.',
-      breadcrumbLabel: 'الشهادات والإنجازات'
-    },
-    '/teams': {
-      title: `اللجان وفرق العمل الـ 13 | ${siteTitleShort}`,
-      desc: 'استكشف اللجان التخصصية وفرق العمل الـ 13 في مبادرة جيل رقمي آمن وتعرف على أهداف ومهام وشروط الانضمام لكل لجنة.',
-      breadcrumbLabel: 'اللجان وفرق العمل'
-    },
-    '/media-center': {
-      title: `المركز الإعلامي والأخبار والفعاليات | ${siteTitleShort}`,
-      desc: 'المركز الإعلامي الرسمي لمتابعة أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة والندوات في مختلف محافظات مصر.',
-      breadcrumbLabel: 'المركز الإعلامي'
-    },
-    '/certificates-2026': {
-      title: `شهادات شكر وتقدير 2026 (22 شهادة) | ${siteTitleShort}`,
-      desc: 'بوابة تحميل والتحقق من الـ 22 شهادة شكر وتقدير المعتمدة لورشة مهارات التواصل الفعّال وتطوير الذات والتخطيط للأهداف وصناعة التأثير بتاريخ 2026-12-19.',
-      breadcrumbLabel: 'شهادات 2026'
-    },
-    '/privacy-policy': {
-      title: `سياسة الخصوصية وحماية البيانات | ${siteTitleShort}`,
-      desc: 'سياسة الخصوصية وحماية البيانات الشخصية في منصة مبادرة جيل رقمي آمن للأمان الرقمي والأمن السيبراني والتوعية الرقمية للشباب في مصر.',
-      breadcrumbLabel: 'سياسة الخصوصية'
-    },
-    '/terms': {
-      title: `الشروط والأحكام | ${siteTitleShort}`,
-      desc: 'الشروط والأحكام المنظمة لاستخدام المنصة الرسمية لمبادرة جيل رقمي آمن والأكاديمية الرقمية وخدمات التحقق من الشهادات والعضويات.',
-      breadcrumbLabel: 'الشروط والأحكام'
     },
     '/news': {
       title: `الأخبار والبيانات الإعلامية | ${siteTitleShort}`,
@@ -3127,9 +1820,10 @@ function injectDynamicSeoAndOpenGraph(
       noindex: true
     },
     '/academy': {
-      title: `الأكاديمية الرقمية والدورات المعتمدة | ${siteTitleShort}`,
-      desc: 'تصفح الدورات والبرامج التدريبية المعتمدة داخل الأكاديمية الرقمية لمبادرة جيل رقمي آمن في الأمن السيبراني والذكاء الاصطناعي الآمن والبرمجة للشباب.',
-      breadcrumbLabel: 'الأكاديمية الرقمية'
+      title: `قاعة المحاضرات المباشرة | ${siteTitleShort}`,
+      desc: defaultDesc,
+      breadcrumbLabel: 'قاعة المحاضرات',
+      noindex: true
     },
     '/instructor': {
       title: `بوابة المدرب | ${siteTitleShort}`,
@@ -3190,12 +1884,12 @@ function injectDynamicSeoAndOpenGraph(
   let ogImageAlt = siteTitleShort;
   const isPortalSubroute =
     canonicalPath.startsWith('/student-portal') ||
-    canonicalPath.startsWith('/academy/') ||
+    canonicalPath.startsWith('/academy') ||
     canonicalPath.startsWith('/instructor') ||
     canonicalPath.startsWith('/admin') ||
     canonicalPath.startsWith('/member') ||
     /^\/courses\/\d+\/(register|apply)$/.test(canonicalPath);
-  let robotsContent = routeMetaMap[canonicalPath]?.noindex || isPortalSubroute ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
+  let robotsContent = routeMetaMap[canonicalPath]?.noindex || isPortalSubroute ? 'noindex, nofollow' : 'index, follow';
   let httpStatus = 200;
   let routeMatched = Boolean(routeMetaMap[canonicalPath]) || isPortalSubroute;
   let extraMeta = '';
@@ -3222,29 +1916,21 @@ function injectDynamicSeoAndOpenGraph(
     logoImageObject.height = 512;
   }
 
-  const phoneNormalized = (settings.phone || '01277714301').startsWith('+')
-    ? settings.phone
-    : `+20${String(settings.phone || '01277714301').replace(/^0+/, '')}`;
-
   const orgSchema: Record<string, unknown> = {
     '@type': 'Organization',
     '@id': `${baseUrl}/#organization`,
-    name: 'مبادرة جيل رقمي آمن',
+    name: siteName,
     legalName: siteTitleShort,
-    alternateName: 'Safe Digital Generation',
+    alternateName: ['مبادرة جيل رقمي آمن', settings.site_name_en || 'Safe Digital Generation Initiative'],
     url: `${baseUrl}/`,
     slogan: settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن',
     logo: logoImageObject,
     image: { '@id': `${baseUrl}/#logo` },
     email: settings.email || 'generationdigitalsafe@gmail.com',
-    telephone: phoneNormalized,
-    areaServed: {
-      '@type': 'Country',
-      name: 'Egypt'
-    },
+    telephone: settings.phone || '+201277714301',
     contactPoint: {
       '@type': 'ContactPoint',
-      telephone: phoneNormalized,
+      telephone: settings.phone || '+201277714301',
       email: settings.email || 'generationdigitalsafe@gmail.com',
       contactType: 'customer support',
       availableLanguage: ['Arabic', 'English']
@@ -3261,7 +1947,7 @@ function injectDynamicSeoAndOpenGraph(
     '@type': 'WebSite',
     '@id': `${baseUrl}/#website`,
     url: `${baseUrl}/`,
-    name: 'مبادرة جيل رقمي آمن',
+    name: websiteShortName,
     alternateName: siteName,
     description: defaultDesc,
     publisher: { '@id': `${baseUrl}/#organization` },
@@ -3781,6 +2467,7 @@ function injectDynamicSeoAndOpenGraph(
     <meta name="keywords" content="${escHtml(pageKeywords)}" />
     <meta name="robots" content="${escHtml(robotsContent)}" />
     <link rel="canonical" href="${escHtml(canonicalUrl)}" />
+    <link rel="alternate" type="application/rss+xml" title="${escHtml(siteTitleShort)} — RSS Feed" href="${escHtml(`${baseUrl}/rss.xml`)}" />
     ${iconLinksHtml}
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta property="og:type" content="${ogType}" />
@@ -3813,6 +2500,7 @@ function injectDynamicSeoAndOpenGraph(
     .replace(/<meta[^>]+property="article:[^"]+"[^>]*>/gi, '')
     .replace(/<meta[^>]+name="twitter:[^"]+"[^>]*>/gi, '')
     .replace(/<link[^>]+rel="canonical"[^>]*>/gi, '')
+    .replace(/<link[^>]+rel="alternate"[^>]+application\/rss\+xml[^>]*>/gi, '')
     .replace(/<link[^>]+rel="icon"[^>]*>/gi, '')
     .replace(/<link[^>]+rel="shortcut icon"[^>]*>/gi, '')
     .replace(/<link[^>]+rel="apple-touch-icon"[^>]*>/gi, '')

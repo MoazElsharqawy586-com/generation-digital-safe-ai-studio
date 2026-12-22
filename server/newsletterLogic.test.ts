@@ -85,6 +85,22 @@ test('detectEmailTransportStatus picks official sender and detects providers wit
   assert.equal(oauth.mode, 'gmail_oauth2');
   assert.equal(JSON.stringify(oauth).includes('csec'), false);
   assert.equal(JSON.stringify(oauth).includes('rtok'), false);
+
+  const brevoOnly = detectEmailTransportStatus({
+    BREVO_API_KEY: 'xkeysib-secret-token-value'
+  });
+  assert.equal(brevoOnly.configured, true);
+  assert.equal(brevoOnly.mode, 'brevo');
+  assert.equal(brevoOnly.senderEmail, OFFICIAL_SENDER_EMAIL);
+  assert.equal(JSON.stringify(brevoOnly).includes('xkeysib-secret-token-value'), false);
+
+  const brevoWithSenderOverride = detectEmailTransportStatus({
+    BREVO_API_KEY: 'xkeysib-secret-token-value',
+    BREVO_SENDER_EMAIL: 'verified-sender@example.org',
+    BREVO_SENDER_NAME: 'مبادرة جيل رقمي آمن'
+  });
+  assert.equal(brevoWithSenderOverride.mode, 'brevo');
+  assert.equal(brevoWithSenderOverride.senderEmail, 'verified-sender@example.org');
 });
 
 test('resolveSafePublicOrigin avoids localhost/dev origins', () => {

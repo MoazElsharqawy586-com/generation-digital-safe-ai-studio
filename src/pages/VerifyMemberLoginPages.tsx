@@ -1,40 +1,36 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Award, Camera, CheckCircle2, CreditCard, GraduationCap, KeyRound, LogOut, QrCode, Search, ShieldAlert, ShieldCheck, UserCheck, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Award, CheckCircle2, CreditCard, GraduationCap, LogOut, QrCode, Search, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ElectronicCardView } from '../components/ElectronicCardView';
 import { CertificateView } from '../components/CertificateView';
 import { MyAcademyTab } from '../components/MyAcademyTab';
-import { StrongPasswordField } from '../components/StrongPasswordField';
-import { ImageCropperModal } from '../components/ImageCropperModal';
 import { apiFetch } from '../lib/authFetch';
-import { authFetch, OFFICIAL_APP_NAME, OFFICIAL_SUPPORT_EMAIL, signInWithGoogle } from '../lib/firebase';
+import { authFetch, signInWithGoogle } from '../lib/firebase';
 import { normalizeArabicDigits, parseEgyptianNationalId, type ParsedEgyptianNationalId } from '../lib/egyptianNationalId';
-import { evaluatePasswordPolicy } from '../lib/passwordPolicy';
-import { looksLikeCertificateCode } from '../lib/arabicNormalize';
 import { trackEvent } from '../lib/analytics';
 
 export const VerifyPage: React.FC = () => {
   const { t, navigate } = useApp();
-  const [mode, setMode] = useState<'card' | 'cert' | 'nid' | 'trainer'>('card');
+  const [mode, setMode] = useState<'card' | 'cert' | 'nid' | 'trainer'>('cert');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [cardRes, setCardRes] = useState<any>(null);
   const [certRes, setCertRes] = useState<any>(null);
-  const [certMatches, setCertMatches] = useState<any[]>([]);
   const [trainerRes, setTrainerRes] = useState<any>(null);
   const [nidCivil, setNidCivil] = useState<ParsedEgyptianNationalId | null>(null);
+  const [multiMatches, setMultiMatches] = useState<any[]>([]);
 
-  const runVerify = async (type: 'card' | 'cert' | 'nid' | 'trainer', code: string) => {
+  const runVerify = async (type: 'card' | 'cert' | 'nid' | 'trainer', code: string, keepMatches = false) => {
     const normalized = normalizeArabicDigits(code).trim();
     if (!normalized) return;
     setLoading(true);
     setError('');
     setCardRes(null);
     setCertRes(null);
-    setCertMatches([]);
     setTrainerRes(null);
     setNidCivil(null);
+    if (!keepMatches) setMultiMatches([]);
 
     if (type === 'nid') {
       const parsed = parseEgyptianNationalId(normalized);
@@ -63,39 +59,22 @@ export const VerifyPage: React.FC = () => {
     }
 
     try {
-      // Auto-route certificate codes entered on the default card tab
-      const effectiveType: 'card' | 'cert' | 'trainer' =
-        type === 'card' && looksLikeCertificateCode(normalized) ? 'cert' : type;
-
       const url =
-        effectiveType === 'card'
+        type === 'card'
           ? `/api/public/verify/card/${encodeURIComponent(normalized)}`
-          : effectiveType === 'trainer'
+          : type === 'trainer'
             ? `/api/public/trainers/verify/${encodeURIComponent(normalized)}`
             : `/api/public/verify/certificate/${encodeURIComponent(normalized)}`;
       const res = await fetch(url);
       const data = await res.json();
-
-      // If card lookup misses on a non-numeric query (e.g. Arabic name), auto-fallback to certificates
-      if (!res.ok && effectiveType === 'card' && !/^\d+$/.test(normalized)) {
-        const certResFallback = await fetch(`/api/public/verify/certificate/${encodeURIComponent(normalized)}`);
-        if (certResFallback.ok) {
-          const certData = await certResFallback.json();
-          setMode('cert');
-          if (certData.multiple && Array.isArray(certData.matches)) setCertMatches(certData.matches);
-          else setCertRes(certData);
-          trackEvent('verify_lookup', { mode: 'cert', found: true, auto_fallback: true });
-          return;
-        }
-      }
-
       if (!res.ok) throw new Error(data.error || 'غير موجود');
-      if (effectiveType !== type) setMode(effectiveType);
-      if (effectiveType === 'card') setCardRes(data);
-      else if (effectiveType === 'trainer') setTrainerRes(data);
-      else if (data.multiple && Array.isArray(data.matches)) setCertMatches(data.matches);
+      if (type === 'card') setCardRes(data);
+      else if (type === 'trainer') setTrainerRes(data);
       else setCertRes(data);
-      trackEvent('verify_lookup', { mode: effectiveType, found: true });
+      if (Array.isArray(data.matches) && data.matches.length > 1) {
+        setMultiMatches(data.matches);
+      }
+      trackEvent('verify_lookup', { mode: type, found: true });
     } catch (e: any) {
       trackEvent('verify_lookup', { mode: type, found: false });
       setError(e.message);
@@ -108,7 +87,8 @@ export const VerifyPage: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const nid = params.get('nid');
     const card = params.get('card') || params.get('token') || params.get('member');
-    const cert = params.get('cert');
+    const cert = params.get('cert') || params.get('code');
+    const name = params.get('name');
     const trainer = params.get('trainer');
     if (trainer) {
       setMode('trainer');
@@ -122,12 +102,23 @@ export const VerifyPage: React.FC = () => {
       setMode('card');
       setQuery(card);
       runVerify('card', card);
-    } else if (cert) {
+    } else if (cert || name) {
+      const val = cert || name || '';
       setMode('cert');
-      setQuery(cert);
-      runVerify('cert', cert);
+      setQuery(val);
+      runVerify('cert', val);
     }
   }, []);
+
+  const switchMode = (nextMode: 'card' | 'cert' | 'nid' | 'trainer') => {
+    setMode(nextMode);
+    setError('');
+    setNidCivil(null);
+    setMultiMatches([]);
+    if (nextMode !== 'card') setCardRes(null);
+    if (nextMode !== 'cert') setCertRes(null);
+    if (nextMode !== 'trainer') setTrainerRes(null);
+  };
 
   return (
     <div className="bg-slate-50 min-h-screen">
@@ -137,7 +128,7 @@ export const VerifyPage: React.FC = () => {
             <QrCode className="w-4 h-4" />
             <span>{t('نظام التوثيق والتحقق الرقمي', 'QR Digital Verification')}</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('التحقق من صحة العضوية والشهادات والرقم القومي', 'Verify Cards, Certificates & National ID')}</h1>
+          <h1 className="text-3xl sm:text-4xl font-bold font-display">{t('التحقق بالاسم أو الرقم من الشهادات والعضوية', 'Verify Certificates & Membership by Name or Code')}</h1>
         </div>
       </section>
 
@@ -146,14 +137,17 @@ export const VerifyPage: React.FC = () => {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => {
-                setMode('card');
-                setError('');
-                setNidCivil(null);
-                setCertRes(null);
-                setCertMatches([]);
-                setTrainerRes(null);
-              }}
+              onClick={() => switchMode('cert')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border ${
+                mode === 'cert' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
+              }`}
+            >
+              <Award className="w-4 h-4" />
+              <span>{t('التحقق من الشهادة (بالاسم أو الرقم)', 'Verify Certificate (Name or Code)')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('card')}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border ${
                 mode === 'card' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
               }`}
@@ -163,13 +157,7 @@ export const VerifyPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode('nid');
-                setError('');
-                setCertRes(null);
-                setCertMatches([]);
-                setTrainerRes(null);
-              }}
+              onClick={() => switchMode('nid')}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border ${
                 mode === 'nid' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
               }`}
@@ -179,31 +167,7 @@ export const VerifyPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode('cert');
-                setError('');
-                setNidCivil(null);
-                setCardRes(null);
-                setTrainerRes(null);
-                setCertMatches([]);
-              }}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border ${
-                mode === 'cert' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
-              }`}
-            >
-              <Award className="w-4 h-4" />
-              <span>{t('التحقق من الشهادة الإلكترونية', 'Verify Certificate')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('trainer');
-                setError('');
-                setNidCivil(null);
-                setCardRes(null);
-                setCertRes(null);
-                setCertMatches([]);
-              }}
+              onClick={() => switchMode('trainer')}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl border ${
                 mode === 'trainer' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'
               }`}
@@ -230,12 +194,12 @@ export const VerifyPage: React.FC = () => {
                 mode === 'nid'
                   ? t('أدخل الرقم القومي المصري المكون من 14 رقمًا لفحصه والتحقق من العضوية', 'Enter 14-digit Egyptian National ID')
                   : mode === 'card'
-                    ? t('أدخل رقم العضوية، الكارنيه، الرقم القومي، أو رقم/اسم صاحب الشهادة', 'Enter Member No., Card No., National ID, or Certificate No./Name')
+                    ? t('أدخل الاسم أو رقم العضوية (000001) أو رقم الكارنيه أو الرقم القومي', 'Enter Name, Member No., Card No., or National ID')
                     : mode === 'trainer'
-                      ? t('أدخل رقم المدرب المعتمد (TRN-2026-...) أو رقم البطاقة (TRN-CARD-...)', 'Enter Certified Trainer No. (TRN-2026-...) or Card No.')
-                      : t('أدخل رقم الشهادة (GD-2026-001) أو اسم صاحب الشهادة', 'Enter Certificate Number (GD-2026-001) or Recipient Name')
+                      ? t('أدخل اسم المدرب أو رقمه المعتمد (TRN-2026-...)', 'Enter Trainer Name or Number (TRN-2026-...)')
+                      : t('أدخل الاسم الكامل (مثال: محمد حسين) أو رقم الشهادة (GD-2026-001)', 'Enter Full Name or Certificate No. (GD-2026-001)')
               }
-              className="flex-1 px-4 py-3 text-sm border border-slate-300 rounded-xl font-mono-num"
+              className="flex-1 px-4 py-3 text-sm border border-slate-300 rounded-xl"
             />
             <button type="submit" disabled={loading} className="px-6 py-3 text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-xl inline-flex items-center justify-center gap-2">
               <Search className="w-4 h-4" />
@@ -244,9 +208,59 @@ export const VerifyPage: React.FC = () => {
           </form>
 
           {error && (
-            <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 shrink-0" />
-              <span>{error}</span>
+            <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 shrink-0" />
+                <span>{error}</span>
+              </div>
+              {mode === 'card' && query.trim().length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('cert');
+                    runVerify('cert', query);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  {t('البحث بالاسم في الشهادات', 'Search in Certificates')}
+                </button>
+              )}
+            </div>
+          )}
+
+          {multiMatches.length > 1 && (
+            <div className="border border-slate-200 rounded-xl bg-slate-50/80 p-4 space-y-2.5">
+              <p className="text-xs font-bold text-slate-700">
+                {t(`تم العثور على ${multiMatches.length} نتائج مطابقة — اختر الاسم لعرض الوثيقة:`, `Found ${multiMatches.length} matching records — select a name:`)}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {multiMatches.map((m) => {
+                  const itemCode = m.certificate_number || m.card_number || m.trainer_number;
+                  const itemName = m.recipient_name || m.full_name;
+                  const activeCode =
+                    certRes?.certificate?.certificate_number ||
+                    cardRes?.card?.card_number ||
+                    trainerRes?.trainer?.trainer_number;
+                  const isActive = itemCode && activeCode === itemCode;
+                  return (
+                    <button
+                      key={itemCode}
+                      type="button"
+                      onClick={() => runVerify(mode, itemCode, true)}
+                      className={`text-start px-3.5 py-2.5 rounded-lg border text-xs transition ${
+                        isActive
+                          ? 'bg-blue-700 text-white border-blue-700 font-semibold'
+                          : 'bg-white text-slate-800 border-slate-200 hover:border-blue-400'
+                      }`}
+                    >
+                      <div className="font-bold">{itemName}</div>
+                      <div className={`mt-0.5 font-mono-num ${isActive ? 'text-blue-100' : 'text-slate-500'}`}>
+                        {itemCode}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -358,42 +372,6 @@ export const VerifyPage: React.FC = () => {
           </div>
         )}
 
-        {certMatches.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[#0B2545] font-display">
-                {t(`تم العثور على ${certMatches.length} شهادات مطابقة — اختر الشهادة لعرضها`, `Found ${certMatches.length} matching certificates — select one to view`)}
-              </h2>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {certMatches.map((m) => (
-                <button
-                  key={m.certificate_number}
-                  type="button"
-                  onClick={() => {
-                    setQuery(m.certificate_number);
-                    runVerify('cert', m.certificate_number);
-                  }}
-                  className="text-start p-4 rounded-xl border border-slate-200 hover:border-[#13A89E] hover:bg-[#13A89E]/5 transition space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-[#0B2545]">{m.recipient_name}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
-                        m.valid ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
-                      }`}
-                    >
-                      {m.statusLabel}
-                    </span>
-                  </div>
-                  <p className="text-xs font-mono-num font-bold text-[#0E877F]">{m.certificate_number}</p>
-                  <p className="text-xs text-slate-600 line-clamp-1">{m.course_title}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         {certRes && (
           <div className="space-y-6">
             <div
@@ -490,20 +468,16 @@ export const VerifyPage: React.FC = () => {
 };
 
 export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' | 'academy' }> = ({ initialTab = 'card' }) => {
-  const { user, lang, t, navigate, logout } = useApp();
+  const { user, t, navigate, logout } = useApp();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'card' | 'certificates' | 'academy'>(initialTab);
-  const avatarInputRef = useRef<HTMLInputElement | null>(null);
-  const [pendingCropAvatar, setPendingCropAvatar] = useState<File | null>(null);
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [avatarNotice, setAvatarNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [showPwModal, setShowPwModal] = useState(false);
-  const [pwForm, setPwForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
-  const [pwBusy, setPwBusy] = useState(false);
-  const [pwNotice, setPwNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const loadProfile = () => {
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
     if (!user) {
       setLoading(false);
       return;
@@ -512,66 +486,7 @@ export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' |
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setProfile(d))
       .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
-    loadProfile();
   }, [user]);
-
-  const handleUploadCroppedAvatar = async (croppedFile: File) => {
-    setAvatarBusy(true);
-    setAvatarNotice(null);
-    try {
-      const fd = new FormData();
-      fd.append('file', croppedFile);
-      const res = await apiFetch('/api/member/request-avatar-change', { method: 'POST', body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'تعذر إرسال طلب تغيير الصورة.');
-      setAvatarNotice({ type: 'ok', text: data.message || 'تم إرسال طلب تغيير الصورة للمراجعة.' });
-      loadProfile();
-    } catch (e: any) {
-      setAvatarNotice({ type: 'err', text: e?.message || 'حدث خطأ أثناء رفع الصورة.' });
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwNotice(null);
-    const pwEval = evaluatePasswordPolicy(pwForm.new_password, {
-      phone: profile?.member?.phone || '',
-      email: user?.email || ''
-    });
-    if (!pwEval.valid) {
-      setPwNotice({ type: 'err', text: pwEval.errorsAr[0] });
-      return;
-    }
-    if (pwForm.new_password !== pwForm.confirm_password) {
-      setPwNotice({ type: 'err', text: 'كلمتا المرور غير متطابقتين.' });
-      return;
-    }
-    setPwBusy(true);
-    try {
-      const res = await apiFetch('/api/member/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(pwForm)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'تعذر تحديث كلمة المرور.');
-      setPwNotice({ type: 'ok', text: data.message || 'تم تغيير كلمة المرور بنجاح.' });
-      setPwForm({ current_password: '', new_password: '', confirm_password: '' });
-    } catch (err: any) {
-      setPwNotice({ type: 'err', text: err?.message || 'حدث خطأ.' });
-    } finally {
-      setPwBusy(false);
-    }
-  };
 
   if (!user) {
     return (
@@ -599,20 +514,9 @@ export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' |
               <p className="text-xs text-slate-500 font-mono-num">{user.email}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setPwNotice(null);
-                setShowPwModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold border border-[#13A89E] text-[#0E877F] bg-[#13A89E]/5 rounded-lg hover:bg-[#13A89E]/15 transition"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{t('تغيير كلمة المرور', 'Change Password')}</span>
-            </button>
+          <div className="flex items-center gap-2">
             {user.adminRole && (
-              <button type="button" onClick={() => navigate('/admin')} className="px-4 py-2 text-xs font-semibold bg-[#0B2545] text-white rounded-lg">
+              <button type="button" onClick={() => navigate('/admin')} className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg">
                 {t('فتح لوحة الإدارة', 'Open Admin')}
               </button>
             )}
@@ -699,47 +603,7 @@ export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' |
               <>
                 {profile.cardData ? (
                   <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h2 className="text-lg font-bold text-[#0B2545] font-display">{t('الكارنيه الإلكتروني الرسمي', 'Official Electronic Membership Card')}</h2>
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={avatarInputRef}
-                          type="file"
-                          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            if (!f) return;
-                            if (!/\.(jpe?g|png|webp)$/i.test(f.name) || f.size > 5 * 1024 * 1024) {
-                              setAvatarNotice({ type: 'err', text: 'يُسمح فقط بصور JPG أو JPEG أو PNG أو WebP وبحد أقصى 5 ميجابايت.' });
-                              return;
-                            }
-                            setPendingCropAvatar(f);
-                          }}
-                        />
-                        <button
-                          type="button"
-                          disabled={avatarBusy}
-                          onClick={() => avatarInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#13A89E] bg-[#13A89E]/10 hover:bg-[#13A89E]/20 text-[#0E877F] text-xs font-bold transition disabled:opacity-60"
-                        >
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>{avatarBusy ? t('جاري الرفع...', 'Uploading...') : t('طلب تغيير الصورة الشخصية', 'Request Photo Change')}</span>
-                        </button>
-                      </div>
-                    </div>
-                    {avatarNotice && (
-                      <div className={`p-3 rounded-xl text-xs font-bold border ${avatarNotice.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
-                        {avatarNotice.text}
-                      </div>
-                    )}
-                    {profile.member.avatar_approval_status === 'pending' && profile.member.pending_avatar_url && (
-                      <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-semibold flex items-center gap-3">
-                        <img src={profile.member.pending_avatar_url} alt="" className="w-10 h-10 rounded-lg object-cover border border-sky-200" />
-                        <span>{t('لديك طلب تغيير صورة شخصية قيد مراجعة الإدارة. لن تتغير صورة الكارنيه إلا بعد الاعتماد.', 'Your photo change request is pending admin approval.')}</span>
-                      </div>
-                    )}
+                    <h2 className="text-lg font-bold text-slate-950 font-display">{t('الكارنيه الإلكتروني الرسمي', 'Official Electronic Membership Card')}</h2>
                     <ElectronicCardView
                       member={{
                         ...profile.member,
@@ -807,91 +671,18 @@ export const MemberPortalPage: React.FC<{ initialTab?: 'card' | 'certificates' |
           </div>
         )}
       </div>
-
-      {pendingCropAvatar && (
-        <ImageCropperModal
-          file={pendingCropAvatar}
-          lang={lang}
-          onCancel={() => setPendingCropAvatar(null)}
-          onConfirm={(cropped) => {
-            setPendingCropAvatar(null);
-            void handleUploadCroppedAvatar(cropped);
-          }}
-        />
-      )}
-
-      {showPwModal && (
-        <div className="fixed inset-0 z-50 bg-[#0B2545]/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="px-5 py-4 bg-[#0B2545] text-white flex items-center justify-between">
-              <h3 className="font-extrabold text-base flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-[#13A89E]" />
-                <span>{t('تغيير كلمة المرور', 'Change Password')}</span>
-              </h3>
-              <button type="button" onClick={() => setShowPwModal(false)} className="p-1.5 rounded-lg text-slate-200 hover:bg-white/10">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleChangePassword} className="p-5 space-y-4 overflow-y-auto">
-              {pwNotice && (
-                <div className={`p-3 rounded-xl text-xs font-bold border ${pwNotice.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
-                  {pwNotice.text}
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-bold text-[#0B2545] mb-1.5">{t('كلمة المرور الحالية', 'Current Password')}</label>
-                <input
-                  type="password"
-                  required
-                  value={pwForm.current_password}
-                  onChange={(e) => setPwForm((p) => ({ ...p, current_password: e.target.value }))}
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <StrongPasswordField
-                password={pwForm.new_password}
-                confirmPassword={pwForm.confirm_password}
-                onPasswordChange={(val) => setPwForm((p) => ({ ...p, new_password: val }))}
-                onConfirmPasswordChange={(val) => setPwForm((p) => ({ ...p, confirm_password: val }))}
-                context={{
-                  phone: profile?.member?.phone || '',
-                  email: user?.email || ''
-                }}
-                lang={lang}
-                passwordLabel={t('كلمة المرور الجديدة', 'New Password')}
-                confirmLabel={t('تأكيد كلمة المرور الجديدة', 'Confirm New Password')}
-                idPrefix="member-change-pw"
-              />
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowPwModal(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700">
-                  {t('إغلاق', 'Close')}
-                </button>
-                <button type="submit" disabled={pwBusy} className="px-5 py-2 rounded-xl bg-[#13A89E] hover:bg-[#0E877F] text-white text-xs font-extrabold disabled:opacity-60">
-                  {pwBusy ? t('جاري الحفظ...', 'Saving...') : t('حفظ كلمة المرور الجديدة', 'Save New Password')}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
 
 
 export const LoginPage: React.FC = () => {
-  const { lang, t, applyAuthSession, navigate, settings } = useApp();
-  const initialResetToken =
-    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('reset_token') || '' : '';
-  const [mode, setMode] = useState<'login' | 'bootstrap' | 'forgot' | 'reset'>(initialResetToken ? 'reset' : 'login');
-  const [resetToken, setResetToken] = useState(initialResetToken);
+  const { t, applyAuthSession, navigate } = useApp();
+  const [mode, setMode] = useState<'login' | 'bootstrap'>('login');
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
-  const [officialEmail, setOfficialEmail] = useState(OFFICIAL_SUPPORT_EMAIL);
-  const logoSrc = settings?.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
-  const supportEmail = settings?.support_email || settings?.email || officialEmail || OFFICIAL_SUPPORT_EMAIL;
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirm_password: '' });
+  const [officialEmail, setOfficialEmail] = useState('generationdigitalsafe@gmail.com');
+  const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
-  const [infoMsg, setInfoMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -910,47 +701,7 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setLoading(true);
     setError('');
-    setInfoMsg('');
     try {
-      if (mode === 'forgot') {
-        const res = await apiFetch('/api/auth/forgot-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: form.email })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'تعذر إرسال رابط الاستعادة.');
-        setInfoMsg(data.message || 'إذا كان البريد مسجلًا سيتم إرسال رابط الاستعادة.');
-        return;
-      }
-      if (mode === 'reset') {
-        if (form.password !== form.confirm_password) {
-          throw new Error('كلمتا المرور غير متطابقتين.');
-        }
-        const pwEval = evaluatePasswordPolicy(form.password, { email: form.email });
-        if (!pwEval.valid) {
-          throw new Error(pwEval.errorsAr[0]);
-        }
-        const res = await apiFetch('/api/auth/reset-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: resetToken,
-            password: form.password,
-            confirm_password: form.confirm_password
-          })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'فشل إعادة تعيين كلمة المرور.');
-        setInfoMsg(data.message || 'تم تحديث كلمة المرور بنجاح.');
-        setForm((p) => ({ ...p, password: '', confirm_password: '' }));
-        setResetToken('');
-        setMode('login');
-        if (typeof window !== 'undefined') {
-          window.history.replaceState({}, '', '/login');
-        }
-        return;
-      }
       const endpoint = mode === 'bootstrap' ? '/api/auth/bootstrap-admin' : '/api/auth/login';
       const res = await apiFetch(endpoint, {
         method: 'POST',
@@ -999,35 +750,17 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="bg-slate-50 min-h-[80vh] flex items-center justify-center px-4 py-12">
-      <div className={`${mode === 'reset' || mode === 'bootstrap' ? 'max-w-xl' : 'max-w-md'} w-full bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm`}>
-        <div className="text-center space-y-3">
-          <div className="mx-auto w-20 h-20 rounded-2xl border-2 border-[#13A89E]/40 bg-white p-1.5 shadow-sm flex items-center justify-center overflow-hidden">
-            <img
-              src={logoSrc}
-              alt={OFFICIAL_APP_NAME}
-              className="w-full h-full object-contain rounded-xl"
-            />
-          </div>
-          <div className="space-y-1">
-            <p className="text-xs font-extrabold tracking-wide text-[#0E877F]">
-              {OFFICIAL_APP_NAME}
-            </p>
-            <h1 className="text-2xl font-bold text-[#0B2545] font-display">
-              {mode === 'bootstrap'
-                ? t('تفعيل حساب المدير العام الأول', 'Activate Super Admin Account')
-                : mode === 'forgot'
-                  ? t('استعادة كلمة المرور', 'Forgot Password')
-                  : mode === 'reset'
-                    ? t('تعيين كلمة مرور جديدة', 'Reset Password')
-                    : t('تسجيل الدخول إلى المنصة', 'Platform Login')}
-            </h1>
-            <p className="text-[11px] text-slate-500">
-              {t('البوابة الرقمية الرسمية للأعضاء والإدارة', 'Official Digital Portal for Members & Administration')}
-            </p>
-          </div>
+      <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm">
+        <div className="text-center space-y-2">
+          <h1 className="text-2xl font-bold text-slate-950 font-display">
+            {mode === 'bootstrap'
+              ? t('تفعيل حساب المدير العام الأول', 'Activate Super Admin Account')
+              : t('تسجيل الدخول إلى المنصة', 'Platform Login')}
+          </h1>
+          <p className="text-xs text-slate-500">{t('مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION', 'Safe Digital Generation Initiative')}</p>
         </div>
 
-        {needsAdminSetup && mode === 'login' && (
+        {needsAdminSetup && mode !== 'bootstrap' && (
           <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 space-y-2">
             <p className="font-semibold">{t('تهيئة المنصة لأول مرة:', 'First-time Platform Setup:')}</p>
             <p>{t('لم يتم إنشاء حساب المدير العام بعد. يمكنك تفعيل البريد الإداري الرسمي وتعيين كلمة المرور الخاصة بك الآن.', 'No Super Admin exists yet. Activate the official admin email now.')}</p>
@@ -1035,17 +768,16 @@ export const LoginPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setMode('bootstrap');
-                setForm({ name: 'المدير العام — مبادرة جيل رقمي آمن', email: officialEmail, password: '', confirm_password: '' });
+                setForm({ name: 'المدير العام — مبادرة جيل رقمي آمن', email: officialEmail, password: '' });
               }}
-              className="px-3 py-1.5 bg-[#0B2545] text-white rounded-lg font-semibold"
+              className="px-3 py-1.5 bg-blue-700 text-white rounded-lg font-semibold"
             >
               {t('تفعيل حساب المدير العام', 'Activate Super Admin')}
             </button>
           </div>
         )}
 
-        {error && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl">{error}</div>}
-        {infoMsg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl">{infoMsg}</div>}
+        {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl">{error}</div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'bootstrap' && (
@@ -1054,88 +786,41 @@ export const LoginPage: React.FC = () => {
               <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" />
             </div>
           )}
-          {mode !== 'reset' && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">{t('البريد الإلكتروني', 'Email')}</label>
-              <input
-                required
-                type="email"
-                readOnly={mode === 'bootstrap'}
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder={mode === 'bootstrap' ? officialEmail : 'name@example.com'}
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl read-only:bg-slate-100"
-              />
-            </div>
-          )}
-
-          {mode === 'login' && (
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-semibold text-slate-700">{t('كلمة المرور', 'Password')}</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setInfoMsg('');
-                    setMode('forgot');
-                  }}
-                  className="text-[11px] font-bold text-[#13A89E] hover:underline"
-                >
-                  {t('نسيت كلمة المرور؟', 'Forgot password?')}
-                </button>
-              </div>
-              <input
-                required
-                type="password"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="********"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-              />
-            </div>
-          )}
-
-          {(mode === 'bootstrap' || mode === 'reset') && (
-            <StrongPasswordField
-              password={form.password}
-              confirmPassword={form.confirm_password}
-              onPasswordChange={(val) => setForm((p) => ({ ...p, password: val }))}
-              onConfirmPasswordChange={(val) => setForm((p) => ({ ...p, confirm_password: val }))}
-              context={{ email: form.email }}
-              lang={lang}
-              idPrefix="auth-pw"
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">{t('البريد الإلكتروني', 'Email')}</label>
+            <input
+              required
+              type="email"
+              readOnly={mode === 'bootstrap'}
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder={mode === 'bootstrap' ? officialEmail : 'name@example.com'}
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl read-only:bg-slate-100"
             />
-          )}
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">{t('كلمة المرور', 'Password')}</label>
+            <input
+              required
+              type="password"
+              minLength={8}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              placeholder="********"
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
 
-          <button type="submit" disabled={loading} className="w-full py-3 text-sm font-extrabold text-white rounded-xl bg-[#0B2545] hover:bg-[#13325b] transition disabled:opacity-60">
+          <button type="submit" disabled={loading} className="w-full py-3 text-sm font-semibold text-white rounded-xl" style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}>
             {loading
               ? t('جارٍ التنفيذ...', 'Processing...')
               : mode === 'bootstrap'
                 ? t('إنشاء وتفعيل حساب المدير العام', 'Create & Activate Super Admin')
-                : mode === 'forgot'
-                  ? t('إرسال رابط الاستعادة الآمن', 'Send Reset Link')
-                  : mode === 'reset'
-                    ? t('حفظ كلمة المرور الجديدة', 'Save New Password')
-                    : t('دخول', 'Sign In')}
+                : t('دخول', 'Sign In')}
           </button>
-
-          {(mode === 'forgot' || mode === 'reset') && (
-            <button
-              type="button"
-              onClick={() => {
-                setError('');
-                setInfoMsg('');
-                setMode('login');
-              }}
-              className="w-full py-2 text-xs font-bold text-[#0B2545] hover:underline"
-            >
-              {t('العودة إلى تسجيل الدخول', 'Back to Sign In')}
-            </button>
-          )}
         </form>
 
-        {mode === 'login' && (
+        {mode !== 'bootstrap' && (
           <div className="space-y-4">
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-slate-200" />
@@ -1149,7 +834,7 @@ export const LoginPage: React.FC = () => {
               type="button"
               disabled={loading}
               onClick={handleGoogleSignIn}
-              className="w-full py-2.5 px-4 text-sm font-semibold text-[#0B2545] bg-white hover:bg-slate-50 border border-slate-300 rounded-xl inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+              className="w-full py-2.5 px-4 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -1169,40 +854,21 @@ export const LoginPage: React.FC = () => {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                 />
               </svg>
-              <span>{t('المتابعة باستخدام حساب Google', 'Continue with Google')}</span>
+              <span>{t('تسجيل الدخول بحساب Google', 'Continue with Google')}</span>
             </button>
-            <p className="text-[11px] text-slate-500 text-center leading-relaxed">
-              {t(
-                'تتم المصادقة عبر خدمة تسجيل الدخول الرسمية بحساب Google الخاصة بمبادرة جيل رقمي آمن.',
-                'Authentication is handled through the official Google sign-in service for Safe Digital Generation.'
-              )}
-            </p>
 
-            <div className="pt-3 border-t border-slate-100 text-center space-y-1.5">
+            <div className="pt-2 border-t border-slate-100 text-center space-y-1.5">
               <p className="text-xs text-slate-500">{t('عضو جديد وتريد الانضمام للمبادرة؟', 'New applicant looking to join?')}</p>
-              <button
-                type="button"
-                onClick={() => navigate('/join')}
-                className="text-xs font-semibold text-[#0E877F] hover:text-[#0B2545] hover:underline"
-              >
-                {t('قدّم طلب الانضمام وأنشئ كلمة المرور الآن', 'Submit membership application & create password')}
-              </button>
+            <button
+              type="button"
+              onClick={() => navigate('/join')}
+              className="text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline"
+            >
+              {t('قدّم طلب الانضمام وأنشئ كلمة المرور الآن', 'Submit membership application & create password')}
+            </button>
             </div>
           </div>
         )}
-
-        <div className="pt-3 border-t border-slate-100 text-center">
-          <p className="text-[11px] text-slate-500">
-            {t('للدعم الفني واستعادة الحسابات:', 'Official Support & Account Recovery:')}{' '}
-            <a
-              href={`mailto:${supportEmail}`}
-              className="font-semibold text-[#0B2545] hover:text-[#0E877F] hover:underline"
-              dir="ltr"
-            >
-              {supportEmail}
-            </a>
-          </p>
-        </div>
       </div>
     </div>
   );

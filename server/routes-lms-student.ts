@@ -5,10 +5,7 @@ import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
 import QRCode from 'qrcode';
-import { getBatch2026PdfUrlForCertNumber } from './batchCertificates2026.ts';
-import { resolveStaticBaseUrl } from './seo.ts';
 import { db } from './db.ts';
-import { findCertificatesByArabicName } from '../src/lib/arabicNormalize.ts';
 import {
   type AuthedRequest,
   SESSION_COOKIE_NAME,
@@ -19,6 +16,7 @@ import {
   verifySession
 } from './auth.ts';
 import { broadcastLiveSync } from './liveSync.ts';
+import { rankVerificationMatches } from './verifySearchLogic.ts';
 import {
   LMS_UPLOADS_BASE,
   ensureTraineeForUser,
@@ -587,73 +585,67 @@ router.get('/public/registration-status', rateLimit('lms_status', 30, 10 * 60 * 
 
 router.get('/public/verify-certificate/:code', rateLimit('lms_cert_verify', 40, 10 * 60 * 1000), async (req: Request, res: Response) => {
   const code = decodeURIComponent(String(req.params.code || '')).trim();
-  if (!code || code.length > 120) {
-    res.status(400).json({ error: 'يرجى إدخال رقم شهادة صحيح' });
+  if (!code || code.length < 2 || code.length > 160) {
+    res.status(400).json({ error: 'يرجى إدخال الاسم الكامل أو رقم شهادة صحيح (حرفان على الأقل)' });
     return;
   }
 
-  const baseSelect = `
-    SELECT id, certificate_number, recipient_name, course_title, issue_date, trainer_name,
-           template_style, status, qr_token, hours_count, grade_ar, title_ar, subtitle_ar,
-           body_text_ar, primary_color, accent_color, revoked_at, revocation_reason, status_reason,
-           verified_count, COALESCE(is_published, 1) as is_published,
-           activity_type, program_type, official_signer_name, official_signer_title,
-           certificate_image_url, certificate_image_mime,
-           training_title_snapshot, training_date_snapshot, organizer_snapshot
-    FROM certificates
-  `;
+  const selectSql = `SELECT id, certificate_number, recipient_name, course_title, issue_date, trainer_name,
+              template_style, status, qr_token, hours_count, grade_ar, title_ar, subtitle_ar,
+              body_text_ar, primary_color, accent_color, revoked_at, revocation_reason, verified_count,
+              official_signer_name, official_signer_title, organizer_snapshot,
+              COALESCE(is_published, 1) as is_published
+       FROM certificates`;
 
   let cert = db
-    .prepare(`${baseSelect} WHERE upper(certificate_number) = upper(?) OR lower(qr_token) = lower(?) LIMIT 1`)
+    .prepare(`${selectSql} WHERE upper(certificate_number) = upper(?) OR lower(qr_token) = lower(?) LIMIT 1`)
     .get(code, code) as any;
 
+  let matchedCerts: any[] = [];
+  let matchType: 'exact_code' | 'exact_name' | 'partial_name' = 'exact_code';
+
   if (!cert) {
-    const allCerts = db.prepare(`${baseSelect} ORDER BY certificate_number ASC`).all() as any[];
-    const matched = findCertificatesByArabicName(allCerts, code);
-    if (matched.length === 1) {
-      cert = matched[0];
-    } else if (matched.length > 1) {
-      const matches = matched.map((c) => {
-        const isValid = c.status === 'active' || c.status === 'valid';
-        return {
-          certificate_number: c.certificate_number,
-          recipient_name: c.recipient_name,
-          course_title: c.course_title,
-          issue_date: c.issue_date,
-          valid: isValid,
-          statusLabel: isValid ? 'سارية' : c.status === 'revoked' ? 'ملغاة / مسحوبة' : 'موقوفة'
-        };
-      });
-      res.json({ valid: true, multiple: true, query: code, matches });
-      return;
+    const allPublished = db
+      .prepare(`${selectSql} WHERE COALESCE(is_published, 1) = 1 ORDER BY id DESC`)
+      .all() as any[];
+    const ranked = rankVerificationMatches(allPublished, code, (r) => ({
+      name: r.recipient_name,
+      codes: [r.certificate_number, r.qr_token]
+    }), { minNameLength: 2, limit: 25 });
+
+    if (ranked.length > 0) {
+      cert = ranked[0].record;
+      matchType = ranked[0].matchType;
+      matchedCerts = ranked.map((r) => ({
+        certificate_number: r.record.certificate_number,
+        recipient_name: r.record.recipient_name,
+        course_title: r.record.course_title,
+        issue_date: r.record.issue_date,
+        valid: (r.record.status === 'active' || r.record.status === 'valid') && Number(r.record.is_published ?? 1) === 1
+      }));
     }
   }
 
   if (!cert) {
-    res.status(404).json({ valid: false, error: 'الشهادة غير موجودة — تأكد من رقم الشهادة أو الاسم الكامل' });
+    res.status(404).json({ valid: false, error: 'الاسم أو رقم الشهادة غير مسجل في قاعدة بيانات مبادرة جيل رقمي آمن' });
     return;
   }
 
   db.prepare(`UPDATE certificates SET verified_count = COALESCE(verified_count, 0) + 1 WHERE id = ?`).run(cert.id);
 
-  const rawOrigin = `${req.protocol}://${req.get('host')}`;
-  const origin = /(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(rawOrigin) ? resolveStaticBaseUrl() : rawOrigin;
+  const origin = `${req.protocol}://${req.get('host')}`;
   const verifyUrl = `${origin}/verify-certificate?code=${encodeURIComponent(cert.certificate_number)}`;
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 180, margin: 1 }).catch(() => '');
-  const pdfUrl = getBatch2026PdfUrlForCertNumber(cert.certificate_number);
+  const { qr_token: _omitQr, ...safeCert } = cert;
 
   res.json({
-    valid: cert.status === 'active' || cert.status === 'valid',
+    valid: (cert.status === 'active' || cert.status === 'valid') && Number(cert.is_published ?? 1) === 1,
     revoked: cert.status === 'revoked',
+    matchType,
+    matchCount: matchedCerts.length || 1,
+    matches: matchedCerts,
     qrDataUrl,
-    verifyUrl,
-    certificate: {
-      ...cert,
-      verified_count: Number(cert.verified_count || 0) + 1,
-      verifyUrl,
-      qrDataUrl,
-      pdf_url: pdfUrl || undefined
-    }
+    certificate: { ...safeCert, verified_count: Number(cert.verified_count || 0) + 1, verifyUrl, qrDataUrl }
   });
 });
 

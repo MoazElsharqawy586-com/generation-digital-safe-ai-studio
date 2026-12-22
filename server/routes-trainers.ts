@@ -21,6 +21,7 @@ import {
 import { broadcastLiveSync } from './liveSync.ts';
 import { createAdminNotification } from './updates.ts';
 import { resolveBaseUrl } from './seo.ts';
+import { rankVerificationMatches } from './verifySearchLogic.ts';
 import {
   isSmtpConfigured,
   sendTrainerApplicationReceivedEmails,
@@ -517,13 +518,13 @@ publicTrainersRouter.get('/directory', (_req: Request, res: Response) => {
 
 // Public Electronic Trainer Card Verification (/api/public/trainers/verify/:code)
 publicTrainersRouter.get('/verify/:code', async (req: Request, res: Response) => {
-  const code = toAsciiDigits(req.params.code || '').trim();
+  const code = decodeURIComponent(toAsciiDigits(req.params.code || '')).trim();
   if (!code) {
-    res.status(400).json({ error: 'كود التحقق مطلوب' });
+    res.status(400).json({ error: 'الاسم أو كود التحقق مطلوب' });
     return;
   }
 
-  const profile = db
+  let profile = db
     .prepare(
       `SELECT id, trainer_number, card_number, qr_token, full_name, governorate,
               academic_degree, current_job, main_specialization, additional_specializations_json,
@@ -535,6 +536,35 @@ publicTrainersRouter.get('/verify/:code', async (req: Request, res: Response) =>
        LIMIT 1`
     )
     .get(code, code, code) as any;
+
+  let matchedTrainers: any[] = [];
+  if (!profile && code.length >= 2) {
+    const allTrainers = db
+      .prepare(
+        `SELECT id, trainer_number, card_number, qr_token, full_name, governorate,
+                academic_degree, current_job, main_specialization, additional_specializations_json,
+                years_of_experience, accrediting_body, status, approved_at
+         FROM trainer_profiles
+         WHERE status = 'approved'
+         ORDER BY id DESC`
+      )
+      .all() as any[];
+
+    const ranked = rankVerificationMatches(allTrainers, code, (r) => ({
+      name: r.full_name,
+      codes: [r.trainer_number, r.card_number, r.qr_token]
+    }), { minNameLength: 2, limit: 20 });
+
+    if (ranked.length > 0) {
+      profile = ranked[0].record;
+      matchedTrainers = ranked.map((r) => ({
+        trainer_number: r.record.trainer_number,
+        card_number: r.record.card_number,
+        full_name: r.record.full_name,
+        main_specialization: r.record.main_specialization
+      }));
+    }
+  }
 
   if (!profile) {
     res.status(404).json({ valid: false, error: 'بطاقة المدرب غير موجودة أو غير معتمدة' });
@@ -549,6 +579,8 @@ publicTrainersRouter.get('/verify/:code', async (req: Request, res: Response) =>
   res.json({
     valid: isValid,
     statusLabel: isValid ? 'مدرب معتمد ساري' : profile.status === 'suspended' ? 'اعتماد موقوف' : 'غير نشط',
+    matches: matchedTrainers,
+    matchCount: matchedTrainers.length || 1,
     trainer: {
       trainer_number: profile.trainer_number,
       card_number: profile.card_number,
