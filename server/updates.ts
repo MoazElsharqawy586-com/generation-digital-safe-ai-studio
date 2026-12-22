@@ -38,6 +38,7 @@ export function publishSiteUpdate(params: {
   isPublished?: boolean;
   publishedAt?: string;
   notifySubscribers?: boolean;
+  explicitNewsletterSend?: boolean;
   triggeredBy?: string;
 }): any {
   const titleAr = String(params.titleAr || '').trim();
@@ -88,9 +89,14 @@ export function publishSiteUpdate(params: {
 
   broadcastLiveSync('updates');
 
-  // Auto-dispatch email newsletter ONLY on first publish (never on subsequent edits)
+  // Dispatch email newsletter ONLY for published items, never drafts, and deduplicated by content_key
   const isFirstPublishTransition = !existingBefore || Number(existingBefore.is_published) === 0;
-  if (params.notifySubscribers === true && published === 1 && isFirstPublishTransition) {
+  const shouldDispatch =
+    published === 1 &&
+    (params.explicitNewsletterSend === true ||
+      (params.explicitNewsletterSend === undefined && params.notifySubscribers === true && isFirstPublishTransition));
+
+  if (shouldDispatch) {
     void triggerAutoNewsletterOnFirstPublish({
       contentKey: params.sourceKey,
       contentType: params.updateType,
@@ -100,6 +106,7 @@ export function publishSiteUpdate(params: {
       imageUrl,
       targetUrl,
       isPublished: true,
+      explicitEditorOptIn: params.explicitNewsletterSend,
       triggeredBy: params.triggeredBy || 'auto_publish'
     }).catch((err) => {
       console.error('Auto newsletter dispatch error:', err);

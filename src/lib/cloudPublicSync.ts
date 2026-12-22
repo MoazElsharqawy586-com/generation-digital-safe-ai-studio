@@ -1,4 +1,5 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { maskEgyptianNationalId } from './egyptianNationalId';
 import { db } from '../firebase';
 
 const cleanDocId = (raw: unknown): string =>
@@ -46,7 +47,7 @@ export async function pushPublicJoinToCloudInbox(input: Record<string, unknown>)
       phone: strCap(input.phone, 40),
       whatsapp: strCap(input.whatsapp, 40),
       email: strCap(input.email, 160),
-      nationalIdNumber: strCap(input.national_id_number || input.nationalIdNumber, 32),
+      nationalIdNumber: maskEgyptianNationalId(String(input.national_id_number || input.nationalIdNumber || '')),
       qualification: strCap(input.qualification, 160),
       universitySchool: strCap(input.university_school || input.universitySchool, 200),
       major: strCap(input.major, 160),

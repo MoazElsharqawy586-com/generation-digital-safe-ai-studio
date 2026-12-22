@@ -30,6 +30,7 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isEmailVerified() && request.auth.token.email is string && (
+        request.auth.token.email.lower() == 'moazmahmoud586@gmail.com' ||
         request.auth.token.email.lower() == 'generationdigitalsafe@gmail.com' ||
         request.auth.token.email.lower() == 'engmoazmahmoudelsharqawy@gmail.com'
       );
@@ -38,8 +39,6 @@ service cloud.firestore {
     function isAdmin() {
       return isBootstrappedAdmin() || (
         isEmailVerified() &&
-        request.auth.token.email is string &&
-        request.auth.token.email.lower() != 'moazmahmoud586@gmail.com' &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }

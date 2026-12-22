@@ -5,7 +5,10 @@ import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
 import QRCode from 'qrcode';
+import { getBatch2026PdfUrlForCertNumber } from './batchCertificates2026.ts';
+import { resolveStaticBaseUrl } from './seo.ts';
 import { db } from './db.ts';
+import { findCertificatesByArabicName } from '../src/lib/arabicNormalize.ts';
 import {
   type AuthedRequest,
   SESSION_COOKIE_NAME,
@@ -589,32 +592,68 @@ router.get('/public/verify-certificate/:code', rateLimit('lms_cert_verify', 40, 
     return;
   }
 
-  const cert = db
-    .prepare(
-      `SELECT id, certificate_number, recipient_name, course_title, issue_date, trainer_name,
-              template_style, status, qr_token, hours_count, grade_ar, title_ar, subtitle_ar,
-              body_text_ar, primary_color, accent_color, revoked_at, revocation_reason, verified_count
-       FROM certificates
-       WHERE upper(certificate_number) = upper(?) OR qr_token = ?
-       LIMIT 1`
-    )
+  const baseSelect = `
+    SELECT id, certificate_number, recipient_name, course_title, issue_date, trainer_name,
+           template_style, status, qr_token, hours_count, grade_ar, title_ar, subtitle_ar,
+           body_text_ar, primary_color, accent_color, revoked_at, revocation_reason, status_reason,
+           verified_count, COALESCE(is_published, 1) as is_published,
+           activity_type, program_type, official_signer_name, official_signer_title,
+           certificate_image_url, certificate_image_mime,
+           training_title_snapshot, training_date_snapshot, organizer_snapshot
+    FROM certificates
+  `;
+
+  let cert = db
+    .prepare(`${baseSelect} WHERE upper(certificate_number) = upper(?) OR lower(qr_token) = lower(?) LIMIT 1`)
     .get(code, code) as any;
 
   if (!cert) {
-    res.status(404).json({ valid: false, error: 'رقم الشهادة غير مسجل في قاعدة بيانات مبادرة جيل رقمي آمن' });
+    const allCerts = db.prepare(`${baseSelect} ORDER BY certificate_number ASC`).all() as any[];
+    const matched = findCertificatesByArabicName(allCerts, code);
+    if (matched.length === 1) {
+      cert = matched[0];
+    } else if (matched.length > 1) {
+      const matches = matched.map((c) => {
+        const isValid = c.status === 'active' || c.status === 'valid';
+        return {
+          certificate_number: c.certificate_number,
+          recipient_name: c.recipient_name,
+          course_title: c.course_title,
+          issue_date: c.issue_date,
+          valid: isValid,
+          statusLabel: isValid ? 'سارية' : c.status === 'revoked' ? 'ملغاة / مسحوبة' : 'موقوفة'
+        };
+      });
+      res.json({ valid: true, multiple: true, query: code, matches });
+      return;
+    }
+  }
+
+  if (!cert) {
+    res.status(404).json({ valid: false, error: 'الشهادة غير موجودة — تأكد من رقم الشهادة أو الاسم الكامل' });
     return;
   }
 
   db.prepare(`UPDATE certificates SET verified_count = COALESCE(verified_count, 0) + 1 WHERE id = ?`).run(cert.id);
 
-  const origin = `${req.protocol}://${req.get('host')}`;
+  const rawOrigin = `${req.protocol}://${req.get('host')}`;
+  const origin = /(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(rawOrigin) ? resolveStaticBaseUrl() : rawOrigin;
   const verifyUrl = `${origin}/verify-certificate?code=${encodeURIComponent(cert.certificate_number)}`;
   const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 180, margin: 1 }).catch(() => '');
+  const pdfUrl = getBatch2026PdfUrlForCertNumber(cert.certificate_number);
 
   res.json({
     valid: cert.status === 'active' || cert.status === 'valid',
     revoked: cert.status === 'revoked',
-    certificate: { ...cert, verified_count: Number(cert.verified_count || 0) + 1, verifyUrl, qrDataUrl }
+    qrDataUrl,
+    verifyUrl,
+    certificate: {
+      ...cert,
+      verified_count: Number(cert.verified_count || 0) + 1,
+      verifyUrl,
+      qrDataUrl,
+      pdf_url: pdfUrl || undefined
+    }
   });
 });
 

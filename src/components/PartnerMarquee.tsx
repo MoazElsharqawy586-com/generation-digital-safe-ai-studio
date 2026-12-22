@@ -82,17 +82,22 @@ export const PartnerMarquee: React.FC = () => {
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-3.5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <h2 className="text-sm font-semibold text-slate-700">
+          <h2 className="text-sm font-bold text-[#0B2545] font-display">
             {t('المظلة الرسمية والشركاء والداعمون', 'Official Umbrella, Partners & Supporters')}
           </h2>
           <span className="text-xs text-slate-400">·</span>
-          <button
-            type="button"
-            onClick={() => navigate('/partners')}
-            className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+          <a
+            href="/partners"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                navigate('/partners');
+              }
+            }}
+            className="text-xs font-semibold text-[#13A89E] hover:text-[#0B2545] hover:underline whitespace-nowrap shrink-0"
           >
             {t('عرض جميع الجهات', 'View all partners')}
-          </button>
+          </a>
         </div>
       </div>
 

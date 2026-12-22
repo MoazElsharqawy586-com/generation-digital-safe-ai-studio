@@ -2,6 +2,9 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+export const OFFICIAL_APP_NAME = 'مبادرة جيل رقمي آمن – SAFE DIGITAL GENERATION';
+export const OFFICIAL_SUPPORT_EMAIL = 'generationdigitalsafe@gmail.com';
+
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();

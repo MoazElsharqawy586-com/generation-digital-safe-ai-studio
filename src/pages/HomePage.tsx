@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,12 +18,11 @@ import {
   Handshake,
   Layers,
   Lock,
-  Mail,
-  MapPin,
   Megaphone,
   Palette,
   PenTool,
   Presentation,
+  QrCode,
   Share2,
   ShieldCheck,
   Target,
@@ -35,12 +34,14 @@ import { SafeImage } from '../components/SafeImage';
 import { PartnerMarquee } from '../components/PartnerMarquee';
 import { NewsletterSubscribeSection } from '../components/NewsletterSubscribeSection';
 import {
+  applyItemSeoMeta,
   buildFacebookShareHref,
   buildWhatsappShareHref,
   getUpdateSharePath
-} from '../lib/shareUtils';
+} from '../components/LiveUpdatesWidget';
 import { normalizeExternalUrl } from '../lib/url';
 import { trackEvent } from '../lib/analytics';
+import { deduplicateUpdates, formatDateISO } from '../lib/dateFormat';
 import type { EventItem, GalleryItem, NewsItem, ProjectItem, SiteUpdateItem, TrainingItem } from '../types';
 
 function renderHomeCommitteeIcon(iconKey?: string) {
@@ -76,6 +77,13 @@ function renderHomeCommitteeIcon(iconKey?: string) {
   }
 }
 
+interface BatchCertSummaryItem {
+  certificateNumber: string;
+  recipientName: string;
+  verifyUrl: string;
+  pdfUrl?: string;
+}
+
 export const HomePage: React.FC = () => {
   const { t, lang, navigate, settings, stats, committees, liveVersion } = useApp();
   const [homeData, setHomeData] = useState<{
@@ -86,7 +94,27 @@ export const HomePage: React.FC = () => {
     gallery: GalleryItem[];
     updates: SiteUpdateItem[];
   }>({ news: [], events: [], trainings: [], projects: [], gallery: [], updates: [] });
+  const [certs, setCerts] = useState<BatchCertSummaryItem[]>([]);
+  const [certDate, setCertDate] = useState('2026-12-19');
+  const [certWorkshopTitle, setCertWorkshopTitle] = useState(
+    'مهارات التواصل الفعّال، وتطوير الذات، والتخطيط للأهداف وصناعة التأثير'
+  );
+  const [showAllCerts, setShowAllCerts] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
+
+  useEffect(() => {
+    applyItemSeoMeta({
+      title: 'مبادرة جيل رقمي آمن — معًا لمستقبل رقمي آمن | SAFE DIGITAL GENERATION',
+      description:
+        'المنصة الرسمية لمبادرة جيل رقمي آمن في مصر والجيزة لنشر ثقافة الأمان الرقمي والأمن السيبراني والتوعية الرقمية والذكاء الاصطناعي الآمن وتمكين الشباب.',
+      path: '/',
+      image: '/assets/images/hero_digital_safety_1795097420204.jpg',
+      type: 'website',
+      siteUrl: settings.site_url,
+      keywords:
+        'جيل رقمي آمن, الأمان الرقمي, الأمن السيبراني, التوعية الرقمية, الذكاء الاصطناعي الآمن, الشباب, الجيزة, مصر'
+    });
+  }, [settings.site_url]);
 
   useEffect(() => {
     fetch('/api/public/home')
@@ -102,9 +130,27 @@ export const HomePage: React.FC = () => {
         })
       )
       .catch(() => {});
+
+    fetch('/api/public/certificates-batch-2026')
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d?.items)) setCerts(d.items);
+        if (d?.meta?.issueDate) setCertDate(formatDateISO(d.meta.issueDate));
+        if (d?.meta?.workshopTitleAr) setCertWorkshopTitle(d.meta.workshopTitleAr);
+      })
+      .catch(() => {});
   }, [liveVersion]);
 
+  const uniqueUpdates = useMemo(() => deduplicateUpdates(homeData.updates), [homeData.updates]);
+
   const ArrowIcon = lang === 'ar' ? ArrowLeft : ArrowRight;
+
+  const navClick = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      navigate(path);
+    }
+  };
 
   let goalsList: { title_ar: string; title_en: string }[] = [];
   try {
@@ -128,16 +174,16 @@ export const HomePage: React.FC = () => {
       desc_ar: 'توعية عملية لحماية الحسابات والشبكات ومواجهة الاختراق والتصيد الإلكتروني.'
     },
     {
+      icon: Cpu,
+      title_ar: 'الذكاء الاصطناعي الآمن والأخلاقي',
+      title_en: 'Safe & Ethical AI',
+      desc_ar: 'توظيف أدوات الذكاء الاصطناعي بمسؤولية والوعي بمخاطر التزييف العميق والاحتيال.'
+    },
+    {
       icon: Layers,
       title_ar: 'البرمجة وتطوير التطبيقات',
       title_en: 'Coding & App Development',
       desc_ar: 'مسارات تطبيقية لتعلم لغات البرمجة وبناء حلول تقنية آمنة وموثوقة.'
-    },
-    {
-      icon: Cpu,
-      title_ar: 'الذكاء الاصطناعي وتقنيات المستقبل',
-      title_en: 'Artificial Intelligence & Future Tech',
-      desc_ar: 'توظيف أدوات الذكاء الاصطناعي بمسؤولية والوعي بمخاطر التزييف العميق.'
     },
     {
       icon: Globe,
@@ -167,74 +213,81 @@ export const HomePage: React.FC = () => {
 
   const resolvedTracks =
     tracksList.length > 0
-      ? tracksList.slice(0, 7).map((tr, i) => ({
+      ? tracksList.slice(0, 6).map((tr, i) => ({
           icon: defaultTracks[i % defaultTracks.length].icon,
           title_ar: tr.title_ar,
           title_en: tr.title_en,
           desc_ar: tr.desc_ar || defaultTracks[i % defaultTracks.length].desc_ar
         }))
-      : defaultTracks;
+      : defaultTracks.slice(0, 6);
+
+  // Strictly filter out zero-value counters (count > 0 only!)
+  const visibleStats = [
+    { value: Number(committees.length || stats.committeesCount || 0), label: t('لجنة وفريق عمل تخصصي', 'Committees & Teams') },
+    { value: Number(certs.length || 0), label: t('شهادة معتمدة وموثّقة', 'Verified Certificates') },
+    { value: Number(stats.membersCount || 0), label: t('عضو معتمد', 'Active Members') },
+    { value: Number(stats.trainingsCount || 0), label: t('برامج تدريبية', 'Training Programs') },
+    { value: Number(stats.traineesCount || 0), label: t('متدرب مسجل', 'Registered Trainees') },
+    { value: Number(stats.certifiedTrainersCount || 0), label: t('مدرب معتمد', 'Certified Trainers') },
+    { value: Number((stats.eventsCount || 0) + (stats.projectsCount || 0)), label: t('فعاليات ومشروعات', 'Events & Projects') }
+  ].filter((item) => item.value > 0);
 
   const heroImage = settings.hero_image_url || '/assets/images/hero_digital_safety_1795097420204.jpg';
-  const homeLogo = settings.home_logo_url || settings.logo_url || '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
   const sloganAr = settings.site_slogan_ar || 'معًا لمستقبل رقمي آمن';
   const sloganEn = settings.site_slogan_en || 'Together for a Safe Digital Future';
   const siteNameAr = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
-  const siteNameEn = settings.site_name_en || 'SAFE DIGITAL GENERATION';
+  const visibleCerts = showAllCerts ? certs : certs.slice(0, 6);
+
+  const resolveNewsCover = (cover?: string) => {
+    const clean = String(cover || '').trim();
+    if (clean && !clean.startsWith('/uploads/images/179778') && !clean.includes('media_cover_')) return clean;
+    return '';
+  };
 
   return (
-    <div>
-      {/* 1. Institutional Hero Section + Identity & Slogan */}
-      <section className="relative bg-slate-950 text-white overflow-hidden" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
+    <div className="bg-white">
+      {/* 1. Official Institutional Hero Section (EXACTLY 2 CTA Buttons) */}
+      <section className="bg-[#0B2545] text-white border-b-4 border-[#13A89E]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
             <div className="lg:col-span-7 flex flex-col justify-center space-y-6">
-              <div className="flex items-center gap-3">
-                <img
-                  src={homeLogo}
-                  alt={siteNameAr}
-                  className="w-12 h-12 rounded-xl object-contain bg-white p-1 border border-slate-700 shrink-0"
-                />
-                <div className="space-y-0.5">
-                  <p className="text-xs font-semibold tracking-wide text-amber-300">
-                    {t(`${siteNameAr} · ${siteNameEn}`, siteNameEn)}
-                  </p>
-                  <a
-                    href={normalizeExternalUrl(settings.umbrella_website_url) || 'https://hekayetwatan.net'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => trackEvent('outbound_click', { label: 'hero_umbrella_federation' })}
-                    className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-sky-300 hover:text-sky-200 hover:underline leading-snug"
-                  >
-                    <span>
-                      {t(
-                        settings.umbrella_text_ar ||
-                          'تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) — إشهار رقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي',
-                        settings.umbrella_text_en ||
-                          'Under Hikayat Watan Community Development Union — Reg. No. 1279/2025, Ministry of Social Solidarity'
-                      )}
-                    </span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  </a>
-                </div>
+              <div className="space-y-3">
+                <a
+                  href={normalizeExternalUrl(settings.umbrella_website_url) || 'https://hekayetwatan.net'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackEvent('outbound_click', { label: 'hero_umbrella_federation' })}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/10 border border-[#13A89E]/50 text-xs sm:text-sm font-bold text-white hover:bg-white/15 hover:border-[#5EEAD4] transition-colors leading-snug"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                  <span>
+                    {t(
+                      'تحت مظلة الاتحاد النوعي حكاية وطن — إشهار رقم 1279 لسنة 2025 بوزارة التضامن الاجتماعي',
+                      'Under Hikayat Watan Union — Reg. No. 1279/2025, Ministry of Social Solidarity'
+                    )}
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                </a>
+                <p className="text-xs sm:text-sm font-bold text-[#5EEAD4]">
+                  {t('مبادرة جيل رقمي آمن · SAFE DIGITAL GENERATION', 'Safe Digital Generation Initiative')}
+                </p>
               </div>
 
               <h1
-                className="font-display font-extrabold tracking-tight text-white leading-[1.18] max-w-2xl"
-                style={{ fontSize: 'clamp(2.25rem, 4vw, 3.6rem)', textWrap: 'balance' }}
+                className="font-display font-extrabold tracking-tight text-white leading-[1.2] max-w-2xl"
+                style={{ fontSize: 'clamp(2.15rem, 4vw, 3.5rem)' }}
               >
                 {t(sloganAr, sloganEn)}
               </h1>
 
-              <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
+              <p className="text-base sm:text-lg text-slate-200 leading-relaxed max-w-2xl">
                 {t(
-                  settings.about_summary_ar ||
-                    'مبادرة جيل رقمي آمن هي منصة شبابية مؤسسية وتقنية تعمل على نشر الوعي بالأمن السيبراني والسلامة الرقمية، مكافحة العنف الإلكتروني، وتمكين الشباب في البرمجة والذكاء الاصطناعي.',
-                  settings.about_summary_en ||
-                    'Safe Digital Generation is an institutional youth technology platform advancing cybersecurity awareness, combating cyber violence, and qualifying youth in coding and AI.'
+                  'منصة مؤسسية وطنية لتعزيز الأمان الرقمي والأمن السيبراني، ونشر التوعية بالذكاء الاصطناعي الآمن، وتأهيل الشباب بالمهارات التقنية والقيادية في الجيزة ومختلف محافظات مصر.',
+                  'An institutional youth platform advancing cybersecurity awareness, safe AI adoption, and practical technical qualification across Giza and Egypt.'
                 )}
               </p>
 
+              {/* Exactly 2 buttons: Primary Join + Secondary Training Academy */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <a
                   href="/join"
@@ -245,24 +298,10 @@ export const HomePage: React.FC = () => {
                       navigate('/join');
                     }
                   }}
-                  className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold text-white rounded-xl transition-colors whitespace-nowrap"
-                  style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
+                  className="inline-flex items-center gap-2 px-7 py-3.5 text-sm font-bold text-white bg-[#13A89E] hover:bg-[#0E877F] rounded-lg transition-colors whitespace-nowrap shadow-sm"
                 >
-                  <span>{t('انضم إلى المبادرة الآن', 'Join the Initiative')}</span>
-                  <ArrowIcon className="w-4 h-4" />
-                </a>
-                <a
-                  href="/trainers/join"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                      e.preventDefault();
-                      trackEvent('trainer_join_cta', { placement: 'hero' });
-                      navigate('/trainers/join');
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-amber-200 border border-amber-400/50 hover:border-amber-300 hover:bg-amber-400/10 rounded-xl transition-colors whitespace-nowrap"
-                >
-                  <span>{t('انضم إلى فريق المدربين المعتمدين', 'Certified Trainers Team')}</span>
+                  <span>{t('انضم للمبادرة', 'Join the Initiative')}</span>
+                  <ArrowIcon className="w-4 h-4" aria-hidden="true" />
                 </a>
                 <a
                   href="/courses"
@@ -273,38 +312,29 @@ export const HomePage: React.FC = () => {
                       navigate('/courses');
                     }
                   }}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-slate-100 border border-slate-700 hover:border-sky-400 rounded-xl transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 text-sm font-semibold text-white border border-white/35 hover:border-[#13A89E] hover:bg-white/10 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <span>{t('أكاديمية التدريب والدورات', 'Training Academy')}</span>
-                </a>
-                <a
-                  href="/committees"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                      e.preventDefault();
-                      trackEvent('committees_cta', { placement: 'hero' });
-                      navigate('/committees');
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium text-sky-300 hover:text-sky-200 transition-colors whitespace-nowrap"
-                >
-                  <span>{t('اللجان وفرق العمل (13)', 'Committees & Teams (13)')}</span>
+                  <GraduationCap className="w-4 h-4" aria-hidden="true" />
+                  <span>{t('أكاديمية التدريب', 'Training Academy')}</span>
                 </a>
               </div>
             </div>
 
             <div className="lg:col-span-5">
-              <div className="h-full min-h-[300px] rounded-2xl overflow-hidden border border-slate-800 shadow-2xl relative">
+              <div className="h-full min-h-[290px] rounded-xl overflow-hidden border border-white/15 bg-[#0B2545] relative">
                 <SafeImage
                   src={heroImage}
-                  alt={t('شباب مبادرة جيل رقمي آمن', 'Safe Digital Generation Youth')}
+                  alt={t('شباب مبادرة جيل رقمي آمن في فعاليات التوعية الرقمية', 'Safe Digital Generation Youth Awareness')}
                   fallbackTitle={siteNameAr}
+                  width={1280}
+                  height={720}
+                  loading="eager"
                   className="w-full h-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/20 to-transparent" />
-                <div className="absolute bottom-4 inset-x-4 flex items-center justify-between gap-3 text-xs text-slate-200">
-                  <span className="font-semibold">{t(`${siteNameAr} — ${sloganAr}`, `${siteNameEn} — ${sloganEn}`)}</span>
-                  <span className="font-mono-num text-amber-300">{t('إشهار 1279 / 2025', 'Reg. 1279 / 2025')}</span>
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0B2545]/85 via-[#0B2545]/15 to-transparent" />
+                <div className="absolute bottom-4 inset-x-4 flex items-center justify-between gap-3 text-xs text-slate-100">
+                  <span className="font-semibold">{t(`${siteNameAr} — الجيزة، مصر`, `${siteNameAr} — Giza, Egypt`)}</span>
+                  <span className="font-mono-num text-[#5EEAD4] font-semibold">{t('إشهار 1279 / 2025', 'Reg. 1279 / 2025')}</span>
                 </div>
               </div>
             </div>
@@ -312,377 +342,347 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Continuous Horizontal Partner Marquee */}
+      {/* Official Umbrella & Partner Marquee */}
       <PartnerMarquee />
 
-      {/* 3. Real Database Achievement Statistics */}
-      <section className="bg-slate-50 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            {[
-              { value: stats.committeesCount || 13, label: t('لجان وفرق عمل', 'Committees & Teams') },
-              { value: stats.membersCount, label: t('عضو معتمد', 'Active Members') },
-              { value: stats.trainingsCount, label: t('برامج تدريبية', 'Training Programs') },
-              { value: stats.traineesCount ?? 0, label: t('متدرب مسجل', 'Registered Trainees') },
-              { value: stats.certifiedTrainersCount ?? 0, label: t('مدرب معتمد', 'Certified Trainers') },
-              { value: stats.eventsCount + stats.projectsCount, label: t('فعاليات ومشروعات', 'Events & Projects') }
-            ].map((item, idx) => (
-              <div key={idx} className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-                <p className="text-2xl sm:text-3xl font-extrabold text-slate-950 font-mono-num">{item.value}</p>
-                <p className="text-xs sm:text-sm text-slate-600 mt-1">{item.label}</p>
+      {/* 2. Who We Are: Vision & Mission */}
+      <section className="bg-white py-16 border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="max-w-3xl space-y-3">
+            <p className="text-xs font-bold text-[#13A89E]">{t('الهوية المؤسسية', 'Institutional Profile')}</p>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2545] font-display">
+              {t('من نحن: الرؤية والرسالة', 'Who We Are: Vision & Mission')}
+            </h2>
+            <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
+              {t(
+                settings.about_summary_ar ||
+                  'تعمل مبادرة «جيل رقمي آمن» تحت مظلة الاتحاد النوعي للجمعيات العاملة في مجال التنمية المجتمعية (حكاية وطن) على بناء منظومة متكاملة تجمع بين التوعية المجتمعية والتدريب التقني المتخصص والتمكين القيادي للشباب.',
+                settings.about_summary_en ||
+                  'Operating under Hikayat Watan Community Development Union, Safe Digital Generation integrates community awareness, technical training, and youth leadership.'
+              )}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            <article className="border border-gray-200 rounded-xl p-6 sm:p-8 bg-[#F3F4F6] flex flex-col gap-3">
+              <div className="w-11 h-11 rounded-lg bg-[#0B2545] text-[#5EEAD4] flex items-center justify-center shrink-0">
+                <Compass className="w-5 h-5" aria-hidden="true" />
               </div>
-            ))}
+              <h3 className="text-lg font-bold text-[#0B2545] font-display">{t('الرؤية', 'Our Vision')}</h3>
+              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
+                {t(
+                  settings.vision_ar ||
+                    'بناء جيل مصري وعربي واعٍ وآمن رقميًا، قادر على توظيف التكنولوجيا الحديثة والذكاء الاصطناعي والأمن السيبراني لخدمة التنمية المستدامة وحماية المجتمع.',
+                  settings.vision_en ||
+                    'Building a digitally aware and secure generation harnessing cybersecurity, AI, and modern technology for sustainable development.'
+                )}
+              </p>
+            </article>
+
+            <article className="border border-gray-200 rounded-xl p-6 sm:p-8 bg-[#F3F4F6] flex flex-col gap-3">
+              <div className="w-11 h-11 rounded-lg bg-[#13A89E] text-white flex items-center justify-center shrink-0">
+                <Target className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <h3 className="text-lg font-bold text-[#0B2545] font-display">{t('الرسالة', 'Our Mission')}</h3>
+              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
+                {t(
+                  settings.mission_ar ||
+                    'نشر ثقافة الأمان الرقمي ومكافحة العنف والابتزاز الإلكتروني، وتقديم برامج تدريبية تطبيقية في الأمن السيبراني والبرمجة والذكاء الاصطناعي بالشراكة مع المؤسسات الوطنية.',
+                  settings.mission_en ||
+                    'Spreading digital safety culture, combating cyber violence, and delivering applied training programs in partnership with national institutions.'
+                )}
+              </p>
+            </article>
           </div>
         </div>
       </section>
 
-      {/* 3B. Live Initiative Updates Section («آخر تحديثات المبادرة») */}
-      {homeData.updates.length > 0 && (
-        <section id="latest-updates" className="bg-white py-16 border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      {/* 3. Impact & Statistics (Hides any 0 counters conditionally!) */}
+      {visibleStats.length > 0 && (
+        <section className="bg-[#F3F4F6] border-b border-gray-200 py-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
               <div>
-                <p className="text-xs font-semibold text-blue-700 mb-1">
-                  {t('متابعة حية وفورية لأنشطة المبادرة', 'Real-Time Initiative Feed')}
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
-                  {t('آخر تحديثات المبادرة', 'Latest Initiative Updates')}
+                <p className="text-xs font-bold text-[#13A89E]">{t('مؤشرات الأداء والأثر', 'Impact Metrics')}</p>
+                <h2 className="text-xl sm:text-2xl font-bold text-[#0B2545] font-display">
+                  {t('الأثر والإحصائيات الفعلية', 'Verified Impact & Statistics')}
                 </h2>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
+              <p className="text-xs text-slate-600">
+                {t('بيانات محدثة مباشرة من قاعدة بيانات المبادرة', 'Live figures from the official database')}
+              </p>
+            </div>
+            <div
+              className={`grid grid-cols-2 ${
+                visibleStats.length >= 4 ? 'md:grid-cols-4' : visibleStats.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'
+              } gap-4`}
+            >
+              {visibleStats.map((item, idx) => (
+                <div key={idx} className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6">
+                  <p className="text-3xl font-extrabold text-[#0B2545] font-mono-num">{item.value}</p>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1.5 font-medium">{item.label}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 4. Certificates & Achievements Section (ALL 22 preserved and highlighted!) */}
+      <section id="achievements" className="bg-white py-16 border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-xs font-bold text-[#13A89E]">
+                {t('التوثيق والاعتماد الرسمي', 'Official Accreditation')}
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2545] font-display">
+                {t('الشهادات والإنجازات المعتمدة', 'Verified Certificates & Achievements')}
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {t(
+                  `عرض رسمي موثّق لجميع الشهادات الصادرة عن المبادرة والمسجلة بقاعدة البيانات مع إمكانية التحقق الإلكتروني الفوري عبر رمز QR (${certs.length} شهادة معتمدة).`,
+                  `Official archive displaying all ${certs.length} verified certificates registered in our database with instant QR verification.`
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <a
+                href="/verify-certificate"
+                onClick={navClick('/verify-certificate')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#0B2545] hover:bg-[#13315C] text-white text-xs font-bold whitespace-nowrap"
+              >
+                <QrCode className="w-4 h-4" aria-hidden="true" />
+                <span>{t('التحقق بالرقم أو QR', 'Verify by Code / QR')}</span>
+              </a>
+              <a
+                href="/achievements"
+                onClick={navClick('/achievements')}
+                className="inline-flex items-center gap-1 text-sm font-bold text-[#13A89E] hover:text-[#0B2545] whitespace-nowrap"
+              >
+                <span>{t('عرض السجل الكامل', 'View Full Archive')}</span>
+                <ArrowIcon className="w-4 h-4" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+
+          {certs.length > 0 && (
+            <div className="bg-[#F3F4F6] border border-gray-200 rounded-xl p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-300/70">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                    <span className="font-bold text-[#0B2545]">{t('ورشة تدريبية معتمدة', 'Accredited Workshop')}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-num">{certDate}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-num font-bold text-[#13A89E]">{certs.length} {t('شهادة', 'certificates')}</span>
+                  </div>
+                  <h3 className="text-base sm:text-lg font-bold text-[#0B2545] font-display">{certWorkshopTitle}</h3>
+                </div>
                 <a
-                  href="#newsletter-subscribe"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white rounded-xl transition-colors"
+                  href="/certificates-2026"
+                  onClick={navClick('/certificates-2026')}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B2545] hover:text-[#13A89E] underline underline-offset-4 whitespace-nowrap shrink-0"
                 >
-                  <Mail className="w-4 h-4 shrink-0" />
-                  <span>{t('اشترك في النشرة البريدية', 'Subscribe to Newsletter')}</span>
-                </a>
-                <a
-                  href="/news-and-events"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                      e.preventDefault();
-                      navigate('/news-and-events');
-                    }
-                  }}
-                  className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1"
-                >
-                  <span>{t('كافة المستجدات', 'All Updates')}</span>
-                  <ArrowIcon className="w-4 h-4" />
+                  <Award className="w-4 h-4 text-[#13A89E]" aria-hidden="true" />
+                  <span>{t('بوابة تحميل الشهادات', 'Downloads Portal')}</span>
                 </a>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+                {visibleCerts.map((cert) => (
+                  <article
+                    key={cert.certificateNumber}
+                    className="bg-white border border-gray-200 hover:border-[#13A89E] rounded-xl p-4 flex flex-col justify-between gap-3 transition-colors"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs text-slate-500">
+                        <span className="font-mono-num font-bold text-[#0B2545]">{cert.certificateNumber}</span>
+                        <span className="font-mono-num">{certDate}</span>
+                      </div>
+                      <h4 className="text-sm sm:text-base font-bold text-[#0B2545] font-display leading-snug">
+                        {cert.recipientName}
+                      </h4>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-gray-100 text-xs">
+                      <span className="inline-flex items-center gap-1 text-[#0E877F] font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{t('موثّقة', 'Verified')}</span>
+                      </span>
+                      <a
+                        href={`/verify-certificate?code=${encodeURIComponent(cert.certificateNumber)}`}
+                        onClick={navClick(`/verify-certificate?code=${encodeURIComponent(cert.certificateNumber)}`)}
+                        className="inline-flex items-center gap-1 font-bold text-[#0B2545] hover:text-[#13A89E]"
+                      >
+                        <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{t('تحقق عبر QR', 'Verify QR')}</span>
+                      </a>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {certs.length > 6 && (
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCerts((v) => !v)}
+                    className="px-5 py-2.5 rounded-lg bg-white border border-gray-300 hover:border-[#0B2545] text-[#0B2545] text-xs font-bold transition-colors"
+                  >
+                    {showAllCerts
+                      ? t('عرض ملخص الشهادات', 'Show Summary')
+                      : t(`عرض جميع الشهادات (${certs.length} شهادة)`, `Show All ${certs.length} Certificates`)}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 5. Strategic Tracks & Objectives (Uniform Card Heights) */}
+      <section className="bg-[#F3F4F6] py-16 border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          {/* Tracks */}
+          <div className="space-y-8">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold text-[#13A89E] mb-1.5">{t('مجالات العمل الرئيسية', 'Core Program Tracks')}</p>
+                <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2545] font-display">
+                  {t('المسارات الاستراتيجية للمبادرة', 'Strategic Initiative Tracks')}
+                </h2>
+              </div>
+              <a
+                href="/safe-ai"
+                onClick={navClick('/safe-ai')}
+                className="text-sm font-bold text-[#0B2545] hover:text-[#13A89E] inline-flex items-center gap-1.5"
+              >
+                <span>{t('الذكاء الاصطناعي في خدمة الأمان الرقمي', 'Safe & Ethical AI')}</span>
+                <ArrowIcon className="w-4 h-4" aria-hidden="true" />
+              </a>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {homeData.updates.slice(0, 6).map((item) => {
-                const title = t(item.title_ar, item.title_en);
-                const summary = t(item.summary_ar, item.summary_en);
-                const sharePath = getUpdateSharePath(item);
-                const waHref = buildWhatsappShareHref(title, sharePath, settings.site_url);
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+              {resolvedTracks.map((f, idx) => {
+                const Icon = f.icon;
                 return (
                   <article
-                    key={item.id}
-                    className="bg-slate-50/70 border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden flex flex-col justify-between transition-colors"
+                    key={idx}
+                    className="border border-gray-200 rounded-xl p-6 bg-white hover:border-[#13A89E] transition-colors flex flex-col h-full justify-between"
                   >
-                    <div>
-                      {item.image_url && (
-                        <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
-                          <SafeImage
-                            src={item.image_url}
-                            alt={title}
-                            fallbackTitle={title}
-                            className="w-full h-full object-cover"
-                          />
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="w-10 h-10 rounded-lg bg-[#0B2545] text-[#5EEAD4] flex items-center justify-center shrink-0">
+                          <Icon className="w-5 h-5" aria-hidden="true" />
                         </div>
-                      )}
-                      <div className="p-5 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
-                            {item.badge_ar}
-                          </span>
-                          <span className="text-slate-500 font-mono-num">
-                            {String(item.published_at || '').slice(0, 10)}
-                          </span>
-                        </div>
-                        <h3 className="text-base font-bold text-slate-950 font-display leading-snug line-clamp-2">
-                          {title}
-                        </h3>
-                        {summary && (
-                          <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">{summary}</p>
-                        )}
+                        <span className="font-mono-num text-xs font-bold text-slate-500">{String(idx + 1).padStart(2, '0')}</span>
                       </div>
-                    </div>
-                    <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
-                      <a
-                        href={item.target_url || '/'}
-                        onClick={(e) => {
-                          if (
-                            item.target_url &&
-                            !item.target_url.startsWith('http') &&
-                            !e.metaKey &&
-                            !e.ctrlKey &&
-                            !e.shiftKey &&
-                            !e.altKey
-                          ) {
-                            e.preventDefault();
-                            navigate(item.target_url);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline"
-                      >
-                        <span>{t('عرض التفاصيل', 'View Details')}</span>
-                        <ArrowIcon className="w-3.5 h-3.5" />
-                      </a>
-                      <a
-                        href={waHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => trackEvent('share', { method: 'whatsapp', content_type: item.update_type, item_id: String(item.id) })}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        <span>{t('مشاركة واتساب', 'Share')}</span>
-                      </a>
+                      <h3 className="text-base font-bold text-[#0B2545] font-display leading-snug">{t(f.title_ar, f.title_en)}</h3>
+                      <p className="text-sm text-slate-600 leading-relaxed">{f.desc_ar}</p>
                     </div>
                   </article>
                 );
               })}
             </div>
           </div>
-        </section>
-      )}
 
-      {/* 4. Definition, Vision & Mission */}
-      <section className="bg-white py-16 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-3xl space-y-3">
-            <p className="text-xs font-semibold text-blue-700">{t('الهوية المؤسسية للمبادرة', 'Institutional Profile')}</p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
-              {t('من نحن: الرؤية والرسالة', 'Who We Are: Vision & Mission')}
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              {t(
-                settings.about_summary_ar ||
-                  'تعمل مبادرة جيل رقمي آمن تحت مظلة الاتحاد النوعي حكاية وطن على بناء منظومة متكاملة تجمع بين التوعية المجتمعية، التدريب التقني المتخصص، والتمكين القيادي للشباب عبر محافظات الجمهورية.',
-                settings.about_summary_en ||
-                  'Operating under Hikayat Watan Community Development Union, Safe Digital Generation combines community awareness, technical training, and youth leadership across Egypt.'
-              )}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="border border-slate-200 rounded-2xl p-6 sm:p-8 bg-slate-50/60 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-[#0a192f] text-amber-300 flex items-center justify-center">
-                <Compass className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-slate-950 font-display">{t('الرؤية المؤسسية', 'Our Vision')}</h3>
-              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
-                {t(
-                  settings.vision_ar ||
-                    'بناء جيل عربي واعٍ وآمن رقميًا، قادر على توظيف التكنولوجيا الحديثة والذكاء الاصطناعي والأمن السيبراني لخدمة التنمية المستدامة وحماية المجتمع.',
-                  settings.vision_en ||
-                    'Building a digitally aware and secure generation capable of harnessing cybersecurity, AI, and modern technology for sustainable community development.'
-                )}
-              </p>
-            </div>
-
-            <div className="border border-slate-200 rounded-2xl p-6 sm:p-8 bg-slate-50/60 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-700 text-white flex items-center justify-center">
-                <Target className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-slate-950 font-display">{t('الرسالة', 'Our Mission')}</h3>
-              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
-                {t(
-                  settings.mission_ar ||
-                    'نشر ثقافة الأمان الرقمي، مكافحة العنف والابتزاز الإلكتروني، وتقديم برامج تدريبية وتأهيلية تطبيقية في البرمجة والأمن السيبراني والذكاء الاصطناعي بالشراكة مع المؤسسات الوطنية.',
-                  settings.mission_en ||
-                    'Spreading digital safety culture, combating cyber violence, and delivering applied training programs in coding, cybersecurity, and AI in partnership with national institutions.'
-                )}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. Seven Initiative Tracks */}
-      <section className="bg-slate-50 py-16 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-            <div>
-              <p className="text-xs font-semibold text-blue-700 mb-2">{t('مجالات ومسارات العمل', 'Core Program Tracks')}</p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
-                {t('مسارات مبادرة جيل رقمي آمن', 'Seven Strategic Initiative Tracks')}
-              </h2>
-            </div>
-            <a
-              href="/courses"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  navigate('/courses');
-                }
-              }}
-              className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5"
-            >
-              <span>{t('استعراض الدورات بالمسارات', 'Browse Academy Courses')}</span>
-              <ArrowIcon className="w-4 h-4" />
-            </a>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {resolvedTracks.map((f, idx) => {
-              const Icon = f.icon;
-              return (
-                <div
-                  key={idx}
-                  className={`border border-slate-200 rounded-2xl p-6 bg-white hover:border-blue-400 transition-colors ${
-                    idx === 6 ? 'md:col-span-2 lg:col-span-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4' : ''
-                  }`}
+          {/* Goals */}
+          {goalsList.length > 0 && (
+            <div className="space-y-6 pt-4 border-t border-gray-300/70">
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                <h2 className="text-xl sm:text-2xl font-bold text-[#0B2545] font-display">
+                  {t('الأهداف الاستراتيجية', 'Strategic Objectives')}
+                </h2>
+                <a
+                  href="/goals"
+                  onClick={navClick('/goals')}
+                  className="text-sm font-semibold text-[#13A89E] hover:text-[#0B2545] inline-flex items-center gap-1"
                 >
-                  <div className="space-y-2.5">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <span className="font-mono-num text-xs font-bold text-slate-400">{String(idx + 1).padStart(2, '0')}</span>
-                    </div>
-                    <h3 className="text-base font-bold text-slate-950 font-display">{t(f.title_ar, f.title_en)}</h3>
-                    <p className="text-sm text-slate-600 leading-relaxed">{f.desc_ar}</p>
-                  </div>
-                  {idx === 6 && (
-                    <a
-                      href="/join"
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                          e.preventDefault();
-                          navigate('/join');
-                        }
-                      }}
-                      className="px-5 py-2.5 text-xs font-semibold text-white bg-[#0a192f] hover:bg-blue-800 rounded-xl whitespace-nowrap shrink-0 self-start sm:self-center"
-                    >
-                      {t('انضم لمسارك الآن', 'Join Your Track')}
-                    </a>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 6. 12 Strategic Goals */}
-      <section className="bg-white py-16 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-            <div>
-              <p className="text-xs font-semibold text-blue-700 mb-2">{t('الأهداف الرسمية', 'Strategic Objectives')}</p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
-                {t('الأهداف الاستراتيجية للمبادرة', 'Initiative Strategic Goals')}
-              </h2>
-            </div>
-            <a
-              href="/goals"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  navigate('/goals');
-                }
-              }}
-              className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5"
-            >
-              <span>{t('عرض صفحة الأهداف الكاملة', 'View Full Goals')}</span>
-              <ArrowIcon className="w-4 h-4" />
-            </a>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {goalsList.slice(0, 12).map((goal, idx) => (
-              <div key={idx} className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex items-start gap-3">
-                <span className="font-mono-num text-xs font-bold text-blue-700 pt-0.5">{String(idx + 1).padStart(2, '0')}.</span>
-                <p className="text-sm font-semibold text-slate-900 leading-snug">{t(goal.title_ar, goal.title_en)}</p>
+                  <span>{t('عرض صفحة الأهداف الكاملة', 'View Full Goals')}</span>
+                  <ArrowIcon className="w-4 h-4" aria-hidden="true" />
+                </a>
               </div>
-            ))}
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+                {goalsList.slice(0, 8).map((goal, idx) => (
+                  <div key={idx} className="bg-white border border-gray-200 rounded-xl p-4 flex items-start gap-3 h-full">
+                    <span className="font-mono-num text-xs font-bold text-[#13A89E] pt-0.5 shrink-0">
+                      {String(idx + 1).padStart(2, '0')}.
+                    </span>
+                    <p className="text-sm font-semibold text-[#0B2545] leading-snug">{t(goal.title_ar, goal.title_en)}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* 7. All 13 Committees & Teams */}
-      <section className="bg-slate-50 py-16 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+      {/* 6. All 13 Committees & Teams (Standardized names, hides 0 member counts!) */}
+      <section className="bg-white py-16 border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold text-blue-700 mb-1">{t('الهيكل التنفيذي والتخصصي', 'Executive & Specialized Units')}</p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">
+              <p className="text-xs font-bold text-[#13A89E] mb-1">{t('الهيكل التنفيذي والتخصصي', 'Executive & Specialized Units')}</p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2545] font-display">
                 {t('اللجان وفرق العمل (13 لجنة وفريق)', 'Committees & Teams (13 Units)')}
               </h2>
             </div>
             <div className="flex items-center gap-4">
               <a
                 href="/org-structure"
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                    e.preventDefault();
-                    navigate('/org-structure');
-                  }
-                }}
-                className="text-sm font-medium text-slate-700 hover:text-blue-700 hover:underline"
+                onClick={navClick('/org-structure')}
+                className="text-sm font-semibold text-slate-700 hover:text-[#0B2545] hover:underline"
               >
                 {t('الهيكل التنظيمي', 'Org Structure')}
               </a>
               <a
                 href="/committees"
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                    e.preventDefault();
-                    navigate('/committees');
-                  }
-                }}
-                className="text-sm font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
+                onClick={navClick('/committees')}
+                className="text-sm font-bold text-[#13A89E] hover:text-[#0B2545] inline-flex items-center gap-1"
               >
-                <span>{t('عرض كافة التفاصيل', 'Explore All 13')}</span>
-                <ArrowIcon className="w-4 h-4" />
+                <span>{t('عرض كافة اللجان', 'Explore All 13')}</span>
+                <ArrowIcon className="w-4 h-4" aria-hidden="true" />
               </a>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
             {committees.map((c, idx) => {
               const Icon = renderHomeCommitteeIcon(c.icon_key);
+              const memberCount = Number(c.members_count || 0);
+              const unitLabel =
+                c.unit_type === 'admin_structure' || c.unit_type === 'structure'
+                  ? t('وحدة قيادية وتنفيذية', 'Executive Unit')
+                  : c.unit_type === 'team'
+                    ? t('فريق تخصصي', 'Specialized Team')
+                    : t('لجنة تخصصية', 'Committee');
+
               return (
                 <a
                   key={c.id}
                   href={`/committees/${encodeURIComponent(c.slug)}`}
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                      e.preventDefault();
-                      navigate(`/committees/${c.slug}`);
-                    }
-                  }}
-                  className="text-start border border-slate-200 hover:border-blue-500 bg-white rounded-xl p-5 transition-colors flex items-start justify-between gap-3"
+                  onClick={navClick(`/committees/${c.slug}`)}
+                  className="text-start border border-gray-200 hover:border-[#13A89E] bg-[#F3F4F6]/60 hover:bg-white rounded-xl p-5 transition-colors flex items-start justify-between gap-3 h-full"
                 >
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <Icon className="w-4 h-4 text-blue-700 shrink-0" />
-                      <span className="font-mono-num">{String(idx + 1).padStart(2, '0')}</span>
+                  <div className="space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      <Icon className="w-4 h-4 text-[#13A89E] shrink-0" aria-hidden="true" />
+                      <span className="font-mono-num font-semibold">{String(idx + 1).padStart(2, '0')}</span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        {c.unit_type === 'structure'
-                          ? t('هيكل قيادي', 'Executive')
-                          : c.unit_type === 'team'
-                            ? t('فريق تخصصي', 'Team')
-                            : t('لجنة تخصصية', 'Committee')}
-                      </span>
-                      {typeof c.members_count === 'number' && (
+                      <span>{unitLabel}</span>
+                      {memberCount > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono-num">{c.members_count} {t('عضو', 'members')}</span>
+                          <span className="font-mono-num font-semibold text-[#0B2545]">
+                            {memberCount} {t('عضو', 'members')}
+                          </span>
                         </>
                       )}
                     </div>
-                    <h3 className="text-sm sm:text-base font-bold text-slate-950 font-display">{t(c.name_ar, c.name_en)}</h3>
-                    <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">{t(c.description_ar, c.description_en)}</p>
+                    <h3 className="text-sm sm:text-base font-bold text-[#0B2545] font-display">{t(c.name_ar, c.name_en)}</h3>
+                    <p className="text-xs sm:text-sm text-slate-600 line-clamp-2 leading-relaxed">{t(c.description_ar, c.description_en)}</p>
                   </div>
-                  <ArrowIcon className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
+                  <ArrowIcon className="w-4 h-4 text-slate-400 shrink-0 mt-1" aria-hidden="true" />
                 </a>
               );
             })}
@@ -690,112 +690,198 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 8. Training & Qualification + Trainee Portal Banner */}
-      <section className="bg-white py-16 border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          {/* Dark Navy Trainee Portal Feature Band */}
-          <div className="bg-[#0a192f] text-white rounded-2xl p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-8 space-y-3">
-              <p className="text-xs font-semibold text-amber-300">{t('بوابة التدريب والتعليم الإلكتروني', 'Training & LMS Portal')}</p>
-              <h2 className="text-2xl sm:text-3xl font-bold font-display">
-                {t('أكاديمية التدريب وبوابة المتدربين', 'Training Academy & Trainee Portal')}
-              </h2>
-              <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
-                {t(
-                  'سجل في الدورات التدريبية المعتمدة، تابع الدروس والوحدات الدراسية، أدِّ الاختبارات وسلّم التكليفات، وسجّل الحضور بالـ QR للحصول على شهادتك الموثقة.',
-                  'Enroll in certified training courses, watch lessons, complete assignments and exams, check in via QR, and earn verified digital certificates.'
-                )}
-              </p>
-            </div>
-            <div className="lg:col-span-4 flex flex-wrap lg:flex-col gap-3">
-              <a
-                href="/student-portal"
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                    e.preventDefault();
-                    navigate('/student-portal');
-                  }
-                }}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-xl transition-colors whitespace-nowrap"
-              >
-                <GraduationCap className="w-4 h-4" />
-                <span>{t('دخول بوابة المتدرب', 'Open Trainee Portal')}</span>
-              </a>
-              <div className="flex items-center gap-2">
+      {/* 7. Media Center & Latest Updates (Deduplicated, YYYY-MM-DD, no blue placeholders!) */}
+      <section id="latest-updates" className="bg-[#F3F4F6] py-16 border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          {/* Latest News */}
+          {homeData.news.length > 0 && (
+            <div className="space-y-6">
+              <div className="flex items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold text-[#13A89E] mb-1">{t('المركز الإعلامي', 'Media Center')}</p>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2545] font-display">
+                    {t('أحدث الأخبار والبيانات', 'Latest News & Releases')}
+                  </h2>
+                </div>
                 <a
-                  href="/courses"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                      e.preventDefault();
-                      navigate('/courses');
-                    }
-                  }}
-                  className="flex-1 text-center px-4 py-2.5 text-xs font-medium border border-slate-700 hover:border-sky-400 text-slate-200 rounded-xl whitespace-nowrap"
+                  href="/news"
+                  onClick={navClick('/news')}
+                  className="text-sm font-bold text-[#0B2545] hover:text-[#13A89E] inline-flex items-center gap-1"
                 >
-                  {t('كتالوج الدورات', 'Course Catalog')}
-                </a>
-                <a
-                  href="/verify-certificate"
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                      e.preventDefault();
-                      navigate('/verify-certificate');
-                    }
-                  }}
-                  className="flex-1 text-center px-4 py-2.5 text-xs font-medium border border-slate-700 hover:border-amber-400 text-amber-300 rounded-xl whitespace-nowrap"
-                >
-                  {t('تحقق من شهادة', 'Verify Certificate')}
+                  <span>{t('جميع الأخبار', 'All News')}</span>
+                  <ArrowIcon className="w-4 h-4" aria-hidden="true" />
                 </a>
               </div>
-            </div>
-          </div>
 
-          {/* Trainings & Events */}
-          {(homeData.trainings.length > 0 || homeData.events.length > 0) && (
-            <div className={`grid grid-cols-1 ${homeData.trainings.length > 0 && homeData.events.length > 0 ? 'lg:grid-cols-2' : ''} gap-10`}>
-              {/* Training Programs */}
-              {homeData.trainings.length > 0 && (
-                <div>
-                  <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('أحدث البرامج التدريبية', 'Training Programs')}</h2>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+                {homeData.news.slice(0, 3).map((item) => (
+                  <article
+                    key={item.id}
+                    className="group border border-gray-200 rounded-xl overflow-hidden bg-white hover:border-[#13A89E] transition-colors flex flex-col h-full"
+                  >
                     <a
-                      href="/courses"
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                          e.preventDefault();
-                          navigate('/courses');
-                        }
-                      }}
-                      className="text-xs font-semibold text-blue-700 hover:underline"
+                      href={`/news/${encodeURIComponent(item.slug)}`}
+                      onClick={navClick(`/news/${item.slug}`)}
+                      className="flex flex-col flex-1"
                     >
+                      <div className="aspect-[4/3] overflow-hidden bg-[#0B2545]">
+                        <SafeImage
+                          src={resolveNewsCover(item.cover_image)}
+                          alt={item.cover_alt || t(item.title_ar, item.title_en)}
+                          fallbackTitle={item.title_ar}
+                          width={800}
+                          height={600}
+                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                        />
+                      </div>
+                      <div className="p-5 flex-1 flex flex-col justify-between gap-3">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                            <span className="font-semibold text-[#13A89E]">{item.category}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-num">{formatDateISO(item.published_at)}</span>
+                          </div>
+                          <h3 className="text-base font-bold text-[#0B2545] font-display leading-snug group-hover:text-[#13A89E] transition-colors">
+                            {t(item.title_ar, item.title_en)}
+                          </h3>
+                          {item.excerpt_ar && (
+                            <p className="text-sm text-slate-600 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
+                          )}
+                        </div>
+                        <span className="text-xs font-bold text-[#0B2545] inline-flex items-center gap-1">
+                          <span>{t('قراءة التفاصيل', 'Read more')}</span>
+                          <ArrowIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                      </div>
+                    </a>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Deduplicated Live Updates */}
+          {uniqueUpdates.length > 0 && (
+            <div className="space-y-6 pt-4 border-t border-gray-300/70">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold text-[#13A89E] mb-1">{t('سجل التحديثات الموحد', 'Verified Activity Feed')}</p>
+                  <h2 className="text-xl sm:text-2xl font-bold text-[#0B2545] font-display">
+                    {t('آخر تحديثات المبادرة', 'Latest Initiative Updates')}
+                  </h2>
+                </div>
+                <a
+                  href="/news-and-events"
+                  onClick={navClick('/news-and-events')}
+                  className="text-sm font-bold text-[#13A89E] hover:text-[#0B2545] inline-flex items-center gap-1"
+                >
+                  <span>{t('كافة المستجدات', 'All Updates')}</span>
+                  <ArrowIcon className="w-4 h-4" aria-hidden="true" />
+                </a>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+                {uniqueUpdates.slice(0, 6).map((item) => {
+                  const title = t(item.title_ar, item.title_en);
+                  const summary = t(item.summary_ar, item.summary_en);
+                  const sharePath = getUpdateSharePath(item);
+                  const waHref = buildWhatsappShareHref(title, sharePath, settings.site_url);
+                  return (
+                    <article
+                      key={item.id}
+                      className="bg-white border border-gray-200 hover:border-[#13A89E] rounded-xl overflow-hidden flex flex-col justify-between transition-colors h-full"
+                    >
+                      <div>
+                        <div className="aspect-[16/9] bg-[#0B2545] overflow-hidden">
+                          <SafeImage
+                            src={item.image_url && !item.image_url.includes('media_cover_') ? item.image_url : ''}
+                            alt={title}
+                            fallbackTitle={title}
+                            width={800}
+                            height={450}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-5 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                            <span className="font-bold text-[#13A89E]">{item.badge_ar}</span>
+                            <span className="font-mono-num">{formatDateISO(item.published_at)}</span>
+                          </div>
+                          <h3 className="text-base font-bold text-[#0B2545] font-display leading-snug line-clamp-2">
+                            {title}
+                          </h3>
+                          {summary && (
+                            <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">{summary}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="px-5 py-3 bg-[#F3F4F6]/60 border-t border-gray-100 flex items-center justify-between gap-2 text-xs">
+                        <a
+                          href={item.target_url || '/'}
+                          onClick={item.target_url && !item.target_url.startsWith('http') ? navClick(item.target_url) : undefined}
+                          className="inline-flex items-center gap-1 font-bold text-[#0B2545] hover:text-[#13A89E]"
+                        >
+                          <span>{t('عرض التفاصيل', 'View Details')}</span>
+                          <ArrowIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => trackEvent('share', { method: 'whatsapp', content_type: item.update_type, item_id: String(item.id) })}
+                          className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-[#13A89E]"
+                        >
+                          <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{t('مشاركة', 'Share')}</span>
+                        </a>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Trainings & Events Preview */}
+          {(homeData.trainings.length > 0 || homeData.events.length > 0) && (
+            <div className={`grid grid-cols-1 ${homeData.trainings.length > 0 && homeData.events.length > 0 ? 'lg:grid-cols-2' : ''} gap-8 pt-4 border-t border-gray-300/70`}>
+              {homeData.trainings.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xl font-bold text-[#0B2545] font-display">{t('البرامج التدريبية', 'Training Programs')}</h2>
+                    <a href="/courses" onClick={navClick('/courses')} className="text-xs font-bold text-[#13A89E] hover:underline">
                       {t('عرض الكل', 'View all')}
                     </a>
                   </div>
-                  <div className={homeData.events.length > 0 ? 'space-y-4' : 'grid grid-cols-1 md:grid-cols-3 gap-4'}>
+                  <div className="space-y-3">
                     {homeData.trainings.slice(0, 3).map((tr) => (
                       <a
                         key={tr.id}
                         href={`/courses/${tr.id}`}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                            e.preventDefault();
-                            navigate(`/courses/${tr.id}`);
-                          }
-                        }}
-                        className="bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
+                        onClick={navClick(`/courses/${tr.id}`)}
+                        className="bg-white border border-gray-200 hover:border-[#13A89E] rounded-xl p-4 flex items-center gap-4 transition-colors"
                       >
-                        <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
-                          <SafeImage src={tr.cover_image} alt={tr.title_ar} fallbackTitle={tr.title_ar} className="w-full h-full object-cover" />
+                        <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-[#0B2545]">
+                          <SafeImage
+                            src={tr.cover_image && !tr.cover_image.includes('media_cover_') ? tr.cover_image : ''}
+                            alt={tr.title_ar}
+                            fallbackTitle={tr.title_ar}
+                            width={160}
+                            height={128}
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                            <GraduationCap className="w-3.5 h-3.5 text-blue-700" />
+                          <div className="flex items-center gap-2 text-xs text-slate-600 mb-1">
                             <span className="font-mono-num">{tr.hours} {t('ساعة', 'hrs')}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{tr.delivery_mode === 'online' ? t('أونلاين', 'Online') : tr.delivery_mode === 'onsite' ? t('حضوري', 'Onsite') : t('هجين', 'Hybrid')}</span>
+                            {tr.start_date && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatDateISO(tr.start_date)}</span>
+                              </>
+                            )}
                           </div>
-                          <h3 className="text-sm font-bold text-slate-900 truncate">{t(tr.title_ar, tr.title_en)}</h3>
-                          <p className="text-xs text-slate-600 mt-0.5 truncate">{tr.trainer_name}</p>
+                          <h3 className="text-sm font-bold text-[#0B2545] truncate">{t(tr.title_ar, tr.title_en)}</h3>
                         </div>
                       </a>
                     ))}
@@ -803,52 +889,43 @@ export const HomePage: React.FC = () => {
                 </div>
               )}
 
-              {/* Upcoming Events */}
               {homeData.events.length > 0 && (
-                <div>
-                  <div className="flex items-center justify-between mb-6">
-                    <h2 className="text-xl sm:text-2xl font-bold text-slate-950 font-display">{t('الأنشطة والفعاليات', 'Events & Activities')}</h2>
-                    <a
-                      href="/events"
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                          e.preventDefault();
-                          navigate('/events');
-                        }
-                      }}
-                      className="text-xs font-semibold text-blue-700 hover:underline"
-                    >
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xl font-bold text-[#0B2545] font-display">{t('الفعاليات والأنشطة', 'Events & Activities')}</h2>
+                    <a href="/events" onClick={navClick('/events')} className="text-xs font-bold text-[#13A89E] hover:underline">
                       {t('عرض الكل', 'View all')}
                     </a>
                   </div>
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     {homeData.events.slice(0, 3).map((ev) => (
                       <a
                         key={ev.id}
                         href={`/events/${ev.id}`}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                            e.preventDefault();
-                            navigate(`/events/${ev.id}`);
-                          }
-                        }}
-                        className="bg-slate-50/50 border border-slate-200 hover:border-blue-400 rounded-xl p-4 flex items-center gap-4 transition-colors"
+                        onClick={navClick(`/events/${ev.id}`)}
+                        className="bg-white border border-gray-200 hover:border-[#13A89E] rounded-xl p-4 flex items-center gap-4 transition-colors"
                       >
-                        <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-slate-100">
-                          <SafeImage src={ev.cover_image} alt={ev.title_ar} fallbackTitle={ev.title_ar} className="w-full h-full object-cover" />
+                        <div className="w-20 h-16 rounded-lg overflow-hidden shrink-0 bg-[#0B2545]">
+                          <SafeImage
+                            src={ev.cover_image && !ev.cover_image.includes('media_cover_') ? ev.cover_image : ''}
+                            alt={ev.title_ar}
+                            fallbackTitle={ev.title_ar}
+                            width={160}
+                            height={128}
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                            <Calendar className="w-3.5 h-3.5 text-blue-700" />
-                            <span className="font-mono-num">{ev.event_date}</span>
+                          <div className="flex items-center gap-2 text-xs text-slate-600 mb-1">
+                            <span className="font-mono-num">{formatDateISO(ev.event_date)}</span>
+                            {ev.location && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{ev.location}</span>
+                              </>
+                            )}
                           </div>
-                          <h3 className="text-sm font-bold text-slate-900 truncate">{t(ev.title_ar, ev.title_en)}</h3>
-                          {ev.location && (
-                            <p className="text-xs text-slate-600 mt-0.5 inline-flex items-center gap-1 truncate">
-                              <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
-                              <span className="truncate">{ev.location}</span>
-                            </p>
-                          )}
+                          <h3 className="text-sm font-bold text-[#0B2545] truncate">{t(ev.title_ar, ev.title_en)}</h3>
                         </div>
                       </a>
                     ))}
@@ -857,367 +934,78 @@ export const HomePage: React.FC = () => {
               )}
             </div>
           )}
+
+          {/* Gallery Preview */}
+          {homeData.gallery.length > 0 && (
+            <div className="space-y-5 pt-4 border-t border-gray-300/70">
+              <div className="flex items-end justify-between gap-4">
+                <h2 className="text-xl font-bold text-[#0B2545] font-display">{t('معرض الصور والفيديوهات', 'Photo & Video Gallery')}</h2>
+                <a href="/gallery" onClick={navClick('/gallery')} className="text-xs font-bold text-[#13A89E] hover:underline">
+                  {t('المعرض الكامل', 'Full Gallery')}
+                </a>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {homeData.gallery.slice(0, 4).map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setLightboxItem(g)}
+                    className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-gray-200 bg-[#0B2545] text-start"
+                  >
+                    <SafeImage
+                      src={g.thumbnail_url || g.url}
+                      alt={g.title_ar}
+                      fallbackTitle={g.title_ar}
+                      width={640}
+                      height={480}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </section>
-
-      {/* 9. Latest News & Projects */}
-      {(homeData.news.length > 0 || homeData.projects.length > 0) && (
-        <section className="bg-slate-50 py-16 border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
-            {/* News */}
-            {homeData.news.length > 0 && (
-              <div>
-                <div className="flex items-end justify-between gap-4 mb-8">
-                  <div>
-                    <p className="text-xs font-semibold text-blue-700 mb-1">{t('المركز الإعلامي', 'Media Center')}</p>
-                    <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display">{t('أحدث الأخبار والبيانات', 'Latest News & Updates')}</h2>
-                  </div>
-                  <a
-                    href="/news"
-                    onClick={(e) => {
-                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                        e.preventDefault();
-                        navigate('/news');
-                      }
-                    }}
-                    className="text-sm font-medium text-blue-700 hover:underline inline-flex items-center gap-1.5"
-                  >
-                    <span>{t('جميع الأخبار', 'All News')}</span>
-                    <ArrowIcon className="w-4 h-4" />
-                  </a>
-                </div>
-
-                {homeData.news.length === 1 ? (
-                  homeData.news.slice(0, 1).map((item) => (
-                    <article
-                      key={item.id}
-                      className="group border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors"
-                    >
-                      <a
-                        href={`/news/${encodeURIComponent(item.slug)}`}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                            e.preventDefault();
-                            navigate(`/news/${item.slug}`);
-                          }
-                        }}
-                        className="grid grid-cols-1 lg:grid-cols-12"
-                      >
-                        <div className="lg:col-span-5 aspect-[16/10] lg:aspect-auto overflow-hidden bg-slate-100 relative">
-                          <SafeImage
-                            src={item.cover_image}
-                            alt={item.cover_alt || t(item.title_ar, item.title_en)}
-                            fallbackTitle={item.title_ar}
-                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                          />
-                        </div>
-                        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-4">
-                          <div className="space-y-3">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                              <span className="font-semibold text-blue-700">{item.category}</span>
-                              {item.department_ar && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{item.department_ar}</span>
-                                </>
-                              )}
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                            </div>
-                            <h3 className="text-xl sm:text-2xl font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
-                              {t(item.title_ar, item.title_en)}
-                            </h3>
-                            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">{t(item.excerpt_ar, item.excerpt_en)}</p>
-                          </div>
-                          <span className="text-sm font-semibold text-blue-700 inline-flex items-center gap-1.5">
-                            {t('قراءة التفاصيل', 'Read more')}
-                            <ArrowIcon className="w-4 h-4" />
-                          </span>
-                        </div>
-                      </a>
-                    </article>
-                  ))
-                ) : (
-                  <div className={`grid grid-cols-1 ${homeData.news.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-6`}>
-                    {homeData.news.slice(0, 3).map((item) => (
-                      <article
-                        key={item.id}
-                        className="group border border-slate-200 rounded-2xl overflow-hidden bg-white hover:border-blue-400 transition-colors flex flex-col"
-                      >
-                        <a
-                          href={`/news/${encodeURIComponent(item.slug)}`}
-                          onClick={(e) => {
-                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                              e.preventDefault();
-                              navigate(`/news/${item.slug}`);
-                            }
-                          }}
-                          className="flex flex-col flex-1"
-                        >
-                          <div className="aspect-[4/3] overflow-hidden bg-slate-100 relative">
-                            <SafeImage
-                              src={item.cover_image}
-                              alt={item.cover_alt || t(item.title_ar, item.title_en)}
-                              fallbackTitle={item.title_ar}
-                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                            />
-                          </div>
-                          <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-2">
-                                <span>{item.category}</span>
-                                {item.department_ar && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{item.department_ar}</span>
-                                  </>
-                                )}
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono-num">{(item.published_at || '').slice(0, 10)}</span>
-                              </div>
-                              <h3 className="text-base font-bold text-slate-950 font-display leading-snug group-hover:text-blue-700 transition-colors">
-                                {t(item.title_ar, item.title_en)}
-                              </h3>
-                              <p className="text-sm text-slate-600 mt-2 line-clamp-2">{t(item.excerpt_ar, item.excerpt_en)}</p>
-                            </div>
-                            <span className="text-xs font-semibold text-blue-700 inline-flex items-center gap-1">
-                              {t('قراءة التفاصيل', 'Read more')}
-                              <ArrowIcon className="w-3.5 h-3.5" />
-                            </span>
-                          </div>
-                        </a>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Projects */}
-            {homeData.projects.length > 0 && (
-              <div>
-                <div className="flex items-end justify-between gap-4 mb-8">
-                  <div>
-                    <p className="text-xs font-semibold text-blue-700 mb-1">{t('الأثر المجتمعي', 'Community Impact')}</p>
-                    <h2 className="text-2xl font-bold text-slate-950 font-display">{t('المبادرات والمشروعات', 'Initiatives & Projects')}</h2>
-                  </div>
-                  <a
-                    href="/projects"
-                    onClick={(e) => {
-                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                        e.preventDefault();
-                        navigate('/projects');
-                      }
-                    }}
-                    className="text-sm font-medium text-blue-700 hover:underline"
-                  >
-                    {t('عرض كافة المشروعات', 'View Projects')}
-                  </a>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {homeData.projects.slice(0, 2).map((p) => (
-                    <div key={p.id} className="border border-slate-200 rounded-2xl overflow-hidden bg-white grid grid-cols-1 sm:grid-cols-5">
-                      <div className="sm:col-span-2 aspect-[4/3] sm:aspect-auto relative">
-                        <SafeImage src={p.cover_image} alt={p.cover_alt || p.title_ar} fallbackTitle={p.title_ar} className="w-full h-full object-cover" />
-                      </div>
-                      <div className="sm:col-span-3 p-5 flex flex-col justify-between space-y-3">
-                        <div>
-                          <p className="text-xs text-slate-500 mb-1 font-mono-num">{p.execution_date}</p>
-                          <h3 className="text-base font-bold text-slate-950 font-display">{t(p.title_ar, p.title_en)}</h3>
-                          <p className="text-sm text-slate-600 mt-2 line-clamp-3">{t(p.description_ar, p.description_en)}</p>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <a
-                            href={`/projects/${p.id}`}
-                            onClick={(e) => {
-                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                                e.preventDefault();
-                                navigate(`/projects/${p.id}`);
-                              }
-                            }}
-                            className="text-xs font-semibold text-blue-700 hover:underline"
-                          >
-                            {t('تفاصيل المشروع', 'Project details')}
-                          </a>
-                          <a
-                            href={buildWhatsappShareHref(p.title_ar, `/projects/${p.id}`, settings.site_url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'project', item_id: String(p.id) })}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold"
-                          >
-                            <Share2 className="w-3 h-3" />
-                            <span>{t('واتساب', 'WhatsApp')}</span>
-                          </a>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* 10. Media Gallery Preview */}
-      {homeData.gallery.length > 0 && (
-        <section className="bg-white py-16 border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex items-end justify-between gap-4 mb-8">
-              <div>
-                <p className="text-xs font-semibold text-blue-700 mb-1">{t('التوثيق البصري', 'Visual Archive')}</p>
-                <h2 className="text-2xl font-bold text-slate-950 font-display">{t('معرض الصور والفيديوهات', 'Photo & Video Gallery')}</h2>
-              </div>
-              <a
-                href="/gallery"
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                    e.preventDefault();
-                    navigate('/gallery');
-                  }
-                }}
-                className="text-sm font-medium text-blue-700 hover:underline"
-              >
-                {t('المعرض الكامل', 'Full Gallery')}
-              </a>
-            </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {homeData.gallery.slice(0, 4).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setLightboxItem(g)}
-                  className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-200 text-start"
-                >
-                  <SafeImage src={g.thumbnail_url || g.url} alt={g.title_ar} fallbackTitle={g.title_ar} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-3">
-                    <span className="text-xs font-medium text-white line-clamp-1">{t(g.title_ar, g.title_en)}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
 
       <NewsletterSubscribeSection consentSource="homepage_newsletter" />
 
-      {/* 11. Join & Official Social Channels CTA */}
-      <section className="bg-slate-950 text-white py-16" style={{ backgroundColor: 'var(--sdg-navy, #0a192f)' }}>
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-300">
-            <Award className="w-4 h-4" />
-            <span>{t('انضم إلى مجتمع مبادرة جيل رقمي آمن', 'Join the Safe Digital Generation Community')}</span>
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-bold font-display">{t('كن جزءًا من صناعة مستقبل رقمي آمن', 'Be Part of Building a Safe Digital Future')}</h2>
-          <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto">
-            {t(
-              'سجل طلب انضمامك في إحدى اللجان الـ 13 وفرق العمل التخصصية، أو تابع القنوات الرسمية للمبادرة للمشاركة في المبادرات والبرامج التدريبية.',
-              'Submit your membership application to join one of our 13 committees & teams, or follow our official channels.'
-            )}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <a
-              href="/join"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  trackEvent('join_cta', { placement: 'footer_banner' });
-                  navigate('/join');
-                }
-              }}
-              className="px-6 py-3 text-sm font-semibold text-white rounded-xl transition-colors"
-              style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
-            >
-              {t('تقديم طلب الانضمام والتطوع', 'Apply for Membership')}
-            </a>
-            <a
-              href="/trainers/join"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  trackEvent('trainer_join_cta', { placement: 'footer_banner' });
-                  navigate('/trainers/join');
-                }
-              }}
-              className="px-6 py-3 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors"
-            >
-              {t('انضم إلى فريق المدربين المعتمدين', 'Apply as Certified Trainer')}
-            </a>
-            <a
-              href="/verify"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  navigate('/verify');
-                }
-              }}
-              className="px-5 py-3 text-sm font-medium text-amber-300 border border-amber-500/40 hover:border-amber-300 rounded-xl transition-colors"
-            >
-              {t('التحقق من الكارنيه أو الشهادة', 'Verify Card / Certificate')}
-            </a>
-            <a
-              href={normalizeExternalUrl(settings.facebook_url) || 'https://www.facebook.com/generation.digital.safe'}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackEvent('outbound_click', { label: 'home_facebook' })}
-              className="px-4 py-3 text-sm font-medium text-slate-200 border border-slate-700 hover:border-cyan-400 rounded-xl inline-flex items-center gap-1.5"
-            >
-              <span>Facebook</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-            <a
-              href={normalizeExternalUrl(settings.instagram_url) || 'https://www.instagram.com/generation.digital.safe/'}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackEvent('outbound_click', { label: 'home_instagram' })}
-              className="px-4 py-3 text-sm font-medium text-slate-200 border border-slate-700 hover:border-cyan-400 rounded-xl inline-flex items-center gap-1.5"
-            >
-              <span>Instagram</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-            <a
-              href={normalizeExternalUrl(settings.tiktok_url) || 'https://www.tiktok.com/@generation.digital.safe'}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackEvent('outbound_click', { label: 'home_tiktok' })}
-              className="px-4 py-3 text-sm font-medium text-slate-200 border border-slate-700 hover:border-cyan-400 rounded-xl inline-flex items-center gap-1.5"
-            >
-              <span>TikTok</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-      </section>
-
       {/* Lightbox */}
       {lightboxItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4" onClick={() => setLightboxItem(null)}>
-          <div className="max-w-4xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700" onClick={(e) => e.stopPropagation()}>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800 text-white">
+        <div
+          className="fixed inset-0 z-50 bg-[#0B2545]/90 flex items-center justify-center p-4"
+          onClick={() => setLightboxItem(null)}
+        >
+          <div
+            className="max-w-4xl w-full bg-[#0B2545] rounded-xl overflow-hidden border border-white/20"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/15 text-white">
               <span className="text-sm font-semibold truncate">{t(lightboxItem.title_ar, lightboxItem.title_en)}</span>
               <div className="flex items-center gap-2 shrink-0">
                 <a
                   href={buildWhatsappShareHref(lightboxItem.title_ar, `/gallery/${lightboxItem.id}`, settings.site_url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => trackEvent('share', { method: 'whatsapp', content_type: 'gallery', item_id: String(lightboxItem.id) })}
-                  className="text-xs px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 rounded-md font-semibold inline-flex items-center gap-1"
+                  className="text-xs px-2.5 py-1 bg-[#13A89E] hover:bg-[#0E877F] rounded-md font-semibold inline-flex items-center gap-1"
                 >
-                  <Share2 className="w-3 h-3" />
+                  <Share2 className="w-3 h-3" aria-hidden="true" />
                   <span>{t('واتساب', 'WhatsApp')}</span>
                 </a>
                 <a
                   href={buildFacebookShareHref(`/gallery/${lightboxItem.id}`, settings.site_url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => trackEvent('share', { method: 'facebook', content_type: 'gallery', item_id: String(lightboxItem.id) })}
-                  className="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 rounded-md font-semibold"
+                  className="text-xs px-2.5 py-1 bg-white/15 hover:bg-white/25 rounded-md font-semibold"
                 >
                   Facebook
                 </a>
-                <button type="button" onClick={() => setLightboxItem(null)} className="p-1 text-slate-400 hover:text-white">
+                <button
+                  type="button"
+                  onClick={() => setLightboxItem(null)}
+                  aria-label={t('إغلاق', 'Close')}
+                  className="p-1 text-slate-300 hover:text-white"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>

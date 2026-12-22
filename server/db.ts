@@ -732,9 +732,42 @@ export function initDatabase() {
       FOREIGN KEY (subscriber_id) REFERENCES newsletter_subscribers(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS newsletter_lists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      name_ar TEXT NOT NULL,
+      name_en TEXT NOT NULL DEFAULT '',
+      description_ar TEXT NOT NULL DEFAULT '',
+      brevo_list_id INTEGER,
+      brevo_folder_id INTEGER,
+      is_system INTEGER NOT NULL DEFAULT 0,
+      is_public INTEGER NOT NULL DEFAULT 1,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS newsletter_webhook_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_type TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      brevo_message_id TEXT NOT NULL DEFAULT '',
+      brevo_campaign_id INTEGER,
+      campaign_id INTEGER,
+      subject TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      link_url TEXT NOT NULL DEFAULT '',
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      event_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_newsletter_subscribers_status ON newsletter_subscribers(status);
     CREATE INDEX IF NOT EXISTS idx_newsletter_deliveries_status ON newsletter_deliveries(status);
     CREATE INDEX IF NOT EXISTS idx_newsletter_deliveries_campaign ON newsletter_deliveries(campaign_id);
+    CREATE INDEX IF NOT EXISTS idx_newsletter_webhook_email ON newsletter_webhook_events(email);
+    CREATE INDEX IF NOT EXISTS idx_newsletter_webhook_campaign ON newsletter_webhook_events(campaign_id);
   `);
 
   ensureSchemaMigrations();
@@ -934,6 +967,124 @@ function ensureSchemaMigrations() {
 
   ensureColumn('admins', 'committee_id', 'INTEGER');
   ensureColumn('admins', 'scope_type', "TEXT DEFAULT 'global'");
+
+  // Brevo API & Full Newsletter Publishing Engine extensions
+  ensureColumn('newsletter_subscribers', 'list_ids_json', `TEXT NOT NULL DEFAULT '["gds-newsletter"]'`);
+  ensureColumn('newsletter_subscribers', 'brevo_contact_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_subscribers', 'last_synced_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_subscribers', 'bounce_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('newsletter_subscribers', 'last_event_type', "TEXT NOT NULL DEFAULT ''");
+
+  ensureColumn('newsletter_campaigns', 'campaign_mode', "TEXT NOT NULL DEFAULT 'auto'");
+  ensureColumn('newsletter_campaigns', 'subject', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_campaigns', 'preview_text', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_campaigns', 'html_content', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_campaigns', 'list_ids_json', `TEXT NOT NULL DEFAULT '["gds-newsletter"]'`);
+  ensureColumn('newsletter_campaigns', 'brevo_campaign_id', 'INTEGER');
+  ensureColumn('newsletter_campaigns', 'scheduled_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_campaigns', 'delivered_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('newsletter_campaigns', 'bounced_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('newsletter_campaigns', 'opened_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('newsletter_campaigns', 'clicked_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('newsletter_campaigns', 'unsubscribed_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('newsletter_campaigns', 'sender_email', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_campaigns', 'sender_name', "TEXT NOT NULL DEFAULT ''");
+
+  ensureColumn('newsletter_deliveries', 'delivered_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_deliveries', 'bounced_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_deliveries', 'bounce_type', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_deliveries', 'opened_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_deliveries', 'clicked_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_deliveries', 'unsubscribed_at', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('newsletter_deliveries', 'last_webhook_event', "TEXT NOT NULL DEFAULT ''");
+
+  // 7-step join & membership system additive columns (zero destructive changes)
+  ensureColumn('membership_applications', 'marital_status', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'detailed_address', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'education_status', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'current_job', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'employer', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'volunteer_activities', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'community_participations', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'training_courses', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'portfolio_url', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'expected_contribution', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'birth_governorate', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'national_id_masked', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'id_verification_status', "TEXT DEFAULT 'format_verified_unverified_gov'");
+  ensureColumn('membership_applications', 'privacy_consent', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('membership_applications', 'privacy_consent_at', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'data_accuracy_declaration', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('membership_applications', 'rejection_reason', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'additional_notes', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'submission_idempotency_key', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'updated_at', "TEXT DEFAULT ''");
+
+  ensureColumn('members', 'marital_status', "TEXT DEFAULT ''");
+  ensureColumn('members', 'detailed_address', "TEXT DEFAULT ''");
+  ensureColumn('members', 'education_status', "TEXT DEFAULT ''");
+  ensureColumn('members', 'current_job', "TEXT DEFAULT ''");
+  ensureColumn('members', 'employer', "TEXT DEFAULT ''");
+  ensureColumn('members', 'birth_governorate', "TEXT DEFAULT ''");
+  ensureColumn('members', 'national_id_masked', "TEXT DEFAULT ''");
+
+  // DB-level race-free uniqueness for active National IDs & idempotency keys (ignoring empty historical values)
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_membership_apps_active_nid
+      ON membership_applications (national_id_number)
+      WHERE COALESCE(is_archived, 0) = 0 AND status != 'rejected' AND COALESCE(national_id_number, '') != '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_members_active_nid
+      ON members (national_id_number)
+      WHERE status != 'archived' AND COALESCE(national_id_number, '') != '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_membership_apps_idempotency
+      ON membership_applications (submission_idempotency_key)
+      WHERE COALESCE(submission_idempotency_key, '') != '';
+  `);
+
+  // Private encrypted documents & secure password reset tables (additive only)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS private_documents (
+      id TEXT PRIMARY KEY,
+      doc_type TEXT NOT NULL,
+      application_id INTEGER,
+      member_id INTEGER,
+      storage_name TEXT NOT NULL UNIQUE,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      upload_session_token TEXT DEFAULT '',
+      uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at TEXT,
+      deleted_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_private_docs_app ON private_documents(application_id);
+    CREATE INDEX IF NOT EXISTS idx_private_docs_member ON private_documents(member_id);
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      request_ip TEXT DEFAULT '',
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_pw_reset_user ON password_reset_tokens(user_id);
+  `);
+
+  ensureColumn('membership_applications', 'personal_photo_doc_id', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'id_front_doc_id', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'id_back_doc_id', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'docs_review_status', "TEXT DEFAULT 'unreviewed'");
+  ensureColumn('membership_applications', 'docs_review_notes', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'docs_reviewed_by', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'docs_reviewed_at', "TEXT DEFAULT ''");
+  ensureColumn('membership_applications', 'photo_public_consent', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn('members', 'personal_photo_doc_id', "TEXT DEFAULT ''");
+  ensureColumn('members', 'photo_public_consent', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('members', 'password_updated_at', "TEXT DEFAULT ''");
 }
 
 const OFFICIAL_SDG_LOGO = '/assets/aistudio/FB_IMG_1789831319399_ac126220.jpg';
@@ -987,6 +1138,49 @@ function migrateLogosAndDefaults() {
   insertIfMissing.run('location_address', '');
   insertIfMissing.run('volunteering_open', '1');
   insertIfMissing.run('join_open', '1');
+  insertIfMissing.run('newsletter_auto_publish_enabled', '1');
+  insertIfMissing.run('newsletter_auto_news_enabled', '1');
+  insertIfMissing.run('newsletter_auto_events_enabled', '1');
+  insertIfMissing.run('newsletter_auto_list_slug', 'gds-newsletter');
+  insertIfMissing.run('newsletter_sender_name', 'مبادرة جيل رقمي آمن');
+  insertIfMissing.run('newsletter_sender_email', 'generationdigitalsafe@gmail.com');
+  insertIfMissing.run('email', 'generationdigitalsafe@gmail.com');
+  insertIfMissing.run('support_email', 'generationdigitalsafe@gmail.com');
+  insertIfMissing.run('admin_notification_email', 'generationdigitalsafe@gmail.com');
+
+  // Seed default system mailing lists (preserving any custom lists already created)
+  const insList = db.prepare(
+    `INSERT OR IGNORE INTO newsletter_lists (slug, name_ar, name_en, description_ar, is_system, is_public, is_active, sort_order)
+     VALUES (?, ?, ?, ?, 1, 1, 1, ?)`
+  );
+  insList.run(
+    'gds-newsletter',
+    'النشرة البريدية العامة — GDS Newsletter',
+    'GDS Newsletter',
+    'الأخبار الرسمية، الإعلانات، الدورات التدريبية، والفعاليات المفتوحة للجمهور.',
+    1
+  );
+  insList.run(
+    'gds-members',
+    'نشرة الأعضاء — GDS Members',
+    'GDS Members',
+    'تحديثات اللجان الداخلية وفرص المشاركة الخاصة بأعضاء المبادرة (باشتراك وموافقة صريحة).',
+    2
+  );
+  insList.run(
+    'gds-trainers',
+    'نشرة المدربين المعتمدين — GDS Trainers',
+    'GDS Trainers',
+    'دعوات تقديم الورش والاعتمادات والحقائب التدريبية لفريق المدربين (باشتراك وموافقة صريحة).',
+    3
+  );
+  insList.run(
+    'gds-volunteers',
+    'نشرة المتطوعين — GDS Volunteers',
+    'GDS Volunteers',
+    'الفرص التطوعية الميدانية والتنظيمية والحملات التوعوية (باشتراك وموافقة صريحة).',
+    4
+  );
 
   // Ensure site_url never points to temporary preview URLs and remove leftover QA test news
   db.prepare(

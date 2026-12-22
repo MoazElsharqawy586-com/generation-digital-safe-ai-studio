@@ -19,13 +19,40 @@ import {
 } from './auth.ts';
 import { syncPublicSeoFiles } from './seo.ts';
 import { broadcastLiveSync } from './liveSync.ts';
+import { maskEgyptianNationalId, redactNationalIdFromObject } from './nationalId.ts';
+import {
+  mimeToExt,
+  purgePrivateDocument,
+  readPrivateDocumentBuffer,
+  signPrivateDocToken
+} from './privateDocs.ts';
 import { createAdminNotification, publishSiteUpdate, removeSiteUpdateBySource, type SiteUpdateType } from './updates.ts';
 import { dispatchUpdateToWhatsappSubscribers, getWhatsappCloudStatus } from './whatsapp.ts';
 import {
+  addAdminSubscriber,
+  createNewsletterList,
+  deleteAdminSubscriber,
+  deleteManualCampaign,
+  deleteNewsletterList,
+  dispatchManualCampaign,
+  dispatchNewsletterEmail,
+  getAdminNewsletterLists,
   getAdminNewsletterOverview,
-  retryFailedNewsletterDeliveries
+  getNewsletterSettings,
+  previewManualCampaignHtml,
+  retryFailedNewsletterDeliveries,
+  saveManualCampaignDraft,
+  sendManualCampaignTest,
+  sendTestNewsPreviewEmail,
+  syncAllSubscribersToBrevo,
+  syncCampaignDeliveryStats,
+  updateAdminSubscriber,
+  updateNewsletterList,
+  updateNewsletterSettings
 } from './newsletter.ts';
-import { sendTransactionalEmail } from './email.ts';
+import { getBrevoStatusSnapshot, syncBrevoListsWithDb } from './brevo.ts';
+import { getResendStatusSnapshot } from './resend.ts';
+import { getGmailSmtpStatusSnapshot, verifyGmailSmtpConnection } from './email.ts';
 import {
   OFFICIAL_SENDER_EMAIL,
   OFFICIAL_SENDER_NAME,
@@ -172,15 +199,33 @@ router.get('/dashboard', requirePermission('dashboard'), (_req: AuthedRequest, r
     unreadContacts: (db.prepare("SELECT COUNT(*) as c FROM contact_messages WHERE status = 'new'").get() as { c: number }).c
   };
 
-  const recentApplications = db
-    .prepare(
-      `SELECT a.*, c.name_ar as preferred_committee_name
-       FROM membership_applications a
-       LEFT JOIN committees c ON c.id = a.preferred_committee_id
-       WHERE COALESCE(a.is_archived, 0) = 0
-       ORDER BY a.created_at DESC LIMIT 6`
-    )
-    .all();
+  const canFullId = Boolean(
+    _req.user?.adminRole === 'super_admin' ||
+      _req.user?.permissions?.includes('*') ||
+      _req.user?.permissions?.includes('applications:view_national_id')
+  );
+  const recentApplications = (
+    db
+      .prepare(
+        `SELECT a.*, c.name_ar as preferred_committee_name
+         FROM membership_applications a
+         LEFT JOIN committees c ON c.id = a.preferred_committee_id
+         WHERE COALESCE(a.is_archived, 0) = 0
+         ORDER BY a.created_at DESC LIMIT 6`
+      )
+      .all() as any[]
+  ).map((row) => {
+    const masked = row.national_id_masked || maskEgyptianNationalId(row.national_id_number || '');
+    return {
+      ...row,
+      national_id_masked: masked,
+      national_id_display: canFullId ? row.national_id_number || masked : masked,
+      national_id_number: canFullId ? row.national_id_number || '' : '',
+      personal_photo_doc_id: '',
+      id_front_doc_id: '',
+      id_back_doc_id: ''
+    };
+  });
 
   const recentLogs = db
     .prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 12')
@@ -203,6 +248,62 @@ router.get('/dashboard', requirePermission('dashboard'), (_req: AuthedRequest, r
 });
 
 // ==================== APPLICATIONS ====================
+function canViewFullNationalId(req: AuthedRequest): boolean {
+  if (!req.user?.adminRole) return false;
+  if (req.user.adminRole === 'super_admin') return true;
+  const perms = req.user.permissions || [];
+  return perms.includes('*') || perms.includes('applications:view_national_id');
+}
+
+function canReviewIdentity(req: AuthedRequest): boolean {
+  if (!req.user?.adminRole) return false;
+  if (req.user.adminRole === 'super_admin') return true;
+  const perms = req.user.permissions || [];
+  return perms.includes('*') || perms.includes('applications:review_identity');
+}
+
+const VALID_DOCS_REVIEW_STATUSES = new Set([
+  'unreviewed',
+  'under_review',
+  'verified',
+  'unclear',
+  'incomplete',
+  'needs_reupload'
+]);
+
+function sanitizeApplicationRowForAdmin(row: any, canFullId: boolean, canReviewId: boolean, reviewerUserId: number) {
+  const masked = row.national_id_masked || maskEgyptianNationalId(row.national_id_number || '');
+  const hasPersonalPhoto = Boolean(row.personal_photo_doc_id);
+  const hasIdFront = Boolean(row.id_front_doc_id);
+  const hasIdBack = Boolean(row.id_back_doc_id);
+
+  return {
+    ...row,
+    national_id_masked: masked,
+    national_id_display: canFullId ? row.national_id_number || masked : masked,
+    national_id_number: canFullId ? row.national_id_number || '' : '',
+    can_view_full_id: canFullId,
+    can_review_identity: canReviewId,
+    has_personal_photo: hasPersonalPhoto,
+    has_id_front: hasIdFront,
+    has_id_back: hasIdBack,
+    docs_review_status: row.docs_review_status || 'unreviewed',
+    docs_review_notes: row.docs_review_notes || '',
+    docs_reviewed_by: row.docs_reviewed_by || '',
+    docs_reviewed_at: row.docs_reviewed_at || '',
+    photo_public_consent: Number(row.photo_public_consent || 0) === 1,
+    personal_photo_doc_id: '',
+    id_front_doc_id: '',
+    id_back_doc_id: '',
+    personal_photo_view_url:
+      canReviewId && hasPersonalPhoto ? `/api/private-docs/${encodeURIComponent(signPrivateDocToken(row.personal_photo_doc_id, reviewerUserId, 300))}` : '',
+    id_front_view_url:
+      canReviewId && hasIdFront ? `/api/private-docs/${encodeURIComponent(signPrivateDocToken(row.id_front_doc_id, reviewerUserId, 300))}` : '',
+    id_back_view_url:
+      canReviewId && hasIdBack ? `/api/private-docs/${encodeURIComponent(signPrivateDocToken(row.id_back_doc_id, reviewerUserId, 300))}` : ''
+  };
+}
+
 router.get('/applications', requirePermission('applications'), (req: AuthedRequest, res: Response) => {
   const status = req.query.status ? String(req.query.status) : '';
   const committeeId = req.query.committee_id ? Number(req.query.committee_id) : 0;
@@ -217,8 +318,8 @@ router.get('/applications', requirePermission('applications'), (req: AuthedReque
   `;
   const params: unknown[] = [];
   if (status) {
-    if (status === 'new' || status === 'pending') {
-      sql += " AND a.status IN ('new', 'pending')";
+    if (status === 'new' || status === 'pending' || status === 'under_review') {
+      sql += " AND a.status IN ('new', 'pending', 'under_review')";
     } else {
       sql += ' AND a.status = ?';
       params.push(status);
@@ -237,7 +338,150 @@ router.get('/applications', requirePermission('applications'), (req: AuthedReque
     params.push(search, search, search, search, search, search);
   }
   sql += ' ORDER BY a.created_at DESC, a.id DESC';
-  res.json(db.prepare(sql).all(...params));
+  const canFullId = canViewFullNationalId(req);
+  const canReviewId = canReviewIdentity(req);
+  const rows = db.prepare(sql).all(...params) as any[];
+  res.json(rows.map((r) => sanitizeApplicationRowForAdmin(r, canFullId, canReviewId, req.user!.userId)));
+});
+
+// Independent identity document review update (requires applications:review_identity)
+router.patch('/applications/:id/identity-review', (req: AuthedRequest, res: Response) => {
+  if (!canReviewIdentity(req)) {
+    res.status(403).json({ error: 'ليس لديك صلاحية مراجعة مستندات الهوية الحساسة (applications:review_identity).' });
+    return;
+  }
+  const id = Number(req.params.id);
+  const appRow = db.prepare('SELECT * FROM membership_applications WHERE id = ?').get(id) as any;
+  if (!appRow) {
+    res.status(404).json({ error: 'الطلب غير موجود' });
+    return;
+  }
+
+  const nextDocsStatus = String(req.body?.docs_review_status || '').trim();
+  if (!VALID_DOCS_REVIEW_STATUSES.has(nextDocsStatus)) {
+    res.status(400).json({ error: 'حالة مراجعة المستندات غير صالحة.' });
+    return;
+  }
+  const notes = String(req.body?.docs_review_notes ?? '').trim().slice(0, 1000);
+  const actor = req.user?.email || 'admin';
+
+  db.prepare(
+    `UPDATE membership_applications
+     SET docs_review_status = ?, docs_review_notes = ?, docs_reviewed_by = ?, docs_reviewed_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(nextDocsStatus, notes, actor, id);
+
+  if (['unclear', 'incomplete', 'needs_reupload'].includes(nextDocsStatus)) {
+    const statusLabelMap: Record<string, string> = {
+      unclear: 'صورة غير واضحة',
+      incomplete: 'المستندات غير مكتملة',
+      needs_reupload: 'تحتاج إلى إعادة رفع'
+    };
+    db.prepare(
+      `INSERT INTO notifications (target_email, title_ar, message_ar, ref_type, ref_id)
+       VALUES (?, ?, ?, 'application', ?)`
+    ).run(
+      appRow.email,
+      `مطلوب مراجعة مستندات طلب العضوية (${statusLabelMap[nextDocsStatus] || nextDocsStatus})`,
+      notes || `حالة مستندات طلبك (${appRow.application_number}): ${statusLabelMap[nextDocsStatus] || nextDocsStatus}.`,
+      appRow.application_number
+    );
+  }
+
+  logAudit(req, 'identity_docs_status_updated', 'membership_application', id, {
+    application_number: appRow.application_number,
+    previous_docs_status: appRow.docs_review_status || 'unreviewed',
+    next_docs_status: nextDocsStatus,
+    notes_present: Boolean(notes),
+    national_id_masked: appRow.national_id_masked || maskEgyptianNationalId(appRow.national_id_number || '')
+  });
+  broadcastLiveSync('applications');
+
+  res.json({
+    success: true,
+    docs_review_status: nextDocsStatus,
+    docs_review_notes: notes,
+    docs_reviewed_by: actor
+  });
+});
+
+// Audited retention purge of sensitive National ID card images (keeps personal photo & member record intact)
+router.delete('/applications/:id/identity-docs', (req: AuthedRequest, res: Response) => {
+  if (!canReviewIdentity(req)) {
+    res.status(403).json({ error: 'ليس لديك صلاحية حذف مستندات الهوية الحساسة (applications:review_identity).' });
+    return;
+  }
+  const id = Number(req.params.id);
+  const appRow = db.prepare('SELECT * FROM membership_applications WHERE id = ?').get(id) as any;
+  if (!appRow) {
+    res.status(404).json({ error: 'الطلب غير موجود' });
+    return;
+  }
+
+  const actor = req.user?.email || 'admin';
+  const purged: string[] = [];
+  if (appRow.id_front_doc_id && purgePrivateDocument(appRow.id_front_doc_id, actor)) {
+    purged.push('id_front');
+  }
+  if (appRow.id_back_doc_id && purgePrivateDocument(appRow.id_back_doc_id, actor)) {
+    purged.push('id_back');
+  }
+
+  db.prepare(
+    `UPDATE membership_applications
+     SET id_front_doc_id = '', id_back_doc_id = '', updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(id);
+
+  logAudit(req, 'identity_docs_purged', 'membership_application', id, {
+    application_number: appRow.application_number,
+    purged_types: purged,
+    national_id_masked: appRow.national_id_masked || maskEgyptianNationalId(appRow.national_id_number || '')
+  });
+  broadcastLiveSync('applications');
+
+  res.json({
+    success: true,
+    purged,
+    message: 'تم حذف صور بطاقة الرقم القومي المشفرة نهائيًا وفق سياسة الاحتفاظ بالبيانات.'
+  });
+});
+
+router.get('/applications/:id/logs', requirePermission('applications'), (req: AuthedRequest, res: Response) => {
+  const id = String(Number(req.params.id));
+  const appRow = db
+    .prepare('SELECT id, application_number FROM membership_applications WHERE id = ?')
+    .get(Number(req.params.id)) as { id: number; application_number: string } | undefined;
+  if (!appRow) {
+    res.status(404).json({ error: 'الطلب غير موجود' });
+    return;
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, admin_email, action, entity_type, entity_id, details_json, created_at
+       FROM audit_logs
+       WHERE entity_type = 'membership_application' AND entity_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 50`
+    )
+    .all(id) as any[];
+
+  const safeLogs = rows.map((row) => {
+    let details: Record<string, unknown> = {};
+    try {
+      details = redactNationalIdFromObject(JSON.parse(row.details_json || '{}'));
+    } catch {
+      details = {};
+    }
+    return {
+      id: row.id,
+      actor: row.admin_email,
+      action: row.action,
+      details,
+      created_at: row.created_at
+    };
+  });
+  res.json(safeLogs);
 });
 
 router.get('/applications/export-xlsx', requirePermission('applications'), async (req: AuthedRequest, res: Response) => {
@@ -254,8 +498,8 @@ router.get('/applications/export-xlsx', requirePermission('applications'), async
     `;
     const params: unknown[] = [];
     if (status) {
-      if (status === 'new' || status === 'pending') {
-        sql += " AND a.status IN ('new', 'pending')";
+      if (status === 'new' || status === 'pending' || status === 'under_review') {
+        sql += " AND a.status IN ('new', 'pending', 'under_review')";
       } else {
         sql += ' AND a.status = ?';
         params.push(status);
@@ -270,6 +514,7 @@ router.get('/applications/export-xlsx', requirePermission('applications'), async
       params.push(governorate);
     }
     sql += ' ORDER BY a.created_at DESC, a.id DESC';
+    const canFullId = canViewFullNationalId(req);
     const rows = db.prepare(sql).all(...params) as any[];
 
     const wb = new ExcelJS.Workbook();
@@ -278,44 +523,45 @@ router.get('/applications/export-xlsx', requirePermission('applications'), async
     ws.columns = [
       { header: 'رقم الطلب', key: 'application_number', width: 18 },
       { header: 'الحالة', key: 'status_label', width: 16 },
-      { header: 'الاسم الرباعي', key: 'full_name', width: 28 },
+      { header: 'الاسم الكامل', key: 'full_name', width: 28 },
+      { header: 'الرقم القومي', key: 'national_id_export', width: 18 },
+      { header: 'محافظة الميلاد', key: 'birth_governorate', width: 16 },
       { header: 'السن', key: 'age', width: 10 },
+      { header: 'النوع', key: 'gender', width: 10 },
       { header: 'رقم الواتساب', key: 'whatsapp', width: 18 },
       { header: 'رقم الهاتف', key: 'phone', width: 18 },
       { header: 'البريد الإلكتروني', key: 'email', width: 28 },
-      { header: 'المحافظة', key: 'governorate', width: 16 },
+      { header: 'المحافظة الحالية', key: 'governorate', width: 16 },
+      { header: 'المدينة / المنطقة', key: 'area', width: 18 },
+      { header: 'العنوان التفصيلي', key: 'detailed_address', width: 28 },
+      { header: 'الحالة التعليمية', key: 'education_status', width: 18 },
       { header: 'الجامعة / المدرسة', key: 'university_school', width: 24 },
-      { header: 'السنة الدراسية / المؤهل', key: 'academic_year', width: 22 },
+      { header: 'التخصص', key: 'major', width: 20 },
+      { header: 'الوظيفة الحالية', key: 'current_job', width: 20 },
+      { header: 'جهة العمل', key: 'employer', width: 20 },
       { header: 'اللجنة المختارة', key: 'preferred_committee_name', width: 26 },
       { header: 'اللجنة المعتمدة', key: 'assigned_committee_name', width: 26 },
-      { header: 'الدور الإداري المطلوب', key: 'desired_admin_role', width: 20 },
-      { header: 'عرفنا بنفسك', key: 'self_intro', width: 32 },
-      { header: 'لماذا تريد الانضمام؟', key: 'join_motivation', width: 32 },
-      { header: 'رأيك في المبادرة', key: 'initiative_impression', width: 28 },
-      { header: 'ما تتوقع تعلمه', key: 'learning_goals', width: 28 },
-      { header: 'خبرتك في اللجنة', key: 'committee_experience', width: 28 },
       { header: 'المهارات', key: 'skills', width: 26 },
-      { header: 'مدرب معتمد؟', key: 'is_certified_trainer', width: 14 },
-      { header: 'جهة اعتماد المدرب', key: 'cert_issuer', width: 22 },
-      { header: 'التخصص التدريبي', key: 'training_specialization', width: 22 },
-      { header: 'هل تلتزم بالعمل؟', key: 'can_commit', width: 14 },
-      { header: 'عدد الساعات الأسبوعية', key: 'weekly_hours', width: 18 },
-      { header: 'خبرات كيانات سابقة', key: 'prev_entity_experience', width: 28 },
-      { header: 'التعامل مع الخلافات', key: 'conflict_handling', width: 28 },
-      { header: 'ما يميزك', key: 'unique_strength', width: 28 },
-      { header: 'استفسارات المتقدم', key: 'inquiries', width: 26 },
+      { header: 'الخبرات السابقة', key: 'experiences', width: 28 },
+      { header: 'الأنشطة التطوعية', key: 'volunteer_activities', width: 26 },
+      { header: 'الدورات التدريبية', key: 'training_courses', width: 26 },
+      { header: 'رابط الأعمال', key: 'portfolio_url', width: 26 },
+      { header: 'دوافع الانضمام', key: 'join_motivation', width: 32 },
+      { header: 'ما يمكن تقديمه', key: 'expected_contribution', width: 30 },
+      { header: 'ساعات التطوع الأسبوعية', key: 'weekly_hours', width: 18 },
+      { header: 'سبب الرفض', key: 'rejection_reason', width: 24 },
       { header: 'ملاحظات الإدارة', key: 'admin_notes', width: 26 },
       { header: 'تاريخ التقديم', key: 'created_at', width: 20 }
     ];
 
     const headerRow = ws.getRow(1);
     headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A192F' } };
+    headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B2545' } };
     headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
 
     const statusLabels: Record<string, string> = {
-      new: 'جديد',
-      pending: 'جديد',
+      new: 'قيد المراجعة',
+      pending: 'قيد المراجعة',
       under_review: 'قيد المراجعة',
       needs_info: 'مطلوب استكمال',
       accepted: 'مقبول',
@@ -323,15 +569,20 @@ router.get('/applications/export-xlsx', requirePermission('applications'), async
     };
 
     for (const r of rows) {
+      const masked = r.national_id_masked || maskEgyptianNationalId(r.national_id_number || '');
       ws.addRow({
         ...r,
+        national_id_export: canFullId ? r.national_id_number || masked : masked,
         status_label: statusLabels[r.status] || r.status,
         academic_year: r.academic_year || r.qualification || '',
         is_certified_trainer: r.is_certified_trainer ? 'نعم' : 'لا'
       });
     }
 
-    logAudit(req, 'export_applications_xlsx', 'membership_application', 'bulk', { count: rows.length });
+    logAudit(req, 'export_applications_xlsx', 'membership_application', 'bulk', {
+      count: rows.length,
+      full_national_id_exported: canFullId
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="sdg-applications.xlsx"');
     await wb.xlsx.write(res);
@@ -353,6 +604,13 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
   const b = req.body || {};
   const { status, assigned_committee_id, position_title, admin_notes, issue_card } = b;
   const nextStatus = status || appRow.status;
+  const rejectionReason = String(b.rejection_reason ?? appRow.rejection_reason ?? '').trim();
+
+  if (nextStatus === 'rejected' && !rejectionReason) {
+    res.status(400).json({ error: 'يرجى إدخال سبب واضح لرفض الطلب.' });
+    return;
+  }
+
   const committeeId =
     assigned_committee_id !== undefined
       ? assigned_committee_id
@@ -360,16 +618,23 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
         : null
       : appRow.assigned_committee_id || appRow.preferred_committee_id;
 
+  const canFullId = canViewFullNationalId(req);
+  const nextNationalId = canFullId && b.national_id_number !== undefined && String(b.national_id_number).trim()
+    ? String(b.national_id_number).trim()
+    : appRow.national_id_number;
+  const nextMaskedId = maskEgyptianNationalId(nextNationalId || '') || appRow.national_id_masked || '';
+
   const actor = req.user?.email || 'admin';
   const nextTrainerStatus = b.trainer_request_status ?? appRow.trainer_request_status ?? 'none';
 
   db.prepare(
     `UPDATE membership_applications
      SET full_name = ?, phone = ?, whatsapp = ?, email = ?, governorate = ?, area = ?, age = ?,
-         national_id_number = ?, qualification = ?, university_school = ?, major = ?, academic_year = ?, graduation_year = ?,
+         national_id_number = ?, national_id_masked = ?, qualification = ?, university_school = ?, major = ?, academic_year = ?, graduation_year = ?,
          preferred_committee_id = ?, skills = ?, experiences = ?, reason = ?,
          trainer_request_status = ?, trainer_review_notes = ?,
-         status = ?, assigned_committee_id = ?, admin_notes = ?, reviewed_by = ?, reviewed_at = datetime('now')
+         status = ?, assigned_committee_id = ?, admin_notes = ?, rejection_reason = ?,
+         reviewed_by = ?, reviewed_at = datetime('now'), updated_at = datetime('now')
      WHERE id = ?`
   ).run(
     b.full_name ?? appRow.full_name,
@@ -379,7 +644,8 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
     b.governorate ?? appRow.governorate,
     b.area ?? appRow.area,
     b.age ?? appRow.age ?? '',
-    b.national_id_number ?? appRow.national_id_number,
+    nextNationalId,
+    nextMaskedId,
     b.qualification ?? appRow.qualification,
     b.university_school ?? appRow.university_school,
     b.major ?? appRow.major,
@@ -398,6 +664,7 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
     nextStatus,
     committeeId || null,
     admin_notes ?? appRow.admin_notes,
+    nextStatus === 'rejected' ? rejectionReason : '',
     actor,
     id
   );
@@ -409,8 +676,8 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
 
   if (nextStatus === 'accepted') {
     const existingMember = db
-      .prepare("SELECT * FROM members WHERE lower(email) = lower(?) OR (phone = ? AND phone != '')")
-      .get(savedApp.email, savedApp.phone) as any;
+      .prepare("SELECT * FROM members WHERE lower(email) = lower(?) OR (phone = ? AND phone != '') OR (national_id_number = ? AND national_id_number != '')")
+      .get(savedApp.email, savedApp.phone, savedApp.national_id_number || '__none__') as any;
 
     if (!existingMember) {
       const matchedUser = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(savedApp.email) as { id: number } | undefined;
@@ -419,40 +686,77 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
       const safePosition = position_title || 'عضو عامل';
       const trainerApproved = nextTrainerStatus === 'approved' ? 1 : 0;
 
+      // Materialize ONLY the approved personal photo for the member profile/card (NEVER copy ID front/back!)
+      let resolvedMemberAvatarUrl = savedApp.avatar_url || '';
+      if (!resolvedMemberAvatarUrl && savedApp.personal_photo_doc_id) {
+        try {
+          const loadedPhoto = readPrivateDocumentBuffer(savedApp.personal_photo_doc_id);
+          if (loadedPhoto) {
+            const ext = mimeToExt(loadedPhoto.meta.mime_type);
+            const filename = `member_${memberNumber}_${crypto.randomBytes(4).toString('hex')}${ext}`;
+            const avatarDir = path.resolve(process.cwd(), 'uploads', 'avatars');
+            if (!fs.existsSync(avatarDir)) fs.mkdirSync(avatarDir, { recursive: true });
+            const outPath = path.resolve(avatarDir, filename);
+            if (outPath.startsWith(avatarDir + path.sep)) {
+              fs.writeFileSync(outPath, loadedPhoto.buffer);
+              resolvedMemberAvatarUrl = `/uploads/avatars/${filename}`;
+              saveMediaBlob({
+                publicUrl: resolvedMemberAvatarUrl,
+                folder: 'avatars',
+                filename,
+                mimeType: loadedPhoto.meta.mime_type,
+                buffer: loadedPhoto.buffer
+              });
+            }
+          }
+        } catch (photoErr) {
+          console.warn('Materialize approved personal photo notice:', photoErr instanceof Error ? photoErr.message : 'unknown');
+        }
+      }
+
       // Approval creates a regular Member record ONLY — NEVER automatic admin RBAC
       const mRes = db
         .prepare(
           `INSERT INTO members (
-             user_id, member_number, full_name, avatar_url, birth_date, gender, age, governorate, area,
-             phone, whatsapp, email, qualification, university_school, major, academic_year, graduation_year,
-             national_id_number, national_id_front_url, national_id_back_url,
+             user_id, member_number, full_name, avatar_url, personal_photo_doc_id, photo_public_consent,
+             birth_date, gender, age, birth_governorate, marital_status,
+             governorate, area, detailed_address, phone, whatsapp, email,
+             education_status, qualification, university_school, major, academic_year, graduation_year, current_job, employer,
+             national_id_number, national_id_masked, national_id_front_url, national_id_back_url,
              self_intro, join_motivation, learning_goals, experiences, skills, weekly_hours, unique_strength,
              is_certified_trainer, trainer_request_status, trainer_certificate_url, trainer_review_notes,
              cert_issuer, cert_number, training_specialization,
              committee_id, position_title, status, joined_at, expires_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', date('now'), ?)`
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', date('now'), ?)`
         )
         .run(
           matchedUser?.id || null,
           memberNumber,
           savedApp.full_name,
-          savedApp.avatar_url || '',
+          resolvedMemberAvatarUrl,
+          savedApp.personal_photo_doc_id || '',
+          Number(savedApp.photo_public_consent || 0),
           savedApp.birth_date || '',
           savedApp.gender || '',
           savedApp.age || '',
+          savedApp.birth_governorate || '',
+          savedApp.marital_status || '',
           savedApp.governorate || '',
           savedApp.area || '',
+          savedApp.detailed_address || '',
           savedApp.phone,
           savedApp.whatsapp || '',
           savedApp.email,
+          savedApp.education_status || '',
           savedApp.qualification || savedApp.academic_year || '',
           savedApp.university_school || '',
           savedApp.major || '',
           savedApp.academic_year || '',
           savedApp.graduation_year || '',
+          savedApp.current_job || '',
+          savedApp.employer || '',
           savedApp.national_id_number || '',
-          savedApp.national_id_front_url || '',
-          savedApp.national_id_back_url || '',
+          savedApp.national_id_masked || maskEgyptianNationalId(savedApp.national_id_number || ''),
           savedApp.self_intro || '',
           savedApp.join_motivation || '',
           savedApp.learning_goals || '',
@@ -474,6 +778,10 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
 
       createdMember = db.prepare('SELECT * FROM members WHERE id = ?').get(mRes.lastInsertRowid);
 
+      if (savedApp.personal_photo_doc_id) {
+        db.prepare('UPDATE private_documents SET member_id = ? WHERE id = ?').run(createdMember.id, savedApp.personal_photo_doc_id);
+      }
+
       db.prepare(
         `INSERT INTO member_profile_logs (member_id, field_name, old_value, new_value, actor_email, actor_role)
          VALUES (?, 'membership_approved', ?, ?, ?, ?)`
@@ -483,7 +791,7 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
         db.prepare(
           `INSERT INTO committee_members (committee_id, member_id, person_name, role_title, avatar_url)
            VALUES (?, ?, ?, ?, ?)`
-        ).run(committeeId, createdMember.id, savedApp.full_name, safePosition || 'عضو لجنة', savedApp.avatar_url || '');
+        ).run(committeeId, createdMember.id, savedApp.full_name, safePosition || 'عضو لجنة', resolvedMemberAvatarUrl);
       }
 
       if (issue_card !== false) {
@@ -504,27 +812,50 @@ router.patch('/applications/:id', requirePermission('applications'), (req: Authe
   const notifMessage =
     nextStatus === 'accepted'
       ? `تهانينا ${savedApp.full_name}! تم قبول طلبك رقم ${savedApp.application_number}${createdMember ? ` وإصدار رقم العضوية ${createdMember.member_number}` : ''}.`
-      : admin_notes || `حالة طلبك (${savedApp.application_number}) أصبحت: ${nextStatus}`;
+      : nextStatus === 'rejected'
+        ? `نأسف لعدم قبول طلبك رقم ${savedApp.application_number}. السبب: ${rejectionReason}`
+        : admin_notes || `حالة طلبك (${savedApp.application_number}) أصبحت: ${nextStatus}`;
 
   db.prepare(
     `INSERT INTO notifications (target_email, title_ar, message_ar, ref_type, ref_id)
      VALUES (?, ?, ?, 'application', ?)`
   ).run(savedApp.email, notifTitle, notifMessage, savedApp.application_number);
 
+  // Never store raw National ID in audit logs
   logAudit(req, `application_${nextStatus}`, 'membership_application', id, {
     application_number: appRow.application_number,
+    previous_status: appRow.status,
+    next_status: nextStatus,
     committeeId,
+    rejection_reason: nextStatus === 'rejected' ? rejectionReason : undefined,
+    admin_notes: admin_notes ? String(admin_notes).slice(0, 300) : undefined,
+    national_id_masked: nextMaskedId,
     createdMember: createdMember?.member_number
   });
   broadcastLiveSync('applications');
 
-  res.json({ success: true, member: createdMember, card: createdCard });
+  res.json({
+    success: true,
+    member: createdMember ? { ...createdMember, national_id_number: canFullId ? createdMember.national_id_number : '' } : null,
+    card: createdCard
+  });
 });
 
 router.delete('/applications/:id', requirePermission('applications'), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
+  const existing = db
+    .prepare('SELECT application_number, personal_photo_doc_id, id_front_doc_id, id_back_doc_id FROM membership_applications WHERE id = ?')
+    .get(id) as
+    | { application_number: string; personal_photo_doc_id?: string; id_front_doc_id?: string; id_back_doc_id?: string }
+    | undefined;
+  if (existing) {
+    const actor = req.user?.email || 'admin';
+    for (const docId of [existing.personal_photo_doc_id, existing.id_front_doc_id, existing.id_back_doc_id]) {
+      if (docId) purgePrivateDocument(docId, actor);
+    }
+  }
   db.prepare('DELETE FROM membership_applications WHERE id = ?').run(id);
-  logAudit(req, 'delete', 'membership_application', id);
+  logAudit(req, 'delete', 'membership_application', id, { application_number: existing?.application_number });
   res.json({ success: true });
 });
 
@@ -1583,6 +1914,7 @@ router.post('/news', requirePermission('news'), (req: AuthedRequest, res: Respon
     targetUrl: `/news/${encodeURIComponent(createdNews.slug)}`,
     isPublished: createdNews.status === 'published',
     notifySubscribers: createdNews.status === 'published',
+    explicitNewsletterSend: typeof b.send_newsletter_email === 'boolean' ? b.send_newsletter_email : undefined,
     triggeredBy: req.user?.email || 'auto_news_create'
   });
   syncPublicSeoFiles();
@@ -1645,6 +1977,7 @@ router.patch('/news/:id', requirePermission('news'), (req: AuthedRequest, res: R
     isPublished: updatedNews.status === 'published',
     publishedAt: updatedNews.published_at || new Date().toISOString(),
     notifySubscribers: existing.status !== 'published' && updatedNews.status === 'published',
+    explicitNewsletterSend: typeof b.send_newsletter_email === 'boolean' ? b.send_newsletter_email : undefined,
     triggeredBy: req.user?.email || 'auto_news_publish'
   });
   syncPublicSeoFiles();
@@ -1716,6 +2049,7 @@ router.post('/events', requirePermission('events'), (req: AuthedRequest, res: Re
     targetUrl: `/events/${createdEvent.id}`,
     isPublished: createdEvent.status !== 'cancelled',
     notifySubscribers: createdEvent.status !== 'cancelled',
+    explicitNewsletterSend: typeof b.send_newsletter_email === 'boolean' ? b.send_newsletter_email : undefined,
     triggeredBy: req.user?.email || 'auto_event_create'
   });
   syncPublicSeoFiles();
@@ -1777,6 +2111,7 @@ router.patch('/events/:id', requirePermission('events'), (req: AuthedRequest, re
     targetUrl: `/events/${id}`,
     isPublished: updatedEvent.status !== 'cancelled',
     notifySubscribers: existing.status === 'cancelled' && updatedEvent.status !== 'cancelled',
+    explicitNewsletterSend: typeof b.send_newsletter_email === 'boolean' ? b.send_newsletter_email : undefined,
     triggeredBy: req.user?.email || 'auto_event_publish'
   });
   syncPublicSeoFiles();
@@ -3860,40 +4195,233 @@ router.post('/updates/:id/send-whatsapp', requireAnyPermission(['news', 'setting
   res.json(result);
 });
 
-// ==================== EMAIL NEWSLETTER SYSTEM ====================
-router.get('/newsletter/overview', requireAnyPermission(['news', 'contacts', 'settings', 'dashboard']), (_req: AuthedRequest, res: Response) => {
-  res.json(getAdminNewsletterOverview());
+// ==================== EMAIL NEWSLETTER & BREVO PUBLISHING SYSTEM ====================
+router.get('/newsletter/overview', requireAnyPermission(['news', 'contacts', 'settings', 'dashboard']), async (req: AuthedRequest, res: Response) => {
+  const includeBrevoLive = req.query.live !== '0';
+  res.json(await getAdminNewsletterOverview({ includeBrevoLive }));
 });
 
-router.patch('/newsletter/subscribers/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
-  const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM newsletter_subscribers WHERE id = ?').get(id) as any;
-  if (!existing) {
-    res.status(404).json({ error: 'المشترك غير موجود' });
-    return;
-  }
-  const nextStatus = req.body?.status === 'disabled' ? 'disabled' : req.body?.status === 'unsubscribed' ? 'unsubscribed' : 'active';
-  db.prepare(
-    `UPDATE newsletter_subscribers
-     SET status = ?,
-         unsubscribed_at = CASE WHEN ? = 'active' THEN '' ELSE datetime('now') END,
-         updated_at = datetime('now')
-     WHERE id = ?`
-  ).run(nextStatus, nextStatus, id);
-  logAudit(req, 'update_newsletter_subscriber', 'newsletter_subscriber', id, { status: nextStatus, email: existing.email });
-  res.json(db.prepare('SELECT id, email, full_name, status, consent_source, subscribed_at, unsubscribed_at, updated_at FROM newsletter_subscribers WHERE id = ?').get(id));
+router.get('/newsletter/smtp-status', requireAnyPermission(['news', 'contacts', 'settings', 'dashboard']), (_req: AuthedRequest, res: Response) => {
+  res.json(getGmailSmtpStatusSnapshot());
 });
 
-router.delete('/newsletter/subscribers/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+router.post('/newsletter/smtp-verify', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  try {
+    const result = await verifyGmailSmtpConnection();
+    logAudit(req, 'verify_gmail_smtp', 'newsletter_settings', 'smtp.gmail.com', {
+      ok: result.ok,
+      errorCode: result.errorCode || ''
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  } catch (err: any) {
+    console.error('SMTP verify route error:', err);
+    res.status(500).json({ ok: false, message: 'تعذر إجراء اختبار الاتصال بخادم Gmail SMTP.' });
+  }
+});
+
+router.get('/newsletter/resend-status', requireAnyPermission(['news', 'contacts', 'settings', 'dashboard']), async (_req: AuthedRequest, res: Response) => {
+  res.json(await getResendStatusSnapshot());
+});
+
+router.get('/newsletter/brevo-status', requireAnyPermission(['news', 'contacts', 'settings', 'dashboard']), async (_req: AuthedRequest, res: Response) => {
+  res.json(await getBrevoStatusSnapshot());
+});
+
+router.get('/newsletter/lists', requireAnyPermission(['news', 'contacts', 'settings']), (_req: AuthedRequest, res: Response) => {
+  res.json(getAdminNewsletterLists());
+});
+
+router.post('/newsletter/lists', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const result = await createNewsletterList({
+    nameAr: String(req.body?.name_ar || ''),
+    nameEn: String(req.body?.name_en || ''),
+    descriptionAr: String(req.body?.description_ar || ''),
+    slug: String(req.body?.slug || ''),
+    isPublic: req.body?.is_public !== false && req.body?.is_public !== 0
+  });
+  if (result.ok) {
+    logAudit(req, 'create_newsletter_list', 'newsletter_list', (result.list as any)?.id || '', { name_ar: req.body?.name_ar });
+  }
+  res.status(result.statusCode).json(result);
+});
+
+router.patch('/newsletter/lists/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT email FROM newsletter_subscribers WHERE id = ?').get(id) as any;
-  if (!existing) {
-    res.status(404).json({ error: 'المشترك غير موجود' });
+  const result = updateNewsletterList(id, {
+    nameAr: req.body?.name_ar,
+    nameEn: req.body?.name_en,
+    descriptionAr: req.body?.description_ar,
+    isPublic: typeof req.body?.is_public === 'boolean' ? req.body.is_public : undefined,
+    isActive: typeof req.body?.is_active === 'boolean' ? req.body.is_active : undefined
+  });
+  if (result.ok) {
+    logAudit(req, 'update_newsletter_list', 'newsletter_list', id);
+  }
+  res.status(result.statusCode).json(result);
+});
+
+router.delete('/newsletter/lists/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const result = deleteNewsletterList(id);
+  if (result.ok) {
+    logAudit(req, 'delete_newsletter_list', 'newsletter_list', id);
+  }
+  res.status(result.statusCode).json(result);
+});
+
+router.post('/newsletter/lists/sync', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const result = await syncBrevoListsWithDb();
+  logAudit(req, 'sync_brevo_lists', 'newsletter_list', 'all', { ok: result.ok, syncedCount: result.syncedCount });
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+router.get('/newsletter/settings', requireAnyPermission(['news', 'contacts', 'settings']), (_req: AuthedRequest, res: Response) => {
+  res.json(getNewsletterSettings());
+});
+
+router.patch('/newsletter/settings', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const updated = updateNewsletterSettings({
+    provider:
+      req.body?.provider === 'auto' ||
+      req.body?.provider === 'gmail_smtp' ||
+      req.body?.provider === 'resend' ||
+      req.body?.provider === 'brevo'
+        ? req.body.provider
+        : undefined,
+    autoPublishEnabled: typeof req.body?.autoPublishEnabled === 'boolean' ? req.body.autoPublishEnabled : undefined,
+    autoNewsEnabled: typeof req.body?.autoNewsEnabled === 'boolean' ? req.body.autoNewsEnabled : undefined,
+    autoEventsEnabled: typeof req.body?.autoEventsEnabled === 'boolean' ? req.body.autoEventsEnabled : undefined,
+    autoListSlug: typeof req.body?.autoListSlug === 'string' ? req.body.autoListSlug : undefined,
+    senderName: typeof req.body?.senderName === 'string' ? req.body.senderName : undefined,
+    senderEmail: typeof req.body?.senderEmail === 'string' ? req.body.senderEmail : undefined
+  });
+  logAudit(req, 'update_newsletter_settings', 'newsletter_settings', 'global', { ...updated });
+  res.json(updated);
+});
+
+router.post('/newsletter/subscribers', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const result = await addAdminSubscriber({
+    email: String(req.body?.email || ''),
+    fullName: String(req.body?.full_name || ''),
+    listSlugs: req.body?.list_slugs,
+    status: req.body?.status
+  });
+  if (result.ok) {
+    logAudit(req, 'add_newsletter_subscriber', 'newsletter_subscriber', (result.subscriber as any)?.id || '', { email: req.body?.email });
+  }
+  res.status(result.statusCode).json(result);
+});
+
+router.post('/newsletter/subscribers/sync', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const result = await syncAllSubscribersToBrevo();
+  logAudit(req, 'sync_brevo_subscribers', 'newsletter_subscriber', 'all', result);
+  res.status(result.ok ? 200 : 400).json(result);
+});
+
+router.patch('/newsletter/subscribers/:id', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const result = await updateAdminSubscriber(id, {
+    fullName: typeof req.body?.full_name === 'string' ? req.body.full_name : undefined,
+    status: typeof req.body?.status === 'string' ? req.body.status : undefined,
+    listSlugs: req.body?.list_slugs
+  });
+  if (result.ok) {
+    logAudit(req, 'update_newsletter_subscriber', 'newsletter_subscriber', id, { status: req.body?.status });
+    res.json(result.subscriber);
     return;
   }
-  db.prepare('DELETE FROM newsletter_subscribers WHERE id = ?').run(id);
-  logAudit(req, 'delete_newsletter_subscriber', 'newsletter_subscriber', id, { email: existing.email });
-  res.json({ success: true });
+  res.status(result.statusCode).json({ error: result.error });
+});
+
+router.delete('/newsletter/subscribers/:id', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const result = await deleteAdminSubscriber(id);
+  if (result.ok) {
+    logAudit(req, 'delete_newsletter_subscriber', 'newsletter_subscriber', id, { email: result.email });
+    res.json({ success: true });
+    return;
+  }
+  res.status(result.statusCode).json({ error: result.error });
+});
+
+router.post('/newsletter/preview-render', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const doc = previewManualCampaignHtml({
+    subject: String(req.body?.subject || ''),
+    previewText: String(req.body?.preview_text || ''),
+    htmlContent: String(req.body?.html_content || ''),
+    bannerImageUrl: String(req.body?.image_url || ''),
+    ctaText: String(req.body?.cta_text || ''),
+    ctaUrl: String(req.body?.cta_url || ''),
+    includeLogo: req.body?.include_logo !== false
+  });
+  res.json({ ok: true, ...doc });
+});
+
+router.post('/newsletter/campaigns', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const result = saveManualCampaignDraft({
+    id: req.body?.id ? Number(req.body.id) : undefined,
+    titleAr: String(req.body?.title_ar || req.body?.subject || ''),
+    subject: String(req.body?.subject || ''),
+    previewText: String(req.body?.preview_text || ''),
+    htmlContent: String(req.body?.html_content || ''),
+    bannerImageUrl: String(req.body?.image_url || ''),
+    ctaText: String(req.body?.cta_text || ''),
+    ctaUrl: String(req.body?.cta_url || ''),
+    listSlugs: req.body?.list_slugs,
+    scheduledAt: String(req.body?.scheduled_at || ''),
+    actorEmail: req.user?.email || 'admin'
+  });
+  if (result.ok) {
+    logAudit(req, 'save_newsletter_campaign', 'newsletter_campaign', (result.campaign as any)?.id || '', { subject: req.body?.subject });
+  }
+  res.status(result.statusCode).json(result);
+});
+
+router.post('/newsletter/campaigns/send-test', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const rawProv = String(req.body?.provider || '').trim().toLowerCase();
+  const forceProvider =
+    rawProv === 'gmail_smtp' || rawProv === 'resend' || rawProv === 'brevo'
+      ? (rawProv as 'gmail_smtp' | 'resend' | 'brevo')
+      : undefined;
+  const result = await sendManualCampaignTest({
+    recipientEmail: String(req.body?.recipient_email || req.user?.email || ''),
+    subject: String(req.body?.subject || ''),
+    previewText: String(req.body?.preview_text || ''),
+    htmlContent: String(req.body?.html_content || ''),
+    bannerImageUrl: String(req.body?.image_url || ''),
+    ctaText: String(req.body?.cta_text || ''),
+    ctaUrl: String(req.body?.cta_url || ''),
+    forceProvider
+  });
+  logAudit(req, 'send_test_campaign_email', 'newsletter', req.body?.recipient_email || '', { ok: result.ok, provider: result.provider });
+  res.status(result.statusCode).json(result);
+});
+
+router.post('/newsletter/campaigns/:id/send', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const campaignId = Number(req.params.id);
+  const result = await dispatchManualCampaign({
+    campaignId,
+    confirmed: req.body?.confirmed === true,
+    scheduledAt: typeof req.body?.scheduled_at === 'string' ? req.body.scheduled_at : undefined,
+    actorEmail: req.user?.email || 'admin'
+  });
+  logAudit(req, 'dispatch_newsletter_campaign', 'newsletter_campaign', campaignId, { ok: result.ok, scheduled: (result as any).scheduled });
+  res.status(result.statusCode).json(result);
+});
+
+router.post('/newsletter/campaigns/:id/sync-stats', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  const campaignId = Number(req.params.id);
+  const result = await syncCampaignDeliveryStats(campaignId);
+  res.status(result.statusCode).json(result);
+});
+
+router.delete('/newsletter/campaigns/:id', requireAnyPermission(['news', 'contacts', 'settings']), (req: AuthedRequest, res: Response) => {
+  const campaignId = Number(req.params.id);
+  const result = deleteManualCampaign(campaignId);
+  if (result.ok) {
+    logAudit(req, 'delete_newsletter_campaign', 'newsletter_campaign', campaignId);
+  }
+  res.status(result.statusCode).json(result);
 });
 
 router.post('/newsletter/retry-failed', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
@@ -3904,38 +4432,78 @@ router.post('/newsletter/retry-failed', requireAnyPermission(['news', 'contacts'
   res.json(result);
 });
 
-router.post('/newsletter/test-dispatch', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
-  const rawEmail = req.body?.recipient_email || req.user?.email || OFFICIAL_SENDER_EMAIL;
-  const targetEmail = normalizeSubscriberEmail(rawEmail);
-  if (!isValidEmailAddress(targetEmail)) {
-    res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح للاختبار' });
-    return;
+router.post('/newsletter/test-news', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  try {
+    const rawProv = String(req.body?.provider || '').trim().toLowerCase();
+    const forceProvider =
+      rawProv === 'gmail_smtp' || rawProv === 'resend' || rawProv === 'brevo'
+        ? (rawProv as 'gmail_smtp' | 'resend' | 'brevo')
+        : undefined;
+    const result = await sendTestNewsPreviewEmail({
+      newsId: req.body?.news_id ? Number(req.body.news_id) : undefined,
+      titleAr: typeof req.body?.title_ar === 'string' ? req.body.title_ar : undefined,
+      summaryAr: typeof req.body?.summary_ar === 'string' ? req.body.summary_ar : undefined,
+      imageUrl: typeof req.body?.image_url === 'string' ? req.body.image_url : undefined,
+      targetPathOrUrl: typeof req.body?.target_url === 'string' ? req.body.target_url : undefined,
+      recipientEmail: String(req.body?.recipient_email || req.user?.email || OFFICIAL_SENDER_EMAIL),
+      forceProvider
+    });
+    logAudit(req, 'send_test_news_preview_email', 'newsletter', req.body?.recipient_email || '', {
+      ok: result.ok,
+      provider: result.provider,
+      messageId: result.messageId
+    });
+    res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    console.error('Newsletter test-news error:', err);
+    res.status(500).json({ ok: false, error: err?.message || 'تعذر إرسال الخبر التجريبي.' });
   }
-  const siteOrigin = resolveSafePublicOrigin(resolveStaticBaseUrl());
-  const doc = buildNewsletterConfirmationEmail({
-    recipientEmail: targetEmail,
-    fullName: req.user?.name || OFFICIAL_SENDER_NAME,
-    siteOrigin,
-    unsubscribeToken: 'admin-test-preview'
-  });
-  const outcome = await sendTransactionalEmail({
-    to: targetEmail,
-    subject: `[اختبار الإرسال] ${doc.subject}`,
-    html: doc.html,
-    text: doc.text,
-    category: 'newsletter_test',
-    relatedRef: 'admin_test',
-    replyTo: OFFICIAL_SENDER_EMAIL
-  });
-  logAudit(req, 'test_newsletter_email', 'newsletter', targetEmail, { sent: outcome.sent, provider: outcome.provider });
-  res.json({
-    ok: outcome.sent,
-    provider: outcome.provider,
-    deliveryStatus: outcome.deliveryStatus,
-    message: outcome.sent
-      ? `تم إرسال رسالة الاختبار بنجاح إلى ${targetEmail} عبر (${outcome.provider}) من ${OFFICIAL_SENDER_EMAIL} ✓`
-      : outcome.errorMessage || 'تعذر إرسال رسالة الاختبار؛ تحقق من إعدادات البريد في الخادم.'
-  });
+});
+
+router.post('/newsletter/test-dispatch', requireAnyPermission(['news', 'contacts', 'settings']), async (req: AuthedRequest, res: Response) => {
+  try {
+    const rawEmail = req.body?.recipient_email || req.user?.email || OFFICIAL_SENDER_EMAIL;
+    const targetEmail = normalizeSubscriberEmail(rawEmail);
+    if (!isValidEmailAddress(targetEmail)) {
+      res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح للاختبار' });
+      return;
+    }
+    const rawProv = String(req.body?.provider || '').trim().toLowerCase();
+    const forceProvider =
+      rawProv === 'gmail_smtp' || rawProv === 'resend' || rawProv === 'brevo'
+        ? (rawProv as 'gmail_smtp' | 'resend' | 'brevo')
+        : undefined;
+    const siteOrigin = resolveSafePublicOrigin(resolveStaticBaseUrl());
+    const doc = buildNewsletterConfirmationEmail({
+      recipientEmail: targetEmail,
+      fullName: req.user?.name || OFFICIAL_SENDER_NAME,
+      siteOrigin,
+      unsubscribeToken: 'admin-test-preview'
+    });
+    const outcome = await dispatchNewsletterEmail({
+      to: targetEmail,
+      subject: `[اختبار الإرسال] ${doc.subject}`,
+      html: doc.html,
+      text: doc.text,
+      category: 'newsletter_test',
+      relatedRef: 'admin_test',
+      unsubscribeUrl: doc.unsubscribeUrl,
+      forceProvider
+    });
+    logAudit(req, 'test_newsletter_email', 'newsletter', targetEmail, { sent: outcome.sent, provider: outcome.provider });
+    res.status(outcome.sent ? 200 : 400).json({
+      ok: outcome.sent,
+      provider: outcome.provider,
+      deliveryStatus: outcome.deliveryStatus,
+      messageId: outcome.messageId,
+      message: outcome.sent
+        ? `تم إرسال رسالة الاختبار بنجاح إلى ${targetEmail} عبر (${outcome.provider}) ✓`
+        : outcome.errorMessage || 'تعذر إرسال رسالة الاختبار؛ تحقق من إعدادات البريد في الخادم.'
+    });
+  } catch (err: any) {
+    console.error('Newsletter test-dispatch error:', err);
+    res.status(500).json({ ok: false, error: err?.message || 'تعذر إرسال رسالة الاختبار.' });
+  }
 });
 
 // ==================== AUDIT LOGS ====================
@@ -4353,110 +4921,138 @@ router.post('/recovery/hydrate', requireAnyPermission(['dashboard', 'settings', 
     }
 
     // 4. Applications & Real-Time Public Join Inbox
+    const seenAppNumbers = new Set<string>();
     const allAppsToHydrate = [...incomingApps, ...incomingInbox];
     for (const a of allAppsToHydrate) {
-      const appNumber = String(a?.applicationNumber ?? a?.application_number ?? '').trim();
-      const fullName = String(a?.fullName ?? a?.full_name ?? '').trim();
-      if (!appNumber || !fullName) continue;
-      const existingApp = db
-        .prepare('SELECT id, status FROM membership_applications WHERE upper(application_number) = upper(?) LIMIT 1')
-        .get(appNumber) as { id: number; status: string } | undefined;
+      try {
+        const appNumber = String(a?.applicationNumber ?? a?.application_number ?? '').trim();
+        const fullName = String(a?.fullName ?? a?.full_name ?? '').trim();
+        if (!appNumber || !fullName) continue;
+        const appKey = appNumber.toUpperCase();
+        if (seenAppNumbers.has(appKey)) continue;
+        seenAppNumbers.add(appKey);
 
-      let prefComId: number | null = Number(a.preferredCommitteeId ?? a.preferred_committee_id) || null;
-      if (prefComId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(prefComId)) {
-        prefComId = null;
-      }
-      if (!prefComId && (a.committeeName || a.committee_name)) {
-        const comRow = db
-          .prepare('SELECT id FROM committees WHERE name_ar = ? LIMIT 1')
-          .get(String(a.committeeName ?? a.committee_name).trim()) as { id: number } | undefined;
-        if (comRow) prefComId = comRow.id;
-      }
-      let assignComId: number | null = Number(a.assignedCommitteeId ?? a.assigned_committee_id) || null;
-      if (assignComId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(assignComId)) {
-        assignComId = null;
-      }
+        const existingApp = db
+          .prepare('SELECT id, status FROM membership_applications WHERE upper(application_number) = upper(?) LIMIT 1')
+          .get(appNumber) as { id: number; status: string } | undefined;
 
-      const rawStatus = String(a.status ?? 'new').trim() || 'new';
-      if (!existingApp) {
-        db.prepare(
-          `INSERT INTO membership_applications (
-            application_number, full_name, age, governorate, area, phone, whatsapp, email,
-            national_id_number, qualification, university_school, major, graduation_year,
-            preferred_committee_id, assigned_committee_id, experiences, skills, reason, availability,
-            self_intro, initiative_impression, learning_goals, can_commit,
-            prev_entity_experience, conflict_handling, unique_strength, inquiries,
-            is_certified_trainer, training_specialization, trainer_request_status, trainer_review_notes,
-            desired_admin_role, status, admin_notes, reviewed_by, reviewed_at,
-            is_archived, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          appNumber,
-          fullName,
-          String(a.age ?? ''),
-          String(a.governorate ?? ''),
-          String(a.area ?? ''),
-          String(a.phone ?? ''),
-          String(a.whatsapp ?? ''),
-          String(a.email ?? ''),
-          String(a.nationalIdNumber ?? a.national_id_number ?? ''),
-          String(a.qualification ?? ''),
-          String(a.universitySchool ?? a.university_school ?? ''),
-          String(a.major ?? ''),
-          String(a.graduationYear ?? a.graduation_year ?? ''),
-          prefComId,
-          assignComId,
-          String(a.experiences ?? ''),
-          String(a.skills ?? ''),
-          String(a.reason ?? ''),
-          String(a.availability ?? ''),
-          String(a.aboutYourself ?? a.self_intro ?? ''),
-          String(a.aboutInitiative ?? a.initiative_impression ?? ''),
-          String(a.learningGoals ?? a.learning_goals ?? ''),
-          String(a.commitmentLevel ?? a.can_commit ?? 'نعم'),
-          String(a.previousInitiatives ?? a.prev_entity_experience ?? ''),
-          String(a.conflictHandling ?? a.conflict_handling ?? ''),
-          String(a.distinctiveQualities ?? a.unique_strength ?? ''),
-          String(a.inquiriesNotes ?? a.inquiries ?? ''),
-          a.wantsTrainingTeam || a.is_certified_trainer ? 1 : 0,
-          String(a.trainingSpecialization ?? a.training_specialization ?? ''),
-          String(a.trainerRequestStatus ?? a.trainer_request_status ?? 'none'),
-          String(a.trainerReviewNotes ?? a.trainer_review_notes ?? ''),
-          String(a.requestedAdminRole ?? a.desired_admin_role ?? ''),
-          rawStatus,
-          String(a.adminNotes ?? a.admin_notes ?? ''),
-          String(a.reviewedBy ?? a.reviewed_by ?? ''),
-          String(a.reviewedAt ?? a.reviewed_at ?? ''),
-          a.isArchived || a.is_archived ? 1 : 0,
-          String(a.createdAtStr ?? a.created_at ?? new Date().toISOString().replace('T', ' ').slice(0, 19))
-        );
-        restoredApps++;
-        if (rawStatus === 'new' || rawStatus === 'pending') {
-          newlyHydratedNotifs.push({
+        let prefComId: number | null = Number(a.preferredCommitteeId ?? a.preferred_committee_id) || null;
+        if (prefComId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(prefComId)) {
+          prefComId = null;
+        }
+        if (!prefComId && (a.committeeName || a.committee_name)) {
+          const comRow = db
+            .prepare('SELECT id FROM committees WHERE name_ar = ? LIMIT 1')
+            .get(String(a.committeeName ?? a.committee_name).trim()) as { id: number } | undefined;
+          if (comRow) prefComId = comRow.id;
+        }
+        let assignComId: number | null = Number(a.assignedCommitteeId ?? a.assigned_committee_id) || null;
+        if (assignComId && !db.prepare('SELECT id FROM committees WHERE id = ?').get(assignComId)) {
+          assignComId = null;
+        }
+
+        const rawStatus = String(a.status ?? 'new').trim() || 'new';
+        const rawNid = String(a.nationalIdNumber ?? a.national_id_number ?? '').trim();
+        const explicitMaskedNid = String(a.nationalIdMasked ?? a.national_id_masked ?? '').trim();
+        const isMaskedNid = rawNid.includes('*');
+        const safeRawNid = isMaskedNid ? '' : rawNid;
+        const safeMaskedNid =
+          explicitMaskedNid ||
+          (isMaskedNid ? rawNid : rawNid.length === 14 ? `${rawNid.slice(0, 3)}*********${rawNid.slice(-2)}` : '');
+
+        if (!existingApp) {
+          // Avoid colliding with idx_membership_apps_active_nid when two applicants share a non-empty raw ID
+          let nidForInsert = safeRawNid;
+          if (nidForInsert && rawStatus !== 'rejected') {
+            const nidTaken = db
+              .prepare("SELECT id FROM membership_applications WHERE national_id_number = ? AND COALESCE(is_archived, 0) = 0 AND status != 'rejected' LIMIT 1")
+              .get(nidForInsert);
+            if (nidTaken) {
+              nidForInsert = '';
+            }
+          }
+          db.prepare(
+            `INSERT INTO membership_applications (
+              application_number, full_name, age, governorate, area, phone, whatsapp, email,
+              national_id_number, national_id_masked, qualification, university_school, major, graduation_year,
+              preferred_committee_id, assigned_committee_id, experiences, skills, reason, availability,
+              self_intro, initiative_impression, learning_goals, can_commit,
+              prev_entity_experience, conflict_handling, unique_strength, inquiries,
+              is_certified_trainer, training_specialization, trainer_request_status, trainer_review_notes,
+              desired_admin_role, status, admin_notes, reviewed_by, reviewed_at,
+              is_archived, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
             appNumber,
             fullName,
-            committeeName: String(a.committeeName ?? a.committee_name ?? '')
-          });
+            String(a.age ?? ''),
+            String(a.governorate ?? ''),
+            String(a.area ?? ''),
+            String(a.phone ?? ''),
+            String(a.whatsapp ?? ''),
+            String(a.email ?? ''),
+            nidForInsert,
+            safeMaskedNid,
+            String(a.qualification ?? ''),
+            String(a.universitySchool ?? a.university_school ?? ''),
+            String(a.major ?? ''),
+            String(a.graduationYear ?? a.graduation_year ?? ''),
+            prefComId,
+            assignComId,
+            String(a.experiences ?? ''),
+            String(a.skills ?? ''),
+            String(a.reason ?? ''),
+            String(a.availability ?? ''),
+            String(a.aboutYourself ?? a.self_intro ?? ''),
+            String(a.aboutInitiative ?? a.initiative_impression ?? ''),
+            String(a.learningGoals ?? a.learning_goals ?? ''),
+            String(a.commitmentLevel ?? a.can_commit ?? 'نعم'),
+            String(a.previousInitiatives ?? a.prev_entity_experience ?? ''),
+            String(a.conflictHandling ?? a.conflict_handling ?? ''),
+            String(a.distinctiveQualities ?? a.unique_strength ?? ''),
+            String(a.inquiriesNotes ?? a.inquiries ?? ''),
+            a.wantsTrainingTeam || a.is_certified_trainer ? 1 : 0,
+            String(a.trainingSpecialization ?? a.training_specialization ?? ''),
+            String(a.trainerRequestStatus ?? a.trainer_request_status ?? 'none'),
+            String(a.trainerReviewNotes ?? a.trainer_review_notes ?? ''),
+            String(a.requestedAdminRole ?? a.desired_admin_role ?? ''),
+            rawStatus,
+            String(a.adminNotes ?? a.admin_notes ?? ''),
+            String(a.reviewedBy ?? a.reviewed_by ?? ''),
+            String(a.reviewedAt ?? a.reviewed_at ?? ''),
+            a.isArchived || a.is_archived ? 1 : 0,
+            String(a.createdAtStr ?? a.created_at ?? new Date().toISOString().replace('T', ' ').slice(0, 19))
+          );
+          restoredApps++;
+          if (rawStatus === 'new' || rawStatus === 'pending' || rawStatus === 'under_review') {
+            newlyHydratedNotifs.push({
+              appNumber,
+              fullName,
+              committeeName: String(a.committeeName ?? a.committee_name ?? '')
+            });
+          }
+        } else if (mergeUpdates && a.status && existingApp.status !== rawStatus) {
+          db.prepare(
+            `UPDATE membership_applications
+             SET status = ?, assigned_committee_id = COALESCE(?, assigned_committee_id),
+                 admin_notes = COALESCE(NULLIF(?, ''), admin_notes),
+                 reviewed_by = COALESCE(NULLIF(?, ''), reviewed_by),
+                 reviewed_at = COALESCE(NULLIF(?, ''), reviewed_at),
+                 is_archived = ?
+             WHERE id = ?`
+          ).run(
+            rawStatus,
+            assignComId,
+            String(a.adminNotes ?? a.admin_notes ?? ''),
+            String(a.reviewedBy ?? a.reviewed_by ?? ''),
+            String(a.reviewedAt ?? a.reviewed_at ?? ''),
+            a.isArchived || a.is_archived ? 1 : 0,
+            existingApp.id
+          );
+          updatedRecords++;
         }
-      } else if (mergeUpdates && a.status && existingApp.status !== rawStatus) {
-        db.prepare(
-          `UPDATE membership_applications
-           SET status = ?, assigned_committee_id = COALESCE(?, assigned_committee_id),
-               admin_notes = COALESCE(NULLIF(?, ''), admin_notes),
-               reviewed_by = COALESCE(NULLIF(?, ''), reviewed_by),
-               reviewed_at = COALESCE(NULLIF(?, ''), reviewed_at),
-               is_archived = ?
-           WHERE id = ?`
-        ).run(
-          rawStatus,
-          assignComId,
-          String(a.adminNotes ?? a.admin_notes ?? ''),
-          String(a.reviewedBy ?? a.reviewed_by ?? ''),
-          String(a.reviewedAt ?? a.reviewed_at ?? ''),
-          a.isArchived || a.is_archived ? 1 : 0,
-          existingApp.id
-        );
-        updatedRecords++;
+      } catch (rowErr) {
+        console.warn('hydrate application row skipped:', rowErr instanceof Error ? rowErr.message : 'unknown');
       }
     }
 

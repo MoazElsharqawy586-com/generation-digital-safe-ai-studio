@@ -1,11 +1,19 @@
 import nodemailer from 'nodemailer';
 import { db } from './db.ts';
+import { sendBrevoTransactionalEmail } from './brevo.ts';
+import { sendResendTransactionalEmail } from './resend.ts';
 import {
   OFFICIAL_SENDER_EMAIL,
   OFFICIAL_SENDER_NAME,
   detectEmailTransportStatus,
+  formatSmtpErrorAr,
+  getGmailSmtpConfig,
+  hasGmailAppPassword,
+  sanitizeSecretFromText,
   type EmailTransportMode
 } from './newsletterLogic.ts';
+
+export { hasGmailAppPassword, getGmailSmtpConfig, sanitizeSecretFromText, formatSmtpErrorAr };
 
 function escHtml(input: unknown): string {
   return String(input ?? '')
@@ -25,6 +33,7 @@ export interface EmailSendOptions {
   relatedRef?: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  forceProvider?: 'gmail_smtp' | 'smtp' | 'resend' | 'brevo';
 }
 
 export interface EmailSendResult {
@@ -33,6 +42,97 @@ export interface EmailSendResult {
   provider: EmailTransportMode;
   messageId?: string;
   errorMessage?: string;
+}
+
+export interface GmailSmtpStatusSnapshot {
+  library: 'nodemailer';
+  host: string;
+  port: number;
+  encryption: 'STARTTLS' | 'SSL/TLS';
+  user: string;
+  fromFormatted: string;
+  passwordConfigured: boolean;
+  ready: boolean;
+  errorMessage: string;
+}
+
+export interface GmailSmtpVerifyResult extends GmailSmtpStatusSnapshot {
+  ok: boolean;
+  latencyMs?: number;
+  errorCode?: string;
+  message: string;
+}
+
+function createGmailSmtpTransporter() {
+  const cfg = getGmailSmtpConfig();
+  const pass = String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim();
+  return nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    requireTLS: cfg.requireTLS,
+    auth: {
+      user: cfg.user,
+      pass
+    },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000
+  });
+}
+
+export function getGmailSmtpStatusSnapshot(): GmailSmtpStatusSnapshot {
+  const cfg = getGmailSmtpConfig();
+  const passwordConfigured = hasGmailAppPassword();
+  return {
+    library: 'nodemailer',
+    host: cfg.host,
+    port: cfg.port,
+    encryption: cfg.encryption,
+    user: cfg.user,
+    fromFormatted: cfg.from,
+    passwordConfigured,
+    ready: passwordConfigured,
+    errorMessage: passwordConfigured
+      ? ''
+      : 'متغير البيئة GMAIL_APP_PASSWORD غير مضبوط في أسرار الخادم (Server Secrets).'
+  };
+}
+
+export async function verifyGmailSmtpConnection(): Promise<GmailSmtpVerifyResult> {
+  const status = getGmailSmtpStatusSnapshot();
+  if (!status.passwordConfigured) {
+    return {
+      ...status,
+      ok: false,
+      errorCode: 'MISSING_SECRET',
+      message: status.errorMessage
+    };
+  }
+  const startedAt = Date.now();
+  try {
+    const transporter = createGmailSmtpTransporter();
+    await transporter.verify();
+    return {
+      ...status,
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      message: `تم الاتصال بنجاح بخادم ${status.host} (المنفذ ${status.port} - ${status.encryption}) والتحقق من حساب ${status.user} ✓`
+    };
+  } catch (err: any) {
+    const errMsg = formatSmtpErrorAr(err);
+    const errorCode = String(err?.code || err?.responseCode || 'SMTP_ERROR');
+    console.error('Gmail SMTP verify error:', errorCode, errMsg);
+    return {
+      ...status,
+      ok: false,
+      ready: false,
+      latencyMs: Date.now() - startedAt,
+      errorCode,
+      errorMessage: errMsg,
+      message: errMsg
+    };
+  }
 }
 
 export function isSmtpConfigured(): boolean {
@@ -44,6 +144,24 @@ export function getOfficialAdminAlertEmail(): string {
     return process.env.ADMIN_ALERT_EMAIL.trim();
   }
   try {
+    const adminRow = db
+      .prepare("SELECT value FROM settings WHERE key = 'admin_notification_email'")
+      .get() as { value?: string } | undefined;
+    if (adminRow?.value?.trim()) return adminRow.value.trim();
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'email'").get() as { value?: string } | undefined;
+    if (row?.value?.trim()) return row.value.trim();
+  } catch {
+    // ignore fallback
+  }
+  return OFFICIAL_SENDER_EMAIL;
+}
+
+export function getOfficialSupportEmail(): string {
+  try {
+    const supportRow = db
+      .prepare("SELECT value FROM settings WHERE key = 'support_email'")
+      .get() as { value?: string } | undefined;
+    if (supportRow?.value?.trim()) return supportRow.value.trim();
     const row = db.prepare("SELECT value FROM settings WHERE key = 'email'").get() as { value?: string } | undefined;
     if (row?.value?.trim()) return row.value.trim();
   } catch {
@@ -73,7 +191,7 @@ function recordEmailLog(opts: {
       opts.category,
       opts.relatedRef,
       opts.deliveryStatus,
-      opts.errorMessage || ''
+      sanitizeSecretFromText(opts.errorMessage || '')
     );
   } catch (err) {
     console.error('email_logs write error:', err);
@@ -87,19 +205,40 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
       sent: false,
       deliveryStatus: 'failed',
       provider: 'unconfigured',
-      errorMessage: 'Invalid recipient email'
+      errorMessage: 'عنوان البريد الإلكتروني للمستلم غير صحيح.'
     };
   }
 
   const category = opts.category || 'general';
   const relatedRef = opts.relatedRef || '';
   const transportStatus = detectEmailTransportStatus();
-  const fromAddress = transportStatus.formattedFrom;
+  const effectiveMode: EmailTransportMode = opts.forceProvider || transportStatus.mode;
+  const fromAddress =
+    effectiveMode === 'gmail_smtp' ? getGmailSmtpConfig().from : transportStatus.formattedFrom;
   const replyTo = opts.replyTo?.trim() || OFFICIAL_SENDER_EMAIL;
 
-  if (!transportStatus.configured) {
+  if (effectiveMode === 'gmail_smtp' && !hasGmailAppPassword()) {
+    const missingMsg = formatSmtpErrorAr({ code: 'MISSING_SECRET' });
+    recordEmailLog({
+      recipientEmail: recipient,
+      subject: opts.subject,
+      bodyPreview: opts.text,
+      category,
+      relatedRef,
+      deliveryStatus: 'failed',
+      errorMessage: missingMsg
+    });
+    return {
+      sent: false,
+      deliveryStatus: 'failed',
+      provider: 'gmail_smtp',
+      errorMessage: missingMsg
+    };
+  }
+
+  if (!opts.forceProvider && !transportStatus.configured) {
     const unconfiguredMsg =
-      'إعدادات خادم البريد (SMTP / Gmail API OAuth2 / GMAIL_APP_PASSWORD / RESEND_API_KEY / BREVO_API_KEY) غير مهيأة في متغيرات البيئة على الخادم.';
+      'إعدادات خادم البريد (GMAIL_APP_PASSWORD / SMTP / Gmail API OAuth2 / RESEND_API_KEY / BREVO_API_KEY) غير مهيأة في متغيرات البيئة على الخادم.';
     recordEmailLog({
       recipientEmail: recipient,
       subject: opts.subject,
@@ -120,7 +259,7 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
   try {
     let messageId = '';
 
-    if (transportStatus.mode === 'gmail_oauth2') {
+    if (effectiveMode === 'gmail_oauth2') {
       const transporter = nodemailer.createTransport({
         service: 'gmail',
         auth: {
@@ -141,26 +280,40 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
         headers: opts.headers
       });
       messageId = String(info?.messageId || '');
-    } else if (transportStatus.mode === 'smtp' || transportStatus.mode === 'gmail_smtp') {
-      const host =
-        transportStatus.mode === 'gmail_smtp' ? 'smtp.gmail.com' : process.env.SMTP_HOST!.trim();
-      const port = Number(process.env.SMTP_PORT || (transportStatus.mode === 'gmail_smtp' ? 465 : 587));
+    } else if (effectiveMode === 'gmail_smtp') {
+      const transporter = createGmailSmtpTransporter();
+      const info = await transporter.sendMail({
+        from: fromAddress,
+        replyTo,
+        to: recipient,
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+        headers: opts.headers
+      });
+      messageId = String(info?.messageId || '');
+    } else if (effectiveMode === 'smtp') {
+      const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+      const port = Number(process.env.SMTP_PORT || 587);
       const secure =
-        transportStatus.mode === 'gmail_smtp' ||
         process.env.SMTP_SECURE === 'true' ||
         process.env.SMTP_SECURE === '1' ||
         port === 465;
       const user = process.env.SMTP_USER?.trim() || OFFICIAL_SENDER_EMAIL;
-      const pass =
-        transportStatus.mode === 'gmail_smtp'
-          ? process.env.GMAIL_APP_PASSWORD!.trim()
-          : process.env.SMTP_PASS!.trim();
+      const pass = String(process.env.SMTP_PASS || '').trim();
+      if (!pass) {
+        throw new Error('متغير SMTP_PASS غير مضبوط في متغيرات البيئة على الخادم.');
+      }
 
       const transporter = nodemailer.createTransport({
         host,
         port,
         secure,
-        auth: { user, pass }
+        requireTLS: !secure && port === 587,
+        auth: { user, pass },
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 20000
       });
 
       const info = await transporter.sendMail({
@@ -173,50 +326,34 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
         headers: opts.headers
       });
       messageId = String(info?.messageId || '');
-    } else if (transportStatus.mode === 'resend') {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          from: fromAddress,
-          reply_to: replyTo,
-          to: [recipient],
-          subject: opts.subject,
-          html: opts.html,
-          text: opts.text,
-          headers: opts.headers
-        })
+    } else if (effectiveMode === 'resend') {
+      const resendRes = await sendResendTransactionalEmail({
+        to: recipient,
+        subject: opts.subject,
+        html: opts.html,
+        text: opts.text,
+        replyTo,
+        headers: opts.headers,
+        category,
+        relatedRef
       });
-      const data: any = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.message || `Resend HTTP ${res.status}`);
+      if (!resendRes.sent) {
+        throw new Error(resendRes.errorMessage || 'تعذر الإرسال عبر Resend');
       }
-      messageId = String(data?.id || '');
-    } else if (transportStatus.mode === 'brevo') {
-      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-        method: 'POST',
-        headers: {
-          'api-key': process.env.BREVO_API_KEY!.trim(),
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          sender: { name: OFFICIAL_SENDER_NAME, email: OFFICIAL_SENDER_EMAIL },
-          replyTo: { name: OFFICIAL_SENDER_NAME, email: replyTo },
-          to: [{ email: recipient }],
-          subject: opts.subject,
-          htmlContent: opts.html,
-          textContent: opts.text,
-          headers: opts.headers
-        })
+      messageId = String(resendRes.messageId || '');
+    } else if (effectiveMode === 'brevo') {
+      const brevoRes = await sendBrevoTransactionalEmail({
+        to: recipient,
+        subject: opts.subject,
+        htmlContent: opts.html,
+        textContent: opts.text,
+        replyTo,
+        tags: category ? [category] : undefined
       });
-      const data: any = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.message || `Brevo HTTP ${res.status}`);
+      if (!brevoRes.sent) {
+        throw new Error(brevoRes.errorMessage || 'تعذر الإرسال عبر Brevo');
       }
-      messageId = String(data?.messageId || '');
+      messageId = String(brevoRes.messageId || '');
     }
 
     recordEmailLog({
@@ -230,11 +367,14 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
     return {
       sent: true,
       deliveryStatus: 'sent',
-      provider: transportStatus.mode,
+      provider: effectiveMode,
       messageId
     };
   } catch (err: any) {
-    const errMsg = err?.message || 'Email dispatch error';
+    const errMsg =
+      effectiveMode === 'gmail_smtp' || effectiveMode === 'smtp'
+        ? formatSmtpErrorAr(err)
+        : sanitizeSecretFromText(err?.message || 'Email dispatch error');
     console.error('Email dispatch error:', errMsg);
     recordEmailLog({
       recipientEmail: recipient,
@@ -248,7 +388,7 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
     return {
       sent: false,
       deliveryStatus: 'failed',
-      provider: transportStatus.mode,
+      provider: effectiveMode,
       errorMessage: errMsg
     };
   }
@@ -268,11 +408,51 @@ function wrapRtlEmailHtml(title: string, contentHtml: string): string {
       ${contentHtml}
     </div>
     <div style="padding:16px 28px;background:#f1f5f9;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
-      هذا البريد مرسل تلقائيًا من المنصة الرسمية لمبادرة جيل رقمي آمن — لجنة الاعتماد والتدريب.
+      هذا البريد مرسل تلقائيًا من المنصة الرسمية لمبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION.<br />
+      للدعم والتواصل الرسمي: <a href="mailto:${escHtml(getOfficialSupportEmail())}" style="color:#0E877F;text-decoration:none;font-weight:700;">${escHtml(getOfficialSupportEmail())}</a>
     </div>
   </div>
 </body>
 </html>`;
+}
+
+export async function sendMembershipApplicationAdminNotification(params: {
+  applicationNumber: string;
+  applicantName: string;
+  applicantEmail: string;
+  governorate: string;
+  committeeName?: string;
+  nationalIdMasked: string;
+  idVerificationStatus: string;
+}): Promise<EmailSendResult> {
+  const adminEmail = getOfficialAdminAlertEmail();
+  const supportEmail = getOfficialSupportEmail();
+  const subject = `طلب انضمام جديد: ${params.applicationNumber}`;
+  const html = wrapRtlEmailHtml(
+    'طلب انضمام / عضوية جديد للمراجعة',
+    `<p>تم تسجيل طلب انضمام جديد على منصة مبادرة جيل رقمي آمن — SAFE DIGITAL GENERATION:</p>
+     <ul style="padding-right:18px;margin:14px 0;">
+       <li><strong>رقم الطلب:</strong> ${escHtml(params.applicationNumber)}</li>
+       <li><strong>الاسم الكامل:</strong> ${escHtml(params.applicantName)}</li>
+       <li><strong>البريد الإلكتروني:</strong> ${escHtml(params.applicantEmail)}</li>
+       <li><strong>المحافظة:</strong> ${escHtml(params.governorate || '—')}</li>
+       <li><strong>اللجنة المفضلة:</strong> ${escHtml(params.committeeName || '—')}</li>
+       <li><strong>الرقم القومي (مخفي جزئيًا):</strong> <span dir="ltr">${escHtml(params.nationalIdMasked)}</span></li>
+       <li><strong>حالة فحص الهوية المبدئي:</strong> ${escHtml(params.idVerificationStatus)}</li>
+     </ul>
+     <p style="font-size:13px;color:#475569;">لا يتضمن هذا التنبيه أي بيانات حساسة كاملة أو كلمات مرور أو صور مستندات. يرجى مراجعة الطلب والصور المشفرة من لوحة الإدارة داخل قسم الطلبات ومراجعة الهوية.</p>`
+  );
+  const text = `طلب انضمام جديد رقم ${params.applicationNumber} — الاسم: ${params.applicantName} — البريد: ${params.applicantEmail} — المحافظة: ${params.governorate || '-'} — اللجنة: ${params.committeeName || '-'} — الرقم القومي المخفي: ${params.nationalIdMasked}. يرجى المراجعة من لوحة الإدارة.`;
+
+  return sendTransactionalEmail({
+    to: adminEmail,
+    replyTo: supportEmail,
+    subject,
+    html,
+    text,
+    category: 'membership_application_admin_alert',
+    relatedRef: params.applicationNumber
+  });
 }
 
 export async function sendTrainerApplicationReceivedEmails(params: {

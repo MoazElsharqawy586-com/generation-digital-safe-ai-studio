@@ -229,7 +229,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'academy', label: 'إدارة الأكاديمية', icon: Video, perm: 'lms' },
     { id: 'lms', label: 'نظام التدريب والتعليم (LMS)', icon: GraduationCap, perm: 'lms' },
     { id: 'news', label: 'الأخبار', icon: FileText, perm: 'news' },
-    { id: 'newsletter', label: 'النشرة البريدية والمشتركين', icon: Mail, perm: 'news' },
+    { id: 'newsletter', label: 'النشر البريدي', icon: Mail, perm: 'news' },
     { id: 'updates', label: 'التحديثات والإعلانات المباشرة', icon: Bell, perm: 'news' },
     { id: 'events', label: 'الأنشطة والفعاليات', icon: Calendar, perm: 'events' },
     { id: 'projects', label: 'المشروعات', icon: FolderKanban, perm: 'projects' },

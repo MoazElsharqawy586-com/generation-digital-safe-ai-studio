@@ -22,6 +22,10 @@ import {
   RegistrationStatusPage,
   VerifyCertificatePage
 } from './pages/lms/PublicCoursesPages';
+import { BatchCertificates2026Page } from './pages/BatchCertificates2026Page';
+import { SafeAIPage } from './pages/SafeAIPage';
+import { AchievementsPage } from './pages/AchievementsPage';
+import { PrivacyPolicyPage, TermsPage } from './pages/LegalPages';
 import { StudentCoursesPage } from './pages/lms/StudentCoursesPage';
 import { StudentCourseDetailsPage } from './pages/lms/StudentCourseDetailsPage';
 import {
@@ -125,13 +129,13 @@ const RouterView: React.FC = () => {
   else if (path === '/leadership' || path === '/deputies' || path === '/assistants') content = <LeadershipPage />;
   else if (/^\/leadership\/\d+$/.test(path)) content = <LeadershipPage leaderId={Number(path.replace('/leadership/', ''))} />;
   else if (path === '/org-structure') content = <OrgStructurePage />;
-  else if (path === '/committees') content = <CommitteesPage />;
+  else if (path === '/committees' || path === '/teams') content = <CommitteesPage />;
   else if (path.startsWith('/committees/')) content = <CommitteesPage slug={decodeURIComponent(path.replace('/committees/', ''))} />;
   else if (path === '/events') content = <EventsPage />;
   else if (/^\/events\/\d+$/.test(path)) content = <EventsPage eventId={Number(path.replace('/events/', ''))} />;
   else if (path === '/trainings') content = <TrainingsPage />;
   else if (/^\/trainings\/\d+$/.test(path)) content = <PublicCourseDetailPage courseId={Number(path.replace('/trainings/', ''))} />;
-  else if (path === '/courses' || path === '/training') content = <PublicTrainingCatalogPage />;
+  else if (path === '/courses' || path === '/training' || path === '/academy') content = <PublicTrainingCatalogPage />;
   else if (/^\/courses\/\d+\/(register|apply)$/.test(path)) {
     const id = Number(path.split('/')[2]);
     content = <PublicCourseRegisterPage courseId={id} />;
@@ -139,8 +143,13 @@ const RouterView: React.FC = () => {
     content = <PublicCourseDetailPage courseId={Number(path.replace('/courses/', ''))} />;
   } else if (path === '/registration-status') content = <RegistrationStatusPage />;
   else if (path === '/verify-certificate') content = <VerifyCertificatePage />;
+  else if (path === '/certificates-2026') content = <BatchCertificates2026Page />;
+  else if (path === '/achievements' || path === '/certificates') content = <AchievementsPage />;
+  else if (path === '/safe-ai' || path === '/ai-safety') content = <SafeAIPage />;
+  else if (path === '/privacy-policy') content = <PrivacyPolicyPage />;
+  else if (path === '/terms') content = <TermsPage />;
   else if (path === '/news') content = <NewsPage />;
-  else if (path === '/news-and-events') content = <NewsAndEventsPage />;
+  else if (path === '/news-and-events' || path === '/media-center') content = <NewsAndEventsPage />;
   else if (path.startsWith('/news/')) content = <NewsPage slug={decodeURIComponent(path.replace('/news/', ''))} />;
   else if (path === '/projects') content = <ProjectsPage />;
   else if (/^\/projects\/\d+$/.test(path)) content = <ProjectsPage projectId={Number(path.replace('/projects/', ''))} />;
@@ -162,7 +171,7 @@ const RouterView: React.FC = () => {
   else if (path === '/unsubscribe') content = <UnsubscribePage />;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#F3F4F6] text-[#111827]">
       <Navbar />
       <LiveSessionBanner />
       <main className="flex-1">{content}</main>

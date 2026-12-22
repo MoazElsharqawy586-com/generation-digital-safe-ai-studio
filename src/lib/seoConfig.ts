@@ -17,7 +17,7 @@ export const DEFAULT_HOME_SEO_DESC =
   'الموقع الرسمي لمبادرة جيل رقمي آمن في مصر، للتوعية بالأمن والسلامة الرقمية وتعزيز الثقافة التكنولوجية ومهارات الشباب في البرمجة والذكاء الاصطناعي والتصميم، نحو فضاء رقمي آمن للجميع.';
 
 export const DEFAULT_KEYWORDS_AR =
-  'مبادرة جيل رقمي آمن, SAFE DIGITAL GENERATION, مبادرة جيل رقمي آمن مصر, التوعية الرقمية, الأمن الرقمي, السلامة الرقمية, الثقافة الرقمية, تمكين الشباب رقمياً, التدريب على التكنولوجيا والذكاء الاصطناعي, مبادرات التوعية الرقمية في مصر';
+  'جيل رقمي آمن، الأمان الرقمي، الأمن السيبراني، التوعية الرقمية، الذكاء الاصطناعي الآمن، الشباب، الجيزة، مصر، مبادرة جيل رقمي آمن، SAFE DIGITAL GENERATION، السلامة الرقمية، الثقافة الرقمية، تمكين الشباب رقمياً';
 
 export function buildRouteSeoMap(settings: Record<string, string>): Record<string, RouteSeoMeta> {
   const siteShort = settings.site_name_ar || 'مبادرة جيل رقمي آمن';
@@ -88,16 +88,16 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       breadcrumbLabelEn: 'Leadership'
     },
     '/committees': {
-      titleAr: `اللجان المتخصصة التسع | ${siteBrand}`,
-      titleEn: 'Nine Specialized Committees | Safe Digital Generation',
+      titleAr: `اللجان وفرق العمل الـ 13 | ${siteBrand}`,
+      titleEn: '13 Specialized Committees & Teams | Safe Digital Generation',
       descAr:
-        'اكتشف اللجان المتخصصة في مبادرة جيل رقمي آمن: الأمن السيبراني، التكنولوجيا والبرمجة، التدريب، الموارد البشرية، الإعلام، العلاقات العامة، والتنظيم بالمحافظات.',
+        'استكشف اللجان وفرق العمل الـ 13 المتخصصة في مبادرة جيل رقمي آمن وتعرف على مهام كل لجنة وأهدافها في خدمة الأمان الرقمي وتمكين الشباب.',
       descEn:
-        'Discover the 9 specialized committees driving digital awareness, tech training, media, and community impact across Egypt.',
+        'Discover the 13 specialized committees driving digital safety awareness, tech training, media, and community impact across Egypt.',
       keywordsAr:
-        'لجان مبادرة جيل رقمي آمن, لجنة الأمن السيبراني, لجنة التكنولوجيا والبرمجة, لجنة التدريب, تمكين الشباب رقمياً',
+        'لجان مبادرة جيل رقمي آمن, اللجان وفرق العمل الـ 13, الأمن السيبراني, التكنولوجيا والبرمجة, التدريب, تمكين الشباب رقمياً',
       schemaType: 'CollectionPage',
-      breadcrumbLabelAr: 'اللجان المتخصصة',
+      breadcrumbLabelAr: 'اللجان وفرق العمل الـ 13',
       breadcrumbLabelEn: 'Committees'
     },
     '/events': {
@@ -255,6 +255,128 @@ export function buildRouteSeoMap(settings: Record<string, string>): Record<strin
       schemaType: 'WebPage',
       breadcrumbLabelAr: 'التحقق من الكارنيه والشهادات',
       breadcrumbLabelEn: 'Verify Card & Certificate'
+    },
+    '/safe-ai': {
+      titleAr: `الذكاء الاصطناعي في خدمة الأمان الرقمي | ${siteBrand}`,
+      titleEn: 'Safe & Ethical AI for Digital Safety | Safe Digital Generation',
+      descAr:
+        'قسم الذكاء الاصطناعي الآمن في مبادرة جيل رقمي آمن: مواجهة التزييف العميق، كشف الاحتيال الإلكتروني، حماية خصوصية البيانات، وثلاثة مسارات تعليمية وتطبيقية للشباب في الجيزة ومصر.',
+      descEn:
+        'Safe and ethical AI program by Safe Digital Generation addressing deepfakes, online fraud detection, data privacy, and applied youth learning tracks.',
+      keywordsAr:
+        'الذكاء الاصطناعي الآمن، التزييف العميق، الأمان الرقمي، الأمن السيبراني، التوعية الرقمية، جيل رقمي آمن، الشباب، الجيزة، مصر',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'الذكاء الاصطناعي الآمن',
+      breadcrumbLabelEn: 'Safe AI'
+    },
+    '/ai-safety': {
+      titleAr: `الذكاء الاصطناعي في خدمة الأمان الرقمي | ${siteBrand}`,
+      titleEn: 'Safe & Ethical AI for Digital Safety | Safe Digital Generation',
+      descAr:
+        'قسم الذكاء الاصطناعي الآمن في مبادرة جيل رقمي آمن: مواجهة التزييف العميق، كشف الاحتيال الإلكتروني، حماية خصوصية البيانات، وثلاثة مسارات تعليمية وتطبيقية للشباب في الجيزة ومصر.',
+      descEn:
+        'Safe and ethical AI program by Safe Digital Generation addressing deepfakes, online fraud detection, data privacy, and applied youth learning tracks.',
+      keywordsAr:
+        'الذكاء الاصطناعي الآمن، التزييف العميق، الأمان الرقمي، الأمن السيبراني، التوعية الرقمية، جيل رقمي آمن، الشباب، الجيزة، مصر',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'الذكاء الاصطناعي الآمن',
+      breadcrumbLabelEn: 'Safe AI'
+    },
+    '/academy': {
+      titleAr: `الأكاديمية الرقمية والدورات المعتمدة | ${siteBrand}`,
+      titleEn: 'Digital Academy & Accredited Courses | Safe Digital Generation',
+      descAr:
+        'تصفح الدورات والبرامج التدريبية المعتمدة داخل الأكاديمية الرقمية لمبادرة جيل رقمي آمن في الأمن السيبراني والذكاء الاصطناعي الآمن والبرمجة للشباب.',
+      descEn:
+        'Browse accredited courses and training programs inside Safe Digital Generation Digital Academy.',
+      keywordsAr: 'الأكاديمية الرقمية، دورات الأمن السيبراني، الذكاء الاصطناعي الآمن، جيل رقمي آمن',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'الأكاديمية الرقمية',
+      breadcrumbLabelEn: 'Digital Academy'
+    },
+    '/achievements': {
+      titleAr: `الشهادات والإنجازات الموثقة | ${siteBrand}`,
+      titleEn: 'Verified Certificates & Achievements | Safe Digital Generation',
+      descAr:
+        'السجل الرسمي الموثق لجميع شهادات الشكر والتقدير المعتمدة الصادرة عن مبادرة جيل رقمي آمن بما يشمل دفعة الـ 22 شهادة (GD-2026-001 حتى GD-2026-022) مع التحقق الفوري عبر QR.',
+      descEn:
+        'Verified registry of certificates and achievements issued by Safe Digital Generation including all 22 GD-2026 certificates with QR verification.',
+      keywordsAr:
+        'شهادات جيل رقمي آمن، إنجازات مبادرة جيل رقمي آمن، GD-2026-001، التحقق من الشهادات، QR',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'الشهادات والإنجازات',
+      breadcrumbLabelEn: 'Achievements'
+    },
+    '/certificates': {
+      titleAr: `الشهادات والإنجازات الموثقة | ${siteBrand}`,
+      titleEn: 'Verified Certificates & Achievements | Safe Digital Generation',
+      descAr:
+        'السجل الرسمي الموثق لجميع شهادات الشكر والتقدير المعتمدة الصادرة عن مبادرة جيل رقمي آمن بما يشمل دفعة الـ 22 شهادة (GD-2026-001 حتى GD-2026-022) مع التحقق الفوري عبر QR.',
+      descEn:
+        'Verified registry of certificates and achievements issued by Safe Digital Generation including all 22 GD-2026 certificates with QR verification.',
+      keywordsAr:
+        'شهادات جيل رقمي آمن، إنجازات مبادرة جيل رقمي آمن، GD-2026-001، التحقق من الشهادات، QR',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'الشهادات والإنجازات',
+      breadcrumbLabelEn: 'Achievements'
+    },
+    '/teams': {
+      titleAr: `اللجان وفرق العمل الـ 13 | ${siteBrand}`,
+      titleEn: '13 Specialized Committees & Teams | Safe Digital Generation',
+      descAr:
+        'استكشف اللجان وفرق العمل الـ 13 المتخصصة في مبادرة جيل رقمي آمن وتعرف على مهام كل لجنة وأهدافها في خدمة الأمان الرقمي وتمكين الشباب.',
+      descEn:
+        'Discover the 13 specialized committees driving digital safety awareness, tech training, media, and community impact across Egypt.',
+      keywordsAr: 'لجان مبادرة جيل رقمي آمن، فرق العمل الـ 13، الأمن السيبراني، التوعية الرقمية',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'اللجان وفرق العمل الـ 13',
+      breadcrumbLabelEn: 'Committees & Teams'
+    },
+    '/media-center': {
+      titleAr: `المركز الإعلامي والأخبار والفعاليات | ${siteBrand}`,
+      titleEn: 'Media Center, News & Events | Safe Digital Generation',
+      descAr:
+        'المركز الإعلامي الرسمي لمتابعة أحدث أخبار وبيانات مبادرة جيل رقمي آمن والفعاليات والأنشطة والندوات القادمة.',
+      descEn:
+        'Official media center for Safe Digital Generation news, press releases, and upcoming events.',
+      keywordsAr: 'المركز الإعلامي، أخبار جيل رقمي آمن، فعاليات المبادرة، التوعية الرقمية',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'المركز الإعلامي',
+      breadcrumbLabelEn: 'Media Center'
+    },
+    '/certificates-2026': {
+      titleAr: `شهادات شكر وتقدير 2026 (22 شهادة) | ${siteBrand}`,
+      titleEn: 'Appreciation Certificates 2026 (22 Certificates) | Safe Digital Generation',
+      descAr:
+        'بوابة عرض وتحميل والتحقق من الـ 22 شهادة شكر وتقدير المعتمدة لورشة مهارات التواصل الفعّال وتطوير الذات والتخطيط للأهداف وصناعة التأثير بتاريخ 2026-12-19.',
+      descEn:
+        'Download and verify all 22 appreciation certificates from the 2026-12-19 workshop.',
+      keywordsAr: 'شهادات 2026، GD-2026، جيل رقمي آمن، شهادات شكر وتقدير',
+      schemaType: 'CollectionPage',
+      breadcrumbLabelAr: 'شهادات 2026',
+      breadcrumbLabelEn: 'Certificates 2026'
+    },
+    '/privacy-policy': {
+      titleAr: `سياسة الخصوصية وحماية البيانات | ${siteBrand}`,
+      titleEn: 'Privacy Policy | Safe Digital Generation',
+      descAr:
+        'سياسة الخصوصية وحماية البيانات الشخصية في منصة مبادرة جيل رقمي آمن.',
+      descEn: 'Privacy and data protection policy of Safe Digital Generation.',
+      keywordsAr: 'سياسة الخصوصية، حماية البيانات، جيل رقمي آمن',
+      schemaType: 'WebPage',
+      breadcrumbLabelAr: 'سياسة الخصوصية',
+      breadcrumbLabelEn: 'Privacy Policy'
+    },
+    '/terms': {
+      titleAr: `الشروط والأحكام | ${siteBrand}`,
+      titleEn: 'Terms & Conditions | Safe Digital Generation',
+      descAr:
+        'الشروط والأحكام المنظمة لاستخدام المنصة الرسمية لمبادرة جيل رقمي آمن والأكاديمية الرقمية.',
+      descEn: 'Terms and conditions for using Safe Digital Generation official platform.',
+      keywordsAr: 'الشروط والأحكام، جيل رقمي آمن',
+      schemaType: 'WebPage',
+      breadcrumbLabelAr: 'الشروط والأحكام',
+      breadcrumbLabelEn: 'Terms & Conditions'
     },
     '/member': {
       titleAr: `بوابة العضو والكارنيه الإلكتروني | ${siteBrand}`,

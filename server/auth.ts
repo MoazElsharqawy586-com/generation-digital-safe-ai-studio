@@ -47,6 +47,8 @@ export const PERMISSION_GROUPS = [
     title_ar: 'طلبات الانضمام والكارنيهات',
     items: [
       { key: 'applications', label_ar: 'مراجعة طلبات العضوية وإدارة أسئلة الانضمام' },
+      { key: 'applications:view_national_id', label_ar: 'عرض الرقم القومي الكامل (غير مقنّع) في طلبات الانضمام' },
+      { key: 'applications:review_identity', label_ar: 'مراجعة صور بطاقة الرقم القومي والمستندات الحساسة' },
       { key: 'cards', label_ar: 'إصدار وتصميم الكارنيهات الإلكترونية' },
       { key: 'members:photo_review', label_ar: 'مراجعة واعتماد صور الكارنيهات الشخصية' }
     ]

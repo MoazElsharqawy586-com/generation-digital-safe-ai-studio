@@ -838,15 +838,28 @@ export const VerifyCertificatePage: React.FC = () => {
   const initialCode = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('code') || '' : '';
   const [code, setCode] = useState(initialCode);
   const [data, setData] = useState<any>(null);
+  const [matches, setMatches] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
 
   const verify = async (target: string) => {
+    const trimmed = target.trim();
+    if (!trimmed) return;
+    setLoading(true);
     setErr('');
     setData(null);
-    const res = await fetch(`/api/lms/public/verify-certificate/${encodeURIComponent(target.trim())}`);
-    const d = await res.json();
-    if (!res.ok) setErr(d.error || 'الشهادة غير موجودة');
-    else setData(d);
+    setMatches([]);
+    try {
+      const res = await fetch(`/api/lms/public/verify-certificate/${encodeURIComponent(trimmed)}`);
+      const d = await res.json();
+      if (!res.ok) setErr(d.error || 'الشهادة غير موجودة');
+      else if (d.multiple && Array.isArray(d.matches)) setMatches(d.matches);
+      else setData(d);
+    } catch {
+      setErr('تعذر الاتصال بخادم التحقق، يرجى المحاولة مرة أخرى');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -858,29 +871,68 @@ export const VerifyCertificatePage: React.FC = () => {
       <div className="max-w-2xl mx-auto px-4 space-y-6">
         <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
           <div className="flex items-center gap-2.5">
-            <Award className="w-6 h-6 text-blue-700" />
-            <h1 className="text-2xl font-bold text-slate-950 font-display">التحقق من صحة الشهادات المعتمدة</h1>
+            <Award className="w-6 h-6 text-[#13A89E]" />
+            <h1 className="text-2xl font-bold text-[#0B2545] font-display">التحقق من صحة الشهادات المعتمدة</h1>
           </div>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (code.trim()) verify(code);
             }}
-            className="flex gap-2"
+            className="flex flex-col sm:flex-row gap-2"
           >
             <input
               required
-              placeholder="أدخل رقم الشهادة أو رمز QR"
+              placeholder="أدخل رقم الشهادة (GD-2026-001) أو اسم صاحب الشهادة"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono-num"
+              className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono-num focus:border-[#13A89E] focus:outline-none"
             />
-            <button type="submit" className="px-5 py-2.5 bg-[#0a192f] hover:bg-blue-800 text-white rounded-xl text-sm font-semibold">
-              تحقق
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-5 py-2.5 bg-[#0B2545] hover:bg-[#13A89E] disabled:opacity-60 text-white rounded-xl text-sm font-semibold transition-colors"
+            >
+              {loading ? 'جارٍ البحث...' : 'تحقق'}
             </button>
           </form>
 
           {err && <p className="text-sm text-rose-600 font-semibold">{err}</p>}
+
+          {matches.length > 0 && (
+            <div className="space-y-3">
+              <p className="text-sm font-bold text-[#0B2545]">
+                تم العثور على {matches.length} شهادات مطابقة — اختر الشهادة لعرضها:
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {matches.map((m) => (
+                  <button
+                    key={m.certificate_number}
+                    type="button"
+                    onClick={() => {
+                      setCode(m.certificate_number);
+                      verify(m.certificate_number);
+                    }}
+                    className="text-start p-4 rounded-xl border border-slate-200 hover:border-[#13A89E] hover:bg-[#13A89E]/5 transition space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sm text-[#0B2545]">{m.recipient_name}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                          m.valid ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
+                        }`}
+                      >
+                        {m.statusLabel}
+                      </span>
+                    </div>
+                    <p className="text-xs font-mono-num font-bold text-[#0E877F]">{m.certificate_number}</p>
+                    <p className="text-xs text-slate-600 line-clamp-1">{m.course_title}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {data?.certificate && (
             <div className="space-y-4">
               <div className={`border rounded-2xl p-4 flex items-center justify-between gap-3 ${data.valid ? 'border-emerald-200 bg-emerald-50/70' : 'border-rose-200 bg-rose-50/70'}`}>

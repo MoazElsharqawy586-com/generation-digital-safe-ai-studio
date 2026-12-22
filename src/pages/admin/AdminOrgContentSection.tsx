@@ -767,6 +767,7 @@ export const AdminNewsTab: React.FC = () => {
     keywords: '',
     published_at: new Date().toISOString().slice(0, 10),
     status: 'published',
+    send_newsletter_email: true,
     gallery: [] as MediaGalleryEntry[]
   });
 
@@ -842,6 +843,7 @@ export const AdminNewsTab: React.FC = () => {
               keywords: '',
               published_at: new Date().toISOString().slice(0, 10),
               status: 'published',
+              send_newsletter_email: true,
               gallery: []
             });
             setModal(true);
@@ -893,6 +895,7 @@ export const AdminNewsTab: React.FC = () => {
                         department_ar: n.department_ar || '',
                         share_image_url: n.share_image_url || '',
                         logo_url: n.logo_url || '',
+                        send_newsletter_email: n.status !== 'published',
                         gallery: parseGalleryEntries(n.gallery_json)
                       });
                       setModal(true);
@@ -1006,6 +1009,24 @@ export const AdminNewsTab: React.FC = () => {
                 onChange={(patch) => setForm((prev: any) => ({ ...prev, ...patch }))}
               />
 
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.send_newsletter_email) && form.status === 'published'}
+                  disabled={form.status !== 'published'}
+                  onChange={(e) => setForm({ ...form, send_newsletter_email: e.target.checked })}
+                  className="mt-0.5 rounded border-slate-300 text-blue-700"
+                />
+                <span>
+                  <strong className="block text-slate-950">إرسال الخبر إلى المشتركين بالبريد الإلكتروني</strong>
+                  <span className="text-[11px] text-slate-600">
+                    {form.status === 'published'
+                      ? 'سيُرسل إشعار بريدي مرة واحدة فقط عند النشر (ولن يُرسل مكررًا لنفس الخبر لاحقًا).'
+                      : 'لن يتم الإرسال لأن حالة الخبر حاليًا مسودة أو مخفي.'}
+                  </span>
+                </span>
+              </label>
+
               <button type="submit" className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold">
                 حفظ الخبر
               </button>
@@ -1043,6 +1064,7 @@ export const AdminEventsTab: React.FC = () => {
     organizer: 'مبادرة جيل رقمي آمن',
     partners_text: '',
     status: 'upcoming',
+    send_newsletter_email: true,
     gallery: []
   });
 
@@ -1117,6 +1139,7 @@ export const AdminEventsTab: React.FC = () => {
               organizer: 'مبادرة جيل رقمي آمن',
               partners_text: '',
               status: 'upcoming',
+              send_newsletter_email: true,
               gallery: []
             });
             setModal(true);
@@ -1178,6 +1201,7 @@ export const AdminEventsTab: React.FC = () => {
                         cover_alt: ev.cover_alt || '',
                         share_image_url: ev.share_image_url || '',
                         logo_url: ev.logo_url || '',
+                        send_newsletter_email: ev.status === 'cancelled',
                         gallery: parseGalleryEntries(ev.gallery_json)
                       });
                       setModal(true);
@@ -1296,6 +1320,22 @@ export const AdminEventsTab: React.FC = () => {
                 brandLogos={brandLogos}
                 onChange={(patch) => setForm((prev: any) => ({ ...prev, ...patch }))}
               />
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.send_newsletter_email) && form.status !== 'cancelled'}
+                  disabled={form.status === 'cancelled'}
+                  onChange={(e) => setForm({ ...form, send_newsletter_email: e.target.checked })}
+                  className="mt-0.5 rounded border-slate-300 text-blue-700"
+                />
+                <span>
+                  <strong className="block text-slate-950">إرسال الفعالية إلى المشتركين بالبريد الإلكتروني</strong>
+                  <span className="text-[11px] text-slate-600">
+                    سيتم إرسال دعوة بريدية مصورة لمرة واحدة للمشتركين دون تكرار.
+                  </span>
+                </span>
+              </label>
 
               <button type="submit" className="w-full py-2.5 bg-blue-700 text-white rounded-xl font-semibold inline-flex items-center justify-center gap-1.5">
                 <Save className="w-4 h-4" /> حفظ النشاط

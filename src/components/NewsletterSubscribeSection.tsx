@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Mail, AlertCircle, Send, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { trackEvent } from '../lib/analytics';
@@ -8,6 +8,13 @@ interface NewsletterSubscribeSectionProps {
   consentSource?: string;
 }
 
+interface PublicNewsletterList {
+  slug: string;
+  name_ar: string;
+  name_en?: string;
+  description_ar?: string;
+}
+
 export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProps> = ({
   compact = false,
   consentSource = 'homepage_newsletter'
@@ -15,6 +22,7 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
   const { t, lang } = useApp();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [selectedLists, setSelectedLists] = useState<string[]>(['gds-newsletter']);
   const [consentGiven, setConsentGiven] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{
@@ -23,9 +31,33 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
     detail?: string;
   } | null>(null);
 
+  useEffect(() => {
+    let mounted = true;
+    fetch('/api/public/newsletter/lists')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!mounted || !Array.isArray(data) || data.length === 0) return;
+        const allSlugs = Array.from(
+          new Set(
+            data
+              .map((item: PublicNewsletterList) => String(item.slug || '').trim())
+              .filter(Boolean)
+          )
+        );
+        if (allSlugs.length > 0) {
+          setSelectedLists(allSlugs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    const listsToSubscribe = selectedLists.length > 0 ? selectedLists : ['gds-newsletter'];
     setSubmitting(true);
     setResult(null);
 
@@ -36,6 +68,7 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
         body: JSON.stringify({
           full_name: fullName.trim(),
           email: email.trim(),
+          list_slugs: listsToSubscribe,
           consent_given: consentGiven,
           consent_source: consentSource
         })
@@ -65,7 +98,7 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
         return;
       }
 
-      trackEvent('newsletter_subscribe', { source: consentSource });
+      trackEvent('newsletter_subscribe', { source: consentSource, lists: listsToSubscribe.join(',') });
       setResult({
         type: 'success',
         message:
@@ -74,12 +107,12 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
             'تم تسجيل اشتراكك في النشرة البريدية بنجاح!',
             'Your subscription to the newsletter has been confirmed!'
           ),
-        detail: data.confirmationStatus === 'sent'
+        detail: data.confirmationSent
           ? t(
-              'تم إرسال رسالة تأكيد إلى بريدك الإلكتروني من generationdigitalsafe@gmail.com تحتوي على رابط إلغاء الاشتراك.',
-              'A confirmation email has been sent to your inbox from generationdigitalsafe@gmail.com.'
+              'تم إرسال رسالة تأكيد إلى بريدك الإلكتروني تحتوي على رابط إلغاء الاشتراك.',
+              'A confirmation email has been sent to your inbox with an unsubscribe link.'
             )
-          : data.confirmationNote || undefined
+          : undefined
       });
       setFullName('');
       setEmail('');
@@ -109,25 +142,25 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
   const formContent = (
     <>
       <div className="lg:col-span-5 space-y-3">
-        <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-700">
+        <div className="inline-flex items-center gap-2 text-xs font-bold text-[#13A89E]">
           <Mail className="w-4 h-4 shrink-0" />
           <span>{t('التواصل البريدي الرسمي للمبادرة', 'Official Initiative Mailing List')}</span>
         </div>
-        <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 font-display leading-snug">
+        <h2 className="text-2xl sm:text-3xl font-bold text-[#0B2545] font-display leading-snug">
           {t('اشترك في النشرة البريدية', 'Subscribe to the Newsletter')}
         </h2>
         <p className="text-sm text-slate-600 leading-relaxed">
           {t(
-            'احصل تلقائيًا عبر بريدك الإلكتروني على أحدث الأخبار، الدورات التدريبية، الفعاليات، والمبادرات الجديدة فور نشرها من البريد الرسمي للمبادرة.',
-            'Automatically receive new initiative news, training courses, events, and announcements directly from our official email.'
+            'احصل عبر بريدك الإلكتروني على أحدث الأخبار، الدورات التدريبية، الفعاليات، والمبادرات الجديدة فور نشرها.',
+            'Receive all initiative news, trainings, events, and updates directly in your inbox.'
           )}
         </p>
         <div className="pt-1 flex items-start gap-2 text-xs text-slate-500">
           <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
           <span>
             {t(
-              'نحترم خصوصيتك بالكامل — إشعار واحد عند أول نشر فقط، مع إمكانية إلغاء الاشتراك بنقرة واحدة في أي وقت.',
-              'We respect your privacy — one email per newly published item, and you can unsubscribe anytime.'
+              'نحترم خصوصيتك بالكامل — اشتراك بموافقتك الصريحة مع إمكانية إلغاء الاشتراك بنقرة واحدة في أي وقت.',
+              'We respect your privacy — explicit consent only, and you can unsubscribe with one click anytime.'
             )}
           </span>
         </div>
@@ -162,7 +195,7 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
             <div className="sm:col-span-5">
               <label htmlFor={`nl-name-${consentSource}`} className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {t('الاسم (اختياري)', 'Full Name (Optional)')}
+                {t('الاسم الكامل', 'Full Name')}
               </label>
               <input
                 id={`nl-name-${consentSource}`}
@@ -194,8 +227,7 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white rounded-xl transition-colors shrink-0 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                  style={{ backgroundColor: 'var(--sdg-primary, #1d4ed8)' }}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-[#0B2545] hover:bg-[#13315C] rounded-xl transition-colors shrink-0 disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   <Send className="w-4 h-4 shrink-0" />
                   <span>{submitting ? t('جارٍ الاشتراك...', 'Subscribing...') : t('اشترك الآن', 'Subscribe Now')}</span>
@@ -214,12 +246,12 @@ export const NewsletterSubscribeSection: React.FC<NewsletterSubscribeSectionProp
               required
               checked={consentGiven}
               onChange={(e) => setConsentGiven(e.target.checked)}
-              className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              className="mt-0.5 rounded border-slate-300 text-[#13A89E] focus:ring-[#13A89E]"
             />
             <span className="leading-relaxed">
               {lang === 'ar'
-                ? 'أوافق على تلقي النشرة البريدية الرسمية وإشعارات الأخبار والدورات والفعاليات من مبادرة جيل رقمي آمن (generationdigitalsafe@gmail.com)، مع إمكانية إلغاء الاشتراك في أي وقت.'
-                : 'I consent to receive official newsletter updates, training notices, and event announcements from Safe Digital Generation, and understand I can unsubscribe at any time.'}
+                ? 'أوافق صراحةً على استقبال الرسائل والنشرات البريدية من مبادرة جيل رقمي آمن على بريدي الإلكتروني، مع إمكانية إلغاء الاشتراك في أي وقت.'
+                : 'I explicitly consent to receive newsletters and official email updates from Safe Digital Generation, and understand I can unsubscribe at any time.'}
             </span>
           </label>
         </form>

@@ -3,13 +3,20 @@ import assert from 'node:assert/strict';
 import {
   OFFICIAL_SENDER_EMAIL,
   OFFICIAL_SENDER_NAME,
+  buildManualNewsletterEmail,
   buildNewsletterCampaignEmail,
   buildNewsletterConfirmationEmail,
   detectEmailTransportStatus,
+  formatSmtpErrorAr,
+  getGmailSmtpConfig,
+  hasGmailAppPassword,
   isValidEmailAddress,
   normalizeSubscriberEmail,
+  parseListSlugsJson,
   resolveSafePublicOrigin,
   runCampaignDispatch,
+  sanitizeCampaignHtml,
+  sanitizeSecretFromText,
   type CampaignDispatchStore
 } from './newsletterLogic';
 
@@ -165,4 +172,81 @@ test('runCampaignDispatch fires only on first publish and prevents duplicate sen
 
   assert.equal(secondEditRun.triggered, false);
   assert.equal(secondEditRun.reason, 'already_dispatched_for_content');
+});
+
+test('sanitizeCampaignHtml strips unsafe tags/handlers and buildManualNewsletterEmail renders preheader, CTA, logo, and unsubscribe URL', () => {
+  const cleaned = sanitizeCampaignHtml(
+    '<p onclick="alert(1)">مرحبًا</p><script>steal()</script><a href="javascript:evil()">رابط</a><img src="/logo.png" onerror="x()" />'
+  );
+  assert.doesNotMatch(cleaned, /<script/i);
+  assert.doesNotMatch(cleaned, /onclick/i);
+  assert.doesNotMatch(cleaned, /onerror/i);
+  assert.doesNotMatch(cleaned, /javascript:/i);
+  assert.match(cleaned, /<p>مرحبًا<\/p>/);
+
+  const built = buildManualNewsletterEmail({
+    subject: 'نشرة شهر ديسمبر',
+    previewText: 'ملخص الأنشطة والتدريبات الجديدة',
+    bodyHtml: '<p>أهلًا بكم في نشرتنا الشهرية</p>',
+    siteOrigin: 'https://generation-digital-safe.ai.studio',
+    unsubscribeToken: 'sub-999',
+    subscriberName: 'معاذ',
+    logoUrl: '/assets/logo.png',
+    bannerImageUrl: '/assets/banner.jpg',
+    ctaText: 'استكشف الدورات',
+    ctaUrl: '/courses'
+  });
+  assert.match(built.html, /ملخص الأنشطة والتدريبات الجديدة/);
+  assert.match(built.html, /استكشف الدورات/);
+  assert.match(built.html, /https:\/\/generation-digital-safe\.ai\.studio\/courses/);
+  assert.match(built.html, /https:\/\/generation-digital-safe\.ai\.studio\/unsubscribe\?token=sub-999/);
+  assert.deepEqual(parseListSlugsJson('["gds-newsletter","gds-members","gds-newsletter"]'), ['gds-newsletter', 'gds-members']);
+});
+
+test('detectEmailTransportStatus detects RESEND_API_KEY without leaking secret and campaign emails include mobile viewport', () => {
+  const resendStatus = detectEmailTransportStatus({ RESEND_API_KEY: 're_super_secret_token_999' });
+  assert.equal(resendStatus.configured, true);
+  assert.equal(resendStatus.mode, 'resend');
+  assert.equal(JSON.stringify(resendStatus).includes('re_super_secret_token_999'), false);
+
+  const eventMail = buildNewsletterCampaignEmail({
+    contentType: 'event',
+    titleAr: 'ملتقى السلامة الرقمية بالمدارس',
+    summaryAr: 'فعالية توعوية كبرى.',
+    imageUrl: '/assets/event.jpg',
+    targetPathOrUrl: '/events/5',
+    siteOrigin: 'https://generation-digital-safe.ai.studio',
+    unsubscribeToken: 'tok-evt'
+  });
+  assert.match(eventMail.html, /<meta name="viewport" content="width=device-width, initial-scale=1\.0" \/>/);
+});
+
+test('getGmailSmtpConfig enforces smtp.gmail.com:587 STARTTLS and error formatter scrubs secrets', () => {
+  const cfg = getGmailSmtpConfig({});
+  assert.equal(cfg.host, 'smtp.gmail.com');
+  assert.equal(cfg.port, 587);
+  assert.equal(cfg.secure, false);
+  assert.equal(cfg.requireTLS, true);
+  assert.equal(cfg.encryption, 'STARTTLS');
+  assert.equal(cfg.user, OFFICIAL_SENDER_EMAIL);
+
+  assert.equal(hasGmailAppPassword({}), false);
+  assert.equal(hasGmailAppPassword({ GMAIL_APP_PASSWORD: '   ' }), false);
+  assert.equal(hasGmailAppPassword({ GMAIL_APP_PASSWORD: 'abcd efgh ijkl mnop' }), true);
+
+  const secretEnv = { GMAIL_APP_PASSWORD: 'abcd efgh ijkl mnop' };
+  const scrubbed = sanitizeSecretFromText('Auth failed using abcdefghijklmnop or abcd efgh ijkl mnop', secretEnv);
+  assert.equal(scrubbed.includes('abcdefghijklmnop'), false);
+  assert.equal(scrubbed.includes('abcd efgh ijkl mnop'), false);
+
+  const missingMsg = formatSmtpErrorAr({ code: 'MISSING_SECRET' }, {});
+  assert.match(missingMsg, /GMAIL_APP_PASSWORD/);
+
+  const authMsg = formatSmtpErrorAr({ code: 'EAUTH', responseCode: 535, message: 'Invalid login abcdefghijklmnop' }, secretEnv);
+  assert.match(authMsg, /generationdigitalsafe@gmail\.com/);
+  assert.equal(authMsg.includes('abcdefghijklmnop'), false);
+
+  const customErr = formatSmtpErrorAr({ message: 'Failed with abcd efgh ijkl mnop' }, secretEnv);
+  assert.equal(customErr.includes('abcd efgh ijkl mnop'), false);
+  assert.match(customErr, /\[REDACTED\]/);
 });
