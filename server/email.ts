@@ -4,8 +4,12 @@ import {
   OFFICIAL_SENDER_EMAIL,
   OFFICIAL_SENDER_NAME,
   detectEmailTransportStatus,
+  getGmailSmtpConfig,
+  hasGmailAppPassword,
   type EmailTransportMode
 } from './newsletterLogic.ts';
+
+export { hasGmailAppPassword };
 
 function escHtml(input: unknown): string {
   return String(input ?? '')
@@ -25,6 +29,7 @@ export interface EmailSendOptions {
   relatedRef?: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  forceProvider?: EmailTransportMode;
 }
 
 export interface EmailSendResult {
@@ -37,6 +42,24 @@ export interface EmailSendResult {
 
 export function isSmtpConfigured(): boolean {
   return detectEmailTransportStatus().configured;
+}
+
+export function getGmailSmtpStatusSnapshot() {
+  const cfg = getGmailSmtpConfig();
+  const appPasswordConfigured = hasGmailAppPassword();
+  return {
+    configured: appPasswordConfigured,
+    appPasswordConfigured,
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    requireTLS: cfg.requireTLS,
+    encryption: cfg.encryption,
+    user: cfg.user,
+    from: cfg.from,
+    senderEmail: OFFICIAL_SENDER_EMAIL,
+    senderName: OFFICIAL_SENDER_NAME
+  };
 }
 
 export function getOfficialAdminAlertEmail(): string {
@@ -93,13 +116,26 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
 
   const category = opts.category || 'general';
   const relatedRef = opts.relatedRef || '';
-  const transportStatus = detectEmailTransportStatus();
+  const detectedStatus = detectEmailTransportStatus();
+  const transportStatus =
+    opts.forceProvider === 'gmail_smtp'
+      ? {
+          ...detectedStatus,
+          configured: hasGmailAppPassword(),
+          mode: (hasGmailAppPassword() ? 'gmail_smtp' : 'unconfigured') as EmailTransportMode,
+          senderEmail: OFFICIAL_SENDER_EMAIL,
+          senderName: OFFICIAL_SENDER_NAME,
+          formattedFrom: getGmailSmtpConfig().from
+        }
+      : detectedStatus;
   const fromAddress = transportStatus.formattedFrom;
   const replyTo = opts.replyTo?.trim() || OFFICIAL_SENDER_EMAIL;
 
   if (!transportStatus.configured) {
     const unconfiguredMsg =
-      'إعدادات خادم البريد (SMTP / Gmail API OAuth2 / GMAIL_APP_PASSWORD / RESEND_API_KEY / BREVO_API_KEY) غير مهيأة في متغيرات البيئة على الخادم.';
+      opts.forceProvider === 'gmail_smtp'
+        ? 'متغير البيئة GMAIL_APP_PASSWORD غير مضبوط في أسرار الخادم (Server Secrets).'
+        : 'إعدادات خادم البريد (SMTP / Gmail API OAuth2 / GMAIL_APP_PASSWORD / RESEND_API_KEY / BREVO_API_KEY) غير مهيأة في متغيرات البيئة على الخادم.';
     recordEmailLog({
       recipientEmail: recipient,
       subject: opts.subject,
@@ -142,19 +178,18 @@ export async function sendTransactionalEmail(opts: EmailSendOptions): Promise<Em
       });
       messageId = String(info?.messageId || '');
     } else if (transportStatus.mode === 'smtp' || transportStatus.mode === 'gmail_smtp') {
-      const host =
-        transportStatus.mode === 'gmail_smtp' ? 'smtp.gmail.com' : process.env.SMTP_HOST!.trim();
-      const port = Number(process.env.SMTP_PORT || (transportStatus.mode === 'gmail_smtp' ? 465 : 587));
-      const secure =
-        transportStatus.mode === 'gmail_smtp' ||
-        process.env.SMTP_SECURE === 'true' ||
-        process.env.SMTP_SECURE === '1' ||
-        port === 465;
-      const user = process.env.SMTP_USER?.trim() || OFFICIAL_SENDER_EMAIL;
-      const pass =
-        transportStatus.mode === 'gmail_smtp'
-          ? process.env.GMAIL_APP_PASSWORD!.trim()
-          : process.env.SMTP_PASS!.trim();
+      const gmailCfg = transportStatus.mode === 'gmail_smtp' ? getGmailSmtpConfig() : null;
+      const host = gmailCfg ? gmailCfg.host : process.env.SMTP_HOST!.trim();
+      const port = gmailCfg ? gmailCfg.port : Number(process.env.SMTP_PORT || 587);
+      const secure = gmailCfg
+        ? gmailCfg.secure
+        : process.env.SMTP_SECURE === 'true' ||
+          process.env.SMTP_SECURE === '1' ||
+          port === 465;
+      const user = gmailCfg ? gmailCfg.user : process.env.SMTP_USER?.trim() || OFFICIAL_SENDER_EMAIL;
+      const pass = gmailCfg
+        ? String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim()
+        : process.env.SMTP_PASS!.trim();
 
       const transporter = nodemailer.createTransport({
         host,

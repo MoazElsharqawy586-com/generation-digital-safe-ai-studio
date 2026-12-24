@@ -7,7 +7,7 @@ export interface GdBatchCertificateEntry {
 }
 
 export const GD_2026_CERTIFICATES: GdBatchCertificateEntry[] = [
-  { certificate_number: 'GD-2026-001', recipient_name: 'رقية عمرو عيسى عبدالرااضي' },
+  { certificate_number: 'GD-2026-001', recipient_name: 'رقية عمرو عيسى عبدالراضي' },
   { certificate_number: 'GD-2026-002', recipient_name: 'ملك علي أحمد علي' },
   { certificate_number: 'GD-2026-003', recipient_name: 'علي إبراهيم محمد إبراهيم' },
   { certificate_number: 'GD-2026-004', recipient_name: 'فاطمة سعد محمد موسى' },

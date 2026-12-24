@@ -553,7 +553,7 @@ app.get('/api/public/newsletter/unsubscribe', async (req, res) => {
 app.post('/api/public/newsletter/unsubscribe', async (req, res) => {
   try {
     const { unsubscribeSubscriberByToken } = await import('./server/newsletter.ts');
-    const result = unsubscribeSubscriberByToken(String(req.body?.token || req.query?.token || ''));
+    const result = await unsubscribeSubscriberByToken(String(req.body?.token || req.query?.token || ''));
     res.status(result.statusCode).json(result);
   } catch (err) {
     console.error('Newsletter unsubscribe error:', err);
@@ -564,7 +564,7 @@ app.post('/api/public/newsletter/unsubscribe', async (req, res) => {
 app.post('/api/public/newsletter/resubscribe', async (req, res) => {
   try {
     const { resubscribeSubscriberByToken } = await import('./server/newsletter.ts');
-    const result = resubscribeSubscriberByToken(String(req.body?.token || ''));
+    const result = await resubscribeSubscriberByToken(String(req.body?.token || ''));
     res.status(result.statusCode).json(result);
   } catch (err) {
     console.error('Newsletter resubscribe error:', err);

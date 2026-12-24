@@ -29,7 +29,7 @@ export const BATCH_2026_META = {
 } as const;
 
 const RAW_RECIPIENTS: readonly { number: string; name: string }[] = [
-  { number: 'GD-2026-001', name: 'رقية عمرو عيسى عبدالرااضي' },
+  { number: 'GD-2026-001', name: 'رقية عمرو عيسى عبدالراضي' },
   { number: 'GD-2026-002', name: 'ملك علي أحمد علي' },
   { number: 'GD-2026-003', name: 'علي إبراهيم محمد إبراهيم' },
   { number: 'GD-2026-004', name: 'فاطمة سعد محمد موسى' },
